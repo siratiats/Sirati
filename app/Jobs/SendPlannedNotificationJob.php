@@ -77,18 +77,24 @@ class SendPlannedNotificationJob implements ShouldQueue
                 'action_url' => $candidate->actionUrl,
             ]);
 
+            $payloadData = array_filter([
+                'type' => $candidate->type,
+                'notification_id' => (string) $notification->id,
+                'decision_id' => (string) $decision->id,
+                'rule_key' => $decision->rule_key,
+                'action_type' => $candidate->actionType,
+                'action_url' => $candidate->actionUrl,
+                'job_id' => isset($context['job_id']) ? (string) $context['job_id'] : null,
+                'match_percent' => isset($context['match_percent']) && is_numeric($context['match_percent'])
+                    ? (string) ((int) $context['match_percent'])
+                    : null,
+            ], static fn ($value) => $value !== null);
+
             $result = $firebase->sendToUser(
                 $user,
                 $copy['title'],
                 $copy['body'],
-                [
-                    'type' => $candidate->type,
-                    'notification_id' => (string) $notification->id,
-                    'decision_id' => (string) $decision->id,
-                    'rule_key' => $decision->rule_key,
-                    'action_type' => $candidate->actionType,
-                    'action_url' => $candidate->actionUrl,
-                ],
+                $payloadData,
             );
 
             $successes = (int) ($result['successes'] ?? 0);

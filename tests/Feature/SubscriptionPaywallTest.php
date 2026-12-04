@@ -73,7 +73,10 @@ class SubscriptionPaywallTest extends TestCase
             ->assertJsonPath('feature', 'cv_download')
             ->assertJsonPath('paywall.trial_days', 3)
             ->assertJsonCount(3, 'paywall.plans')
-            ->assertJsonPath('paywall.plans.0.product_id', 'com.sirati.pro.monthly');
+            ->assertJsonPath('paywall.plans.0.product_id', 'com.sirati.pro.monthly')
+            ->assertJsonPath('paywall.plans.0.trial_days', 0)
+            ->assertJsonPath('paywall.plans.1.trial_days', 0)
+            ->assertJsonPath('paywall.plans.2.trial_days', 3);
     }
 
     public function test_subscriber_can_download(): void
@@ -417,6 +420,89 @@ class SubscriptionPaywallTest extends TestCase
                 0.005 * $plan['period_months'],
                 $plan['key'],
             );
+        }
+    }
+
+    public function test_only_annual_plan_carries_free_trial_and_other_plan_attributes_are_preserved(): void
+    {
+        $response = $this->getJson('/api/mobile/subscription-plans')
+            ->assertOk()
+            ->assertJsonPath('data.currency', 'SAR')
+            ->assertJsonPath('data.trial_days', 3);
+
+        $plans = $response->json('data.plans');
+        $byKey = [];
+        foreach ($plans as $plan) {
+            $byKey[$plan['key']] = $plan;
+        }
+
+        $this->assertSame(['monthly', 'semiannual', 'annual'], array_keys($byKey));
+
+        $this->assertSame('P1M', $byKey['monthly']['period']);
+        $this->assertEquals(19.99, $byKey['monthly']['price']);
+        $this->assertFalse($byKey['monthly']['is_default']);
+        $this->assertSame(0, $byKey['monthly']['trial_days']);
+
+        $this->assertSame('P6M', $byKey['semiannual']['period']);
+        $this->assertEquals(99.00, $byKey['semiannual']['price']);
+        $this->assertTrue($byKey['semiannual']['is_default']);
+        $this->assertSame(0, $byKey['semiannual']['trial_days']);
+
+        $this->assertSame('P1Y', $byKey['annual']['period']);
+        $this->assertEquals(179.99, $byKey['annual']['price']);
+        $this->assertFalse($byKey['annual']['is_default']);
+        $this->assertSame(3, $byKey['annual']['trial_days']);
+
+        $trialPlanKeys = array_values(array_map(
+            static fn (array $p): string => $p['key'],
+            array_filter($plans, static fn (array $p): bool => ($p['trial_days'] ?? 0) > 0),
+        ));
+        $this->assertSame(['annual'], $trialPlanKeys);
+    }
+
+    public function test_plan_trial_days_clamps_negative_and_omitted_values_to_zero(): void
+    {
+        $cases = [
+            ['key' => 'omitted', 'raw' => null, 'expected' => 0, 'include' => false],
+            ['key' => 'null_val', 'raw' => null, 'expected' => 0, 'include' => true],
+            ['key' => 'neg_many', 'raw' => -30, 'expected' => 0, 'include' => true],
+            ['key' => 'neg_one', 'raw' => -1, 'expected' => 0, 'include' => true],
+            ['key' => 'zero', 'raw' => 0, 'expected' => 0, 'include' => true],
+            ['key' => 'one', 'raw' => 1, 'expected' => 1, 'include' => true],
+            ['key' => 'week', 'raw' => 7, 'expected' => 7, 'include' => true],
+            ['key' => 'fortnight', 'raw' => 14, 'expected' => 14, 'include' => true],
+        ];
+
+        $configuredPlans = array_map(static function (array $case): array {
+            $plan = [
+                'key' => $case['key'],
+                'product_id' => 'com.sirati.pro.'.$case['key'],
+                'period' => 'P1M',
+                'period_months' => 1,
+                'price' => 19.99,
+                'name_key' => 'serverPlanMonthlyName',
+                'badge_key' => null,
+                'is_default' => false,
+            ];
+            if ($case['include']) {
+                $plan['trial_days'] = $case['raw'];
+            }
+
+            return $plan;
+        }, $cases);
+
+        config(['monetization.plans' => $configuredPlans]);
+
+        $gate = app(SubscriptionGate::class);
+        $plans = $gate->plans();
+
+        foreach ($cases as $i => $case) {
+            $this->assertSame($case['expected'], $plans[$i]['trial_days'], $case['key']);
+        }
+
+        foreach ([-10, -1, 0, 3, 14] as $topLevel) {
+            config(['monetization.trial_days' => $topLevel]);
+            $this->assertSame(max(0, $topLevel), $gate->trialDays());
         }
     }
 

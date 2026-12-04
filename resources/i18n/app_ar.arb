@@ -134,6 +134,14 @@
   "themeLight": "فاتح",
   "themeDark": "داكن",
   "pushNotifications": "إشعارات الدفع",
+  "settingsDecorativeMotion": "الحركة التزيينية",
+  "@settingsDecorativeMotion": {
+    "description": "Settings switch: animations that play by themselves (shines, floating pictures, glows)."
+  },
+  "settingsDecorativeMotionHint": "حركات خفيفة تعمل تلقائياً في الشاشات",
+  "@settingsDecorativeMotionHint": {
+    "description": "Subtitle of the decorative motion switch."
+  },
   "aboutSection": "حول",
   "privacyPolicy": "سياسة الخصوصية",
   "contactUs": "تواصل معنا",
@@ -697,9 +705,9 @@
       }
     }
   },
-  "premiumGateOtherAccount": "اشتراك App Store هذا مرتبط بحساب آخر في سيرتي. سجّل الدخول بذلك الحساب لاستخدامه. لا تستطيع الوصول إليه؟ راسلنا على {email} وسنساعدك.",
+  "premiumGateOtherAccount": "اشتراك المتجر هذا مرتبط بحساب آخر في سيرتي. سجّل الدخول بذلك الحساب لاستخدامه. لا تستطيع الوصول إليه؟ راسلنا على {email} وسنساعدك.",
   "@premiumGateOtherAccount": {
-    "description": "Shown when the Apple ID's subscription belongs to another Siratie account.",
+    "description": "Shown when the store account's subscription belongs to another Siratie account.",
     "placeholders": {
       "email": {
         "type": "String",
@@ -715,7 +723,7 @@
   "premiumGateStartTrial": "ابدأ التجربة المجانية",
   "premiumGateSubscribe": "اشترك الآن",
   "premiumGatePurchasing": "جارٍ الاشتراك...",
-  "premiumGateRenewNotice": "{price} {period}. يتجدد تلقائياً ويمكن الإلغاء في أي وقت من إعدادات Apple ID.",
+  "premiumGateRenewNotice": "{price} {period}. يتجدد تلقائياً ويمكن الإلغاء في أي وقت من إعدادات حساب المتجر.",
   "@premiumGateRenewNotice": {
     "placeholders": {
       "price": {
@@ -728,7 +736,7 @@
       }
     }
   },
-  "premiumGateRenewNoticeTrial": "{price} {period} بعد التجربة المجانية. يتجدد تلقائياً ويمكن الإلغاء في أي وقت من إعدادات Apple ID.",
+  "premiumGateRenewNoticeTrial": "{price} {period} بعد التجربة المجانية. يتجدد تلقائياً ويمكن الإلغاء في أي وقت من إعدادات حساب المتجر.",
   "@premiumGateRenewNoticeTrial": {
     "placeholders": {
       "price": {
@@ -745,7 +753,7 @@
   "premiumGateTerms": "شروط الاستخدام",
   "premiumGatePurchaseFailed": "تعذّر إتمام الشراء. حاول مرة أخرى.",
   "premiumGatePurchasePending": "عملية الشراء بانتظار الموافقة. سيُفتح الاشتراك المميز بعد الموافقة.",
-  "premiumGateStorePricesFailed": "تعذّر تحميل الأسعار من App Store.",
+  "premiumGateStorePricesFailed": "تعذّر تحميل الأسعار من المتجر.",
   "premiumGateSuccessTitle": "أصبحت مشتركاً في سيرتي المميز",
   "premiumGateSuccessBody": "تم فتح كل الميزات. يمكنك الآن تحميل سيرتك بدون علامة مائية.",
   "registerInterest": "سجّل اهتمامك",
@@ -4065,6 +4073,32 @@
       }
     }
   },
+  "serverNotifySmartJobTitle": "وظيفة مناسبة لك بشدة",
+  "serverNotifySmartJobBodyCompany": "توافق {matchPercent}% مع {jobTitle} لدى {company}. فصّل سيرتي لهذه الوظيفة الآن.",
+  "@serverNotifySmartJobBodyCompany": {
+    "placeholders": {
+      "matchPercent": {
+        "type": "String"
+      },
+      "jobTitle": {
+        "type": "String"
+      },
+      "company": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifySmartJobBody": "توافق {matchPercent}% مع {jobTitle}. فصّل سيرتي لهذه الوظيفة الآن.",
+  "@serverNotifySmartJobBody": {
+    "placeholders": {
+      "matchPercent": {
+        "type": "String"
+      },
+      "jobTitle": {
+        "type": "String"
+      }
+    }
+  },
   "serverAnalysisNotResume": "يبدو أن الملف المرفوع ليس سيرة ذاتية (مثلاً إيصال بنك أو فاتورة أو مستند غير مهني). يرجى رفع سيرتك الذاتية بصيغة PDF أو نص.",
   "serverPlanFreeTitle": "الخطة المجانية",
   "serverPlanFreeIncludesJobs": "تصفح الوظائف والإشعارات — مجاني دائماً",
@@ -4103,7 +4137,7 @@
     }
   },
   "subscriptionManage": "إدارة الاشتراك",
-  "subscriptionManageHint": "غيّر الخطة أو ألغِ الاشتراك من إعدادات Apple ID",
+  "subscriptionManageHint": "غيّر الخطة أو ألغِ الاشتراك من إعدادات حساب المتجر",
   "premiumChipLabel": "مميز",
   "premiumFeatureLabel": "ميزة مميزة",
   "premiumFeatureDownloadTitle": "حمّل سيرتك PDF بدون علامة مائية",
@@ -4142,5 +4176,51 @@
       }
     }
   },
-  "premiumUnlockAll": "افتح التحليل الكامل"
+  "premiumUnlockAll": "افتح التحليل الكامل",
+  "atsScoreUpSinceLast": "أعلى بـ {points} من آخر فحص لهذه السيرة",
+  "@atsScoreUpSinceLast": {
+    "placeholders": {
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "atsScoreDownSinceLast": "أقل بـ {points} من آخر فحص لهذه السيرة",
+  "@atsScoreDownSinceLast": {
+    "placeholders": {
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "coreGreetingMorning": "صباح الخير، {name}",
+  "@coreGreetingMorning": {
+    "description": "Home header greeting in the morning, with the user display name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "سارة"
+      }
+    }
+  },
+  "coreGreetingAfternoon": "مساء الخير، {name}",
+  "@coreGreetingAfternoon": {
+    "description": "Home header greeting in the afternoon, with the user display name. Arabic uses the evening greeting.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "سارة"
+      }
+    }
+  },
+  "coreGreetingEvening": "مساء الخير، {name}",
+  "@coreGreetingEvening": {
+    "description": "Home header greeting in the evening, with the user display name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "سارة"
+      }
+    }
+  }
 }

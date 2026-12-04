@@ -25,4 +25,9 @@ return [
     // Keyword-hit thresholds for job/education targeting (see DailyNotificationCandidateService).
     'job_match_min_score' => (int) env('SMART_NOTIFICATIONS_JOB_MATCH_MIN_SCORE', 2),
     'education_match_min_score' => (int) env('SMART_NOTIFICATIONS_EDUCATION_MATCH_MIN_SCORE', 1),
+
+    // Smart Job Alerts (high-match notifications on new Saudi job ingestion & daily planner).
+    'smart_job_alert_min_percent' => (int) env('SMART_NOTIFICATIONS_JOB_ALERT_MIN_PERCENT', 75),
+    'smart_job_alert_max_per_day' => (int) env('SMART_NOTIFICATIONS_JOB_ALERT_MAX_PER_DAY', 1),
+    'smart_job_alert_max_recipients_per_job' => (int) env('SMART_NOTIFICATIONS_JOB_ALERT_MAX_RECIPIENTS', 100),
 ];

@@ -559,6 +559,15 @@ class MobileContentController extends Controller
 
     private function notificationPayload(MobileNotification $notification): array
     {
+        $params = is_array($notification->text_params) ? $notification->text_params : [];
+        $matchPercent = isset($params['matchPercent']) && is_numeric($params['matchPercent'])
+            ? (int) $params['matchPercent']
+            : null;
+        $jobId = is_string($notification->action_url)
+            && preg_match('#^job-news/(\d+)(?:\?|$)#', $notification->action_url, $m) === 1
+            ? (int) $m[1]
+            : null;
+
         return [
             'id' => $notification->id,
             'type' => $notification->type,
@@ -566,6 +575,8 @@ class MobileContentController extends Controller
             'body' => $notification->displayBody(),
             'action_type' => $notification->action_type,
             'action_url' => $notification->action_url,
+            'job_id' => $jobId,
+            'match_percent' => $matchPercent,
             'is_read' => $notification->read_at !== null,
             'created_label' => $notification->created_at?->diffForHumans(),
             'created_at' => $notification->created_at?->toISOString(),

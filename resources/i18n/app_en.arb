@@ -127,6 +127,8 @@
   "themeLight": "Light",
   "themeDark": "Dark",
   "pushNotifications": "Push notifications",
+  "settingsDecorativeMotion": "Decorative motion",
+  "settingsDecorativeMotionHint": "Small animations that play by themselves",
   "aboutSection": "About",
   "privacyPolicy": "Privacy policy",
   "contactUs": "Contact us",
@@ -690,9 +692,9 @@
       }
     }
   },
-  "premiumGateOtherAccount": "This App Store subscription belongs to another Siratie account. Sign in with that account to use it. Can't access it? Email {email} and we'll help.",
+  "premiumGateOtherAccount": "This store subscription belongs to another Siratie account. Sign in with that account to use it. Can't access it? Email {email} and we'll help.",
   "@premiumGateOtherAccount": {
-    "description": "Shown when the Apple ID's subscription belongs to another Siratie account.",
+    "description": "Shown when the store account's subscription belongs to another Siratie account.",
     "placeholders": {
       "email": {
         "type": "String",
@@ -708,7 +710,7 @@
   "premiumGateStartTrial": "Start free trial",
   "premiumGateSubscribe": "Subscribe",
   "premiumGatePurchasing": "Subscribing...",
-  "premiumGateRenewNotice": "{price} {period}. Renews automatically. Cancel anytime in your Apple ID settings.",
+  "premiumGateRenewNotice": "{price} {period}. Renews automatically. Cancel anytime in your store account settings.",
   "@premiumGateRenewNotice": {
     "placeholders": {
       "price": {
@@ -721,7 +723,7 @@
       }
     }
   },
-  "premiumGateRenewNoticeTrial": "{price} {period} after the free trial. Renews automatically. Cancel anytime in your Apple ID settings.",
+  "premiumGateRenewNoticeTrial": "{price} {period} after the free trial. Renews automatically. Cancel anytime in your store account settings.",
   "@premiumGateRenewNoticeTrial": {
     "placeholders": {
       "price": {
@@ -738,7 +740,7 @@
   "premiumGateTerms": "Terms of Use",
   "premiumGatePurchaseFailed": "Couldn't complete the purchase. Try again.",
   "premiumGatePurchasePending": "Your purchase is waiting for approval. Premium opens once it's approved.",
-  "premiumGateStorePricesFailed": "Couldn't load prices from the App Store.",
+  "premiumGateStorePricesFailed": "Couldn't load prices from the store.",
   "premiumGateSuccessTitle": "You're now a Siratie Premium member",
   "premiumGateSuccessBody": "Every feature is unlocked. You can now download your CV without a watermark.",
   "registerInterest": "Register interest",
@@ -1623,6 +1625,9 @@
   "serverNotifyNewJobBodyCompany": "New role: {jobTitle} at {company}",
   "serverNotifyNewJobBodyLocation": "New role: {jobTitle} in {location}",
   "serverNotifyNewJobBodyLocationCompany": "New role: {jobTitle} in {location} at {company}",
+  "serverNotifySmartJobTitle": "Strong job match for you",
+  "serverNotifySmartJobBodyCompany": "{matchPercent}% match for {jobTitle} at {company}. Tailor my CV for this job.",
+  "serverNotifySmartJobBody": "{matchPercent}% match for {jobTitle}. Tailor my CV for this job.",
   "serverAnalysisNotResume": "This file does not look like a CV (for example a bank receipt, an invoice or another non-career document). Please upload your CV as a PDF or text.",
   "serverPlanFreeTitle": "Free plan",
   "serverPlanFreeIncludesJobs": "Job board and alerts — free forever",
@@ -1644,7 +1649,7 @@
     }
   },
   "subscriptionManage": "Manage subscription",
-  "subscriptionManageHint": "Change plan or cancel in your Apple ID settings",
+  "subscriptionManageHint": "Change plan or cancel in your store account settings",
   "premiumChipLabel": "Premium",
   "premiumFeatureLabel": "Premium feature",
   "premiumFeatureDownloadTitle": "Download a clean PDF",
@@ -1663,5 +1668,45 @@
   "premiumHomeBody": "Clean PDFs, AI writing, full analysis and Job Match.",
   "premiumHomeCvsToday": "{used} of {limit} free CVs today",
   "premiumHomeAnalysesToday": "{used} of {limit} free analyses today",
-  "premiumUnlockAll": "Unlock the full analysis"
+  "premiumUnlockAll": "Unlock the full analysis",
+  "atsScoreUpSinceLast": "Up {points} since your last scan of this CV",
+  "@atsScoreUpSinceLast": {
+    "placeholders": {
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "atsScoreDownSinceLast": "Down {points} since your last scan of this CV",
+  "@atsScoreDownSinceLast": {
+    "placeholders": {
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "coreGreetingMorning": "Good morning, {name}",
+  "@coreGreetingMorning": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "coreGreetingAfternoon": "Good afternoon, {name}",
+  "@coreGreetingAfternoon": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "coreGreetingEvening": "Good evening, {name}",
+  "@coreGreetingEvening": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

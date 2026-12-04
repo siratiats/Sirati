@@ -116,6 +116,89 @@ class NotificationPolicyService
         ];
     }
 
+    /**
+     * Policy evaluation for instant / post-aggregation smart job alerts.
+     * Enforces global toggle, user opt-in, active token, quiet hours,
+     * daily smart-alert cap, minimum gap, and weekly notification cap.
+     *
+     * @param  Collection<int, NotificationDecision>  $recentDecisions
+     * @return array{allowed: bool, reason: ?string, scheduled_for: ?Carbon}
+     */
+    public function evaluateSmartJobAlert(
+        User $user,
+        NotificationPreference $preference,
+        Collection $recentDecisions,
+        ?Carbon $now = null,
+    ): array {
+        $now = $now?->copy() ?? now();
+
+        if (! config('smart_notifications.enabled')) {
+            return $this->deny('feature_disabled');
+        }
+
+        if (! $preference->enabled) {
+            return $this->deny('opted_out');
+        }
+
+        if ($user->fcmTokens()->where('is_active', true)->doesntExist()) {
+            return $this->deny('no_active_token');
+        }
+
+        $localNow = $this->localNow($preference, $now);
+
+        if ($this->inQuietHours($preference, $localNow)) {
+            return $this->deny('quiet_hours');
+        }
+
+        $activeRecent = $recentDecisions
+            ->filter(fn (NotificationDecision $d) => in_array($d->status, NotificationDecision::ACTIVE_STATUSES, true));
+
+        $maxPerDay = max(1, (int) config('smart_notifications.smart_job_alert_max_per_day', 1));
+        $dayStartUtc = $now->copy()->subHours(24);
+        $dayCount = $activeRecent
+            ->filter(function (NotificationDecision $d) use ($dayStartUtc) {
+                $anchor = $d->queued_at ?? $d->created_at;
+
+                return $anchor !== null && $anchor->greaterThanOrEqualTo($dayStartUtc);
+            })
+            ->count();
+
+        if ($dayCount >= $maxPerDay) {
+            return $this->deny('daily_cap');
+        }
+
+        $minGapHours = (int) config('smart_notifications.minimum_gap_hours', 24);
+        $lastActiveSend = $activeRecent
+            ->sortByDesc(fn (NotificationDecision $d) => $d->queued_at ?? $d->created_at)
+            ->first();
+
+        if ($lastActiveSend !== null) {
+            $anchor = $lastActiveSend->queued_at ?? $lastActiveSend->created_at;
+            if ($anchor !== null && $anchor->greaterThan($now->copy()->subHours($minGapHours))) {
+                return $this->deny('min_gap');
+            }
+        }
+
+        $maxPerWeek = (int) ($preference->max_per_week ?: config('smart_notifications.default_max_per_week', 4));
+        $weekCount = $activeRecent
+            ->filter(function (NotificationDecision $d) use ($now) {
+                $anchor = $d->queued_at ?? $d->created_at;
+
+                return $anchor !== null && $anchor->greaterThanOrEqualTo($now->copy()->subDays(7));
+            })
+            ->count();
+
+        if ($weekCount >= $maxPerWeek) {
+            return $this->deny('weekly_cap');
+        }
+
+        return [
+            'allowed' => true,
+            'reason' => null,
+            'scheduled_for' => $now->copy(),
+        ];
+    }
+
     public function idempotencyKey(int $userId, string $ruleKey, string $localDate): string
     {
         return "daily:{$userId}:{$ruleKey}:{$localDate}";

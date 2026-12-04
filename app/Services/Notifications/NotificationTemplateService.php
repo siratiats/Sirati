@@ -27,6 +27,7 @@ class NotificationTemplateService
         'serverNotifyCvReadyTitle' => ['serverNotifyCvReadyBody'],
         'serverNotifyCvFailedTitle' => ['serverNotifyCvFailedBody'],
         'serverNotifyNewJobTitle' => ['serverNotifyNewJobBodyLocationCompany', 'serverNotifyNewJobBodyLocation', 'serverNotifyNewJobBodyCompany', 'serverNotifyNewJobBody'],
+        'serverNotifySmartJobTitle' => ['serverNotifySmartJobBodyCompany', 'serverNotifySmartJobBody'],
     ];
 
     /**
@@ -71,6 +72,26 @@ class NotificationTemplateService
         };
 
         return new NotificationText('serverNotifyNewJobTitle', $body, $params);
+    }
+
+    /**
+     * A high-match smart job alert displaying match percentage, job title,
+     * optional company (never invented), and a direct "Tailor my CV" CTA.
+     */
+    public function smartJobAlert(string $jobTitle, ?string $company, int $matchPercent): NotificationText
+    {
+        $percent = max(0, min(100, $matchPercent));
+        $params = array_filter([
+            'matchPercent' => (string) $percent,
+            'jobTitle' => $this->safeTip($jobTitle) ?? '',
+            'company' => $this->safeTip($company),
+        ], fn ($value) => $value !== null);
+
+        $body = isset($params['company'])
+            ? 'serverNotifySmartJobBodyCompany'
+            : 'serverNotifySmartJobBody';
+
+        return new NotificationText('serverNotifySmartJobTitle', $body, $params);
     }
 
     /**
@@ -135,6 +156,11 @@ class NotificationTemplateService
     {
         $title = $this->safeTip($ctx['job_title'] ?? null);
         $company = $this->safeTip($ctx['company'] ?? null);
+        $matchPercent = $ctx['match_percent'] ?? null;
+
+        if ($title !== null && is_numeric($matchPercent)) {
+            return $this->smartJobAlert($title, $company, (int) $matchPercent);
+        }
 
         return match (true) {
             $title !== null && $company !== null => new NotificationText('serverNotifyMatchingJobTitle', 'serverNotifyMatchingJobBodyTitleCompany', ['jobTitle' => $title, 'company' => $company]),

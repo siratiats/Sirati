@@ -2,14 +2,9 @@
 
 namespace App\Services\Jobs;
 
-use App\Jobs\SendPushNotificationJob;
 use App\Models\JobNews;
 use App\Models\JobTitle;
-use App\Models\NotificationDecision;
-use App\Models\User;
-use App\Services\Notifications\NotificationPolicyService;
-use App\Services\Notifications\NotificationPreferenceService;
-use App\Services\Notifications\NotificationTemplateService;
+use App\Services\Notifications\SmartJobAlertService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -18,17 +13,11 @@ use Illuminate\Support\Str;
 
 class SaudiJobAggregatorService
 {
-    /**
-     * Set of user IDs already notified during the current aggregation run to prevent spam.
-     *
-     * @var array<int, bool>
-     */
-    private array $notifiedUsersInBatch = [];
-
     public function __construct(
         private readonly JobTaxonomyMatcher $matcher,
         private readonly ApplyLinkExtractor $applyLinks,
         private readonly JobPostClassifier $classifier,
+        private readonly SmartJobAlertService $smartJobAlerts,
     ) {}
 
     /** Aggregated posts rarely state a deadline; they retire after this many days. */
@@ -92,7 +81,7 @@ class SaudiJobAggregatorService
         $errors = [];
 
         // Reset batch notifications tracking so users only receive max 1 notification per aggregate run
-        $this->notifiedUsersInBatch = [];
+        $this->smartJobAlerts->resetBatch();
 
         foreach ($feeds as $feed) {
             try {
@@ -533,142 +522,11 @@ class SaudiJobAggregatorService
     }
 
     /**
-     * Dispatch push notifications safely to interested candidates, respecting:
-     * - Smart notifications global enable toggle
-     * - User notification preference (opt-in)
-     * - Quiet hours (e.g. 21:00 to 09:00)
-     * - Minimum 24-hour gap between notifications
-     * - Weekly notification cap
-     * - Anti-batch flooding (max 1 notification per user per aggregation run)
+     * Dispatch smart job alerts safely to high-match candidates via SmartJobAlertService.
      */
     public function notifyInterestedCandidates(JobNews $job): void
     {
-        if (! $job->job_title_id) {
-            return;
-        }
-
-        // 1. Check global toggle
-        if (! config('smart_notifications.enabled')) {
-            return;
-        }
-
-        /** @var NotificationPolicyService $policy */
-        $policy = app(NotificationPolicyService::class);
-        /** @var NotificationPreferenceService $preferences */
-        $preferences = app(NotificationPreferenceService::class);
-
-        // Find candidate users whose registered job title matches this job
-        $users = User::query()
-            ->where('job_title_id', $job->job_title_id)
-            ->whereNotNull('email_verified_at')
-            ->whereHas('fcmTokens', fn ($q) => $q->where('is_active', true))
-            ->limit(100)
-            ->get();
-
-        $now = now();
-
-        foreach ($users as $user) {
-            // 2. Prevent sending multiple alerts to the same user in a single aggregation run
-            if (isset($this->notifiedUsersInBatch[$user->id])) {
-                continue;
-            }
-
-            $preference = $preferences->forUser($user);
-
-            // 3. User opted in check
-            if (! $preference->enabled) {
-                continue;
-            }
-
-            // 4. Quiet hours check
-            $localNow = $policy->localNow($preference, $now);
-            if ($policy->inQuietHours($preference, $localNow)) {
-                continue;
-            }
-
-            // 5. Check recent decisions for minimum 24h gap
-            $recentDecisions = NotificationDecision::query()
-                ->where('user_id', $user->id)
-                ->where('created_at', '>=', $now->copy()->subDays(7))
-                ->get();
-
-            $lastActiveSend = $recentDecisions
-                ->filter(fn (NotificationDecision $d) => in_array($d->status, NotificationDecision::ACTIVE_STATUSES, true))
-                ->sortByDesc(fn (NotificationDecision $d) => $d->queued_at ?? $d->created_at)
-                ->first();
-
-            $minGapHours = (int) config('smart_notifications.minimum_gap_hours', 24);
-            if ($lastActiveSend !== null) {
-                $anchor = $lastActiveSend->queued_at ?? $lastActiveSend->created_at;
-                if ($anchor !== null && $anchor->greaterThan($now->copy()->subHours($minGapHours))) {
-                    continue;
-                }
-            }
-
-            // 6. Check weekly notification cap
-            $maxPerWeek = (int) ($preference->max_per_week ?: config('smart_notifications.default_max_per_week', 4));
-            $weekCount = $recentDecisions
-                ->filter(fn (NotificationDecision $d) => in_array($d->status, NotificationDecision::ACTIVE_STATUSES, true))
-                ->count();
-
-            if ($weekCount >= $maxPerWeek) {
-                continue;
-            }
-
-            // 7. Idempotency per user per job
-            $idempotencyKey = "realtime_job:{$user->id}:{$job->id}";
-
-            // Catalog labels in the user's notification language (#12); no
-            // company or place is added when the post has none.
-            $text = app(NotificationTemplateService::class)->newJob((string) $job->title, $job->company, $job->location);
-            $language = $preference->language ?? 'ar';
-            $title = $text->title($language);
-            $body = $text->body($language);
-
-            // The unique idempotency_key makes this atomic across concurrent runs.
-            $decision = NotificationDecision::query()->createOrFirst([
-                'idempotency_key' => $idempotencyKey,
-            ], [
-                'user_id' => $user->id,
-                'rule_key' => 'matching_job',
-                'template_key' => 'matching_job',
-                'context' => [
-                    'type' => 'job_match',
-                    'job_id' => (string) $job->id,
-                    'job_title' => $job->title,
-                    'company' => $job->company,
-                    'action_type' => 'screen',
-                    'action_url' => 'job-news/'.$job->id,
-                    'language' => $preference->language ?? 'ar',
-                ],
-                'scheduled_for' => $now,
-                'status' => 'queued',
-                'queued_at' => $now,
-            ]);
-
-            if (! $decision->wasRecentlyCreated) {
-                continue;
-            }
-
-            // Mark user notified in this batch
-            $this->notifiedUsersInBatch[$user->id] = true;
-
-            SendPushNotificationJob::dispatch(
-                userId: $user->id,
-                title: $title,
-                body: $body,
-                type: 'job_match',
-                actionType: 'screen',
-                actionUrl: 'job-news/'.$job->id,
-                data: [
-                    'type' => 'job_match',
-                    'job_id' => (string) $job->id,
-                    'action_url' => 'job-news/'.$job->id,
-                    'decision_id' => (string) $decision->id,
-                ],
-                text: $text->toArray(),
-            );
-        }
+        $this->smartJobAlerts->notifyForJob($job);
     }
 
     /**

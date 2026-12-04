@@ -89,6 +89,7 @@ return [
             'period' => 'P1M',
             'period_months' => 1,
             'price' => 19.99,
+            'trial_days' => 0,
             // Catalog labels (#12), editable in the admin Labels page.
             'name_key' => 'serverPlanMonthlyName',
             'badge_key' => null,
@@ -100,6 +101,7 @@ return [
             'period' => 'P6M',
             'period_months' => 6,
             'price' => 99.00,
+            'trial_days' => 0,
             'name_key' => 'serverPlanSixMonthsName',
             'badge_key' => 'serverPlanSixMonthsBadge',
             'is_default' => true,
@@ -110,6 +112,7 @@ return [
             'period' => 'P1Y',
             'period_months' => 12,
             'price' => 179.99,
+            'trial_days' => (int) env('SUBSCRIPTION_TRIAL_DAYS', 3),
             'name_key' => 'serverPlanAnnualName',
             'badge_key' => null,
             'is_default' => false,

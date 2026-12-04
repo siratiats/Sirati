@@ -318,7 +318,7 @@ class SubscriptionGate
 
     public function trialDays(): int
     {
-        return (int) config('monetization.trial_days', 0);
+        return max(0, (int) config('monetization.trial_days', 0));
     }
 
     /**
@@ -331,12 +331,14 @@ class SubscriptionGate
         return array_values(array_map(static function (array $plan) use ($currency): array {
             $months = max(1, (int) ($plan['period_months'] ?? 1));
             $price = (float) ($plan['price'] ?? 0);
+            $trialDays = max(0, (int) ($plan['trial_days'] ?? 0));
 
             return [
                 ...$plan,
                 ...self::planLabels($plan),
                 'currency' => $currency,
                 'price_per_month' => round($price / $months, 2),
+                'trial_days' => $trialDays,
             ];
         }, (array) config('monetization.plans', [])));
     }

@@ -46,6 +46,10 @@ class DailyNotificationCandidateService
     /** @var Collection<int, JobTitle>|null */
     private ?Collection $jobTitleTaxonomyMemo = null;
 
+    public function __construct(
+        private readonly SmartJobMatchScorer $jobScorer,
+    ) {}
+
     /**
      * Drop memoized lookup sets.
      *
@@ -58,6 +62,7 @@ class DailyNotificationCandidateService
         $this->jobCandidatesMemoDate = null;
         $this->educationItemsMemo = null;
         $this->jobTitleTaxonomyMemo = null;
+        $this->jobScorer->flushCaches();
     }
 
     /**
@@ -87,7 +92,7 @@ class DailyNotificationCandidateService
             ->latest('published_at')
             ->latest('id')
             ->limit(100)
-            ->get(['id', 'title', 'body', 'company', 'published_at']);
+            ->get(['id', 'title', 'body', 'company', 'job_title_id', 'category', 'city', 'location', 'is_remote', 'skills_required', 'published_at']);
     }
 
     /**
@@ -114,7 +119,7 @@ class DailyNotificationCandidateService
         return $this->jobTitleTaxonomyMemo ??= JobTitle::query()
             ->active()
             ->where('slug', '!=', 'other')
-            ->get(['id', 'slug', 'name_ar', 'name_en', 'keywords']);
+            ->get(['id', 'slug', 'name_ar', 'name_en', 'category', 'keywords']);
     }
 
     /**
@@ -234,34 +239,47 @@ class DailyNotificationCandidateService
 
     private function matchingJob(User $user): ?DailyNotificationCandidate
     {
-        $keywords = $this->interestKeywords($user);
-        if ($keywords === []) {
+        $taxonomy = $this->jobTitleTaxonomy();
+        $profile = $this->jobScorer->buildUserProfile($user, $taxonomy);
+        if ($profile['keywords'] === [] && $profile['job_title_ids'] === []) {
             return null;
         }
 
         $candidates = $this->jobCandidates();
+        if ($candidates->isEmpty()) {
+            return null;
+        }
 
+        $notifiedJobIds = $this->jobScorer->notifiedJobIdsForUser($user);
         $minScore = (int) config(
             'smart_notifications.job_match_min_score',
             self::JOB_MATCH_MIN_SCORE,
         );
 
         $best = null;
-        $bestScore = 0;
+        $bestPercent = 0;
+        $bestKeywordHits = 0;
 
         foreach ($candidates as $job) {
-            $score = $this->keywordHitScore(
-                $keywords,
-                (string) $job->title.' '.(string) $job->body,
-            );
+            if (isset($notifiedJobIds[(int) $job->id])) {
+                continue;
+            }
 
-            if ($score > $bestScore) {
-                $bestScore = $score;
+            $scored = $this->jobScorer->score($user, $job, $profile, $taxonomy);
+            $meetsRelevance = $scored['keyword_hits'] >= $minScore || $scored['taxonomy_match'];
+            if (! $meetsRelevance || $scored['match_percent'] <= 0) {
+                continue;
+            }
+
+            if ($scored['match_percent'] > $bestPercent
+                || ($scored['match_percent'] === $bestPercent && $scored['keyword_hits'] > $bestKeywordHits)) {
+                $bestPercent = $scored['match_percent'];
+                $bestKeywordHits = $scored['keyword_hits'];
                 $best = $job;
             }
         }
 
-        if ($best === null || $bestScore < $minScore) {
+        if ($best === null) {
             return null;
         }
 
@@ -270,12 +288,13 @@ class DailyNotificationCandidateService
             templateKey: 'matching_job',
             type: 'job',
             actionType: 'screen',
-            actionUrl: 'job-news/'.$best->id,
+            actionUrl: $this->jobScorer->jobActionUrl((int) $best->id),
             context: [
                 'job_id' => $best->id,
                 'job_title' => $best->title,
                 'company' => $best->company,
-                'match_score' => $bestScore,
+                'match_score' => $bestKeywordHits,
+                'match_percent' => $bestPercent,
             ],
         );
     }

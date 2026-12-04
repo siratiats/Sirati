@@ -233,8 +233,10 @@ class SmartNotificationsTest extends TestCase
 
         $this->assertNotNull($candidate);
         $this->assertSame('matching_job', $candidate->ruleKey);
-        $this->assertSame('job-news/'.$job->id, $candidate->actionUrl);
+        $this->assertSame('job-news/'.$job->id.'?action=match', $candidate->actionUrl);
         $this->assertGreaterThanOrEqual(2, $candidate->context['match_score']);
+        $this->assertGreaterThan(0, $candidate->context['match_percent']);
+        $this->assertLessThanOrEqual(100, $candidate->context['match_percent']);
     }
 
     public function test_analysis_derived_titles_take_precedence_over_declared_job_title(): void
@@ -267,7 +269,7 @@ class SmartNotificationsTest extends TestCase
 
         $this->assertNotNull($candidate);
         $this->assertSame('matching_job', $candidate->ruleKey);
-        $this->assertSame('job-news/'.$analysisJob->id, $candidate->actionUrl);
+        $this->assertSame('job-news/'.$analysisJob->id.'?action=match', $candidate->actionUrl);
     }
 
     public function test_user_with_neither_job_title_nor_cv_titles_falls_through_to_daily_tip(): void
