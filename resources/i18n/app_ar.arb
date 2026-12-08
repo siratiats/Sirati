@@ -4099,6 +4099,59 @@
       }
     }
   },
+  "serverNotifyFieldJobTitle": "وظيفة جديدة في {field}",
+  "@serverNotifyFieldJobTitle": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobFallbackTitle": "وظيفة جديدة مناسبة لك",
+  "serverNotifyFieldJobBodyCompanyCity": "{jobTitle} — {company} ({city})",
+  "@serverNotifyFieldJobBodyCompanyCity": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      },
+      "company": {
+        "type": "String"
+      },
+      "city": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobBodyCompany": "{jobTitle} — {company}",
+  "@serverNotifyFieldJobBodyCompany": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      },
+      "company": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobBodyCity": "{jobTitle} — {city}",
+  "@serverNotifyFieldJobBodyCity": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      },
+      "city": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobBody": "{jobTitle}",
+  "@serverNotifyFieldJobBody": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      }
+    }
+  },
   "serverAnalysisNotResume": "يبدو أن الملف المرفوع ليس سيرة ذاتية (مثلاً إيصال بنك أو فاتورة أو مستند غير مهني). يرجى رفع سيرتك الذاتية بصيغة PDF أو نص.",
   "serverPlanFreeTitle": "الخطة المجانية",
   "serverPlanFreeIncludesJobs": "تصفح الوظائف والإشعارات — مجاني دائماً",

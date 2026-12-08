@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\JobNews;
+use App\Services\Jobs\JobPostClassifier;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -199,6 +200,9 @@ class JobsImportService
 
         if ($title === null) {
             throw new \InvalidArgumentException('Missing required field: title.');
+        }
+        if (! JobPostClassifier::isValidTitleText($title)) {
+            throw new \InvalidArgumentException('Invalid title: title must be a clear job title, not a date or number.');
         }
         if ($body === null) {
             throw new \InvalidArgumentException('Missing required field: body/description.');

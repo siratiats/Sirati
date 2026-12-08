@@ -158,7 +158,7 @@ class AdminMonitoringTest extends TestCase
                 );
                 $this->assertTrue($window['start']->lte($window['end']));
                 $this->assertSame($window['start']->copy()->startOfDay()->getTimestamp(), $window['start']->getTimestamp());
-                $this->assertCount(['today' => $window['end']->hour + 1, '7d' => 7, '30d' => 30][$range], $window['buckets']);
+                $this->assertCount(['today' => $window['end']->hour + 1, '7d' => 7, '30d' => 30, 'custom' => 7][$range], $window['buckets']);
             }
         }
     }

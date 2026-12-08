@@ -365,6 +365,9 @@ class MobileAuthController extends Controller
             Storage::disk('public')->delete($user->avatar_path);
         }
         $user->mobileNotifications()->delete();
+        if (\Illuminate\Support\Facades\Schema::hasTable('education_waitlist_entries')) {
+            \App\Models\EducationWaitlistEntry::where('user_id', $user->id)->delete();
+        }
         $user->fcmTokens()->delete();
         $user->tokens()->delete();
         // App Store 5.1.1(v): deleting the account revokes Sign in with Apple.

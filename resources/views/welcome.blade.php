@@ -783,5 +783,23 @@
 
   document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
 </script>
+<script>
+  (function trackVisit() {
+    function send() {
+      try {
+        const body = JSON.stringify({ path: location.pathname, locale: document.documentElement.lang || 'ar', referrer: document.referrer || '' });
+        const sent = navigator.sendBeacon && navigator.sendBeacon('/api/site-visits', new Blob([body], { type: 'application/json' }));
+        if (!sent) {
+          fetch('/api/site-visits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+        }
+      } catch (e) {}
+    }
+    if (document.prerendering) {
+      document.addEventListener('prerenderingchange', send, { once: true });
+    } else {
+      send();
+    }
+  })();
+</script>
 </body>
 </html>

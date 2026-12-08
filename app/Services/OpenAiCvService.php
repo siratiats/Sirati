@@ -42,7 +42,7 @@ class OpenAiCvService implements CvAiProvider
      */
     public function analysisAdvice(array $score, string $resumeText, string $jobTitle, ?string $jobDescription = null): array
     {
-        $fallback = app(DeepInfraCvService::class);
+        $fallback = app(GeminiCvService::class);
 
         return AiProviderFallback::attempt(
             // System prefix is static (cacheable); all per-request values stay in the user message.
@@ -54,7 +54,7 @@ class OpenAiCvService implements CvAiProvider
             $fallback->isConfigured()
                 ? fn (): array => $fallback->analysisAdvice($score, $resumeText, $jobTitle, $jobDescription)
                 : null,
-            'OpenAI analysisAdvice failed, falling back to DeepInfra',
+            'OpenAI analysisAdvice failed, falling back to Gemini',
         );
     }
 
@@ -66,7 +66,7 @@ class OpenAiCvService implements CvAiProvider
      */
     public function generateCv(array $data): array
     {
-        $fallback = app(DeepInfraCvService::class);
+        $fallback = app(GeminiCvService::class);
 
         return AiProviderFallback::attempt(
             fn (): array => (new GenerateCvResultGuard)->enforce($this->requestJson(
@@ -77,7 +77,7 @@ class OpenAiCvService implements CvAiProvider
             $fallback->isConfigured()
                 ? fn (): array => $fallback->generateCv($data)
                 : null,
-            'OpenAI generateCv failed, falling back to DeepInfra',
+            'OpenAI generateCv failed, falling back to Gemini',
         );
     }
 
@@ -89,7 +89,7 @@ class OpenAiCvService implements CvAiProvider
      */
     public function enhanceCvField(string $field, string $draft, string $jobTitle, string $language): array
     {
-        $fallback = app(DeepInfraCvService::class);
+        $fallback = app(GeminiCvService::class);
 
         return AiProviderFallback::attempt(
             function () use ($field, $draft, $jobTitle, $language): array {
@@ -105,13 +105,13 @@ class OpenAiCvService implements CvAiProvider
             $fallback->isConfigured()
                 ? fn (): array => $fallback->enhanceCvField($field, $draft, $jobTitle, $language)
                 : null,
-            'OpenAI enhanceCvField failed, falling back to DeepInfra',
+            'OpenAI enhanceCvField failed, falling back to Gemini',
         );
     }
 
     public function enhanceJobDescription(string $jobTitle, ?string $jobDescription, string $language): array
     {
-        $fallback = app(DeepInfraCvService::class);
+        $fallback = app(GeminiCvService::class);
 
         return AiProviderFallback::attempt(
             function () use ($jobTitle, $jobDescription, $language): array {
@@ -126,13 +126,13 @@ class OpenAiCvService implements CvAiProvider
             $fallback->isConfigured()
                 ? fn (): array => $fallback->enhanceJobDescription($jobTitle, $jobDescription, $language)
                 : null,
-            'OpenAI enhanceJobDescription failed, falling back to DeepInfra',
+            'OpenAI enhanceJobDescription failed, falling back to Gemini',
         );
     }
 
     public function classifyDocument(string $text): array
     {
-        $fallback = app(DeepInfraCvService::class);
+        $fallback = app(GeminiCvService::class);
 
         return AiProviderFallback::attempt(
             fn (): array => $this->requestJson(
@@ -143,7 +143,7 @@ class OpenAiCvService implements CvAiProvider
             $fallback->isConfigured()
                 ? fn (): array => $fallback->classifyDocument($text)
                 : null,
-            'OpenAI classifyDocument failed, falling back to DeepInfra',
+            'OpenAI classifyDocument failed, falling back to Gemini',
         );
     }
 
@@ -157,7 +157,7 @@ class OpenAiCvService implements CvAiProvider
      */
     public function jobMatchAdvice(array $cvSnapshot, string $jobDescription, string $language): array
     {
-        $fallback = app(DeepInfraCvService::class);
+        $fallback = app(GeminiCvService::class);
 
         return AiProviderFallback::attempt(
             function () use ($cvSnapshot, $jobDescription, $language): array {
@@ -172,7 +172,7 @@ class OpenAiCvService implements CvAiProvider
             $fallback->isConfigured()
                 ? fn (): array => $fallback->jobMatchAdvice($cvSnapshot, $jobDescription, $language)
                 : null,
-            'OpenAI jobMatchAdvice failed, falling back to DeepInfra',
+            'OpenAI jobMatchAdvice failed, falling back to Gemini',
         );
     }
 

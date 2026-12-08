@@ -8,6 +8,7 @@ use App\Models\AiCallLog;
 use App\Services\Ai\AiCallContext;
 use App\Services\Ai\AiHttpRetry;
 use App\Services\Ai\AiOutputTruncation;
+use App\Services\Ai\AiProviderFallback;
 use App\Services\Ai\AiTimeouts;
 use App\Services\Ai\EnhanceCvFieldResultGuard;
 use App\Services\Ai\GenerateCvResultGuard;
@@ -47,10 +48,18 @@ class ClaudeCvService implements CvAiProvider
      */
     public function analysisAdvice(array $score, string $resumeText, string $jobTitle, ?string $jobDescription = null): array
     {
-        return $this->requestJson(
-            'analysis_advice',
-            (new AnalysisAdviceSystemPrompt)->build(),
-            AnalysisAdviceSystemPrompt::userMessage($score, $resumeText, $jobTitle, $jobDescription)
+        $fallback = app(GeminiCvService::class);
+
+        return AiProviderFallback::attempt(
+            fn (): array => $this->requestJson(
+                'analysis_advice',
+                (new AnalysisAdviceSystemPrompt)->build(),
+                AnalysisAdviceSystemPrompt::userMessage($score, $resumeText, $jobTitle, $jobDescription)
+            ),
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->analysisAdvice($score, $resumeText, $jobTitle, $jobDescription)
+                : null,
+            'Claude analysisAdvice failed, falling back to Gemini',
         );
     }
 
@@ -62,11 +71,19 @@ class ClaudeCvService implements CvAiProvider
      */
     public function generateCv(array $data): array
     {
-        return (new GenerateCvResultGuard)->enforce($this->requestJson(
-            'generate_cv',
-            GenerateCvPrompt::systemPrompt(),
-            GenerateCvPrompt::userPrompt($data),
-        ), 'Claude');
+        $fallback = app(GeminiCvService::class);
+
+        return AiProviderFallback::attempt(
+            fn (): array => (new GenerateCvResultGuard)->enforce($this->requestJson(
+                'generate_cv',
+                GenerateCvPrompt::systemPrompt(),
+                GenerateCvPrompt::userPrompt($data),
+            ), 'Claude'),
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->generateCv($data)
+                : null,
+            'Claude generateCv failed, falling back to Gemini',
+        );
     }
 
     /**
@@ -77,33 +94,61 @@ class ClaudeCvService implements CvAiProvider
      */
     public function enhanceCvField(string $field, string $draft, string $jobTitle, string $language): array
     {
-        $languageName = $language === 'en' ? 'English' : 'Arabic';
-        $result = $this->requestJson(
-            'enhance_cv_field',
-            EnhanceCvFieldSystemPrompt::for($field),
-            "Rewrite the {$field} CV field in {$languageName} for the target role. Keep every fact grounded in the draft.\n\nTarget job title: {$jobTitle}\n\nDraft:\n".mb_substr($draft, 0, 12000)."\n\nReturn enhanced_text, changes_made, missing_facts, ats_keywords_added, and unverified_claims. Return unverified_claims as an empty array; server-side validation populates it.",
-        );
+        $fallback = app(GeminiCvService::class);
 
-        return (new EnhanceCvFieldResultGuard)->enforce($result, $draft, $language);
+        return AiProviderFallback::attempt(
+            function () use ($field, $draft, $jobTitle, $language): array {
+                $languageName = $language === 'en' ? 'English' : 'Arabic';
+                $result = $this->requestJson(
+                    'enhance_cv_field',
+                    EnhanceCvFieldSystemPrompt::for($field),
+                    "Rewrite the {$field} CV field in {$languageName} for the target role. Keep every fact grounded in the draft.\n\nTarget job title: {$jobTitle}\n\nDraft:\n".mb_substr($draft, 0, 12000)."\n\nReturn enhanced_text, changes_made, missing_facts, ats_keywords_added, and unverified_claims. Return unverified_claims as an empty array; server-side validation populates it.",
+                );
+
+                return (new EnhanceCvFieldResultGuard)->enforce($result, $draft, $language);
+            },
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->enhanceCvField($field, $draft, $jobTitle, $language)
+                : null,
+            'Claude enhanceCvField failed, falling back to Gemini',
+        );
     }
 
     public function enhanceJobDescription(string $jobTitle, ?string $jobDescription, string $language): array
     {
-        $languageName = $language === 'en' ? 'English' : 'Arabic';
+        $fallback = app(GeminiCvService::class);
 
-        return $this->requestJson(
-            'enhance_job_description',
-            'You improve job descriptions for ATS-focused CV tailoring. Return only valid JSON. Do not invent a company, salary, dates, or location. Keep the description useful for matching a CV to the role.',
-            "Enhance or complete this job description in {$languageName}.\n\nTarget job title: {$jobTitle}\n\nCurrent job description:\n".mb_substr((string) $jobDescription, 0, 4000)."\n\nReturn JSON with keys: enhanced_description string, suggested_keywords array of strings, responsibilities array of strings, requirements array of strings."
+        return AiProviderFallback::attempt(
+            function () use ($jobTitle, $jobDescription, $language): array {
+                $languageName = $language === 'en' ? 'English' : 'Arabic';
+
+                return $this->requestJson(
+                    'enhance_job_description',
+                    'You improve job descriptions for ATS-focused CV tailoring. Return only valid JSON. Do not invent a company, salary, dates, or location. Keep the description useful for matching a CV to the role.',
+                    "Enhance or complete this job description in {$languageName}.\n\nTarget job title: {$jobTitle}\n\nCurrent job description:\n".mb_substr((string) $jobDescription, 0, 4000)."\n\nReturn JSON with keys: enhanced_description string, suggested_keywords array of strings, responsibilities array of strings, requirements array of strings."
+                );
+            },
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->enhanceJobDescription($jobTitle, $jobDescription, $language)
+                : null,
+            'Claude enhanceJobDescription failed, falling back to Gemini',
         );
     }
 
     public function classifyDocument(string $text): array
     {
-        return $this->requestJson(
-            'classify_document',
-            'You are a strict document auditor for an ATS CV analysis platform. Return only valid JSON. Determine whether the provided document is a genuine Curriculum Vitae (CV) / Resume or NOT a CV (e.g. bank transfer receipt, invoice, bill, payment slip, certificate of attendance, contract, academic transcript, ID card, random text, poetry, recipe, code snippet).',
-            "Determine if this document is a resume or not:\n\n".mb_substr($text, 0, 3000)."\n\nReturn JSON with keys: is_resume boolean, document_type string (one of: resume, bank_receipt, invoice, certificate, contract, id_document, academic_transcript, other_non_resume), confidence number, reason_ar string, reason_en string."
+        $fallback = app(GeminiCvService::class);
+
+        return AiProviderFallback::attempt(
+            fn (): array => $this->requestJson(
+                'classify_document',
+                'You are a strict document auditor for an ATS CV analysis platform. Return only valid JSON. Determine whether the provided document is a genuine Curriculum Vitae (CV) / Resume or NOT a CV (e.g. bank transfer receipt, invoice, bill, payment slip, certificate of attendance, contract, academic transcript, ID card, random text, poetry, recipe, code snippet).',
+                "Determine if this document is a resume or not:\n\n".mb_substr($text, 0, 3000)."\n\nReturn JSON with keys: is_resume boolean, document_type string (one of: resume, bank_receipt, invoice, certificate, contract, id_document, academic_transcript, other_non_resume), confidence number, reason_ar string, reason_en string."
+            ),
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->classifyDocument($text)
+                : null,
+            'Claude classifyDocument failed, falling back to Gemini',
         );
     }
 
@@ -117,13 +162,23 @@ class ClaudeCvService implements CvAiProvider
      */
     public function jobMatchAdvice(array $cvSnapshot, string $jobDescription, string $language): array
     {
-        $raw = $this->requestJson(
-            JobMatchAdviceSchema::NAME,
-            (new JobMatchSystemPrompt)->build($language),
-            JobMatchSystemPrompt::buildUserPrompt($cvSnapshot, $jobDescription, $language),
-        );
+        $fallback = app(GeminiCvService::class);
 
-        return JobMatchResultGuard::enforceProviderOutput($raw, $cvSnapshot, $jobDescription, 'Claude');
+        return AiProviderFallback::attempt(
+            function () use ($cvSnapshot, $jobDescription, $language): array {
+                $raw = $this->requestJson(
+                    JobMatchAdviceSchema::NAME,
+                    (new JobMatchSystemPrompt)->build($language),
+                    JobMatchSystemPrompt::buildUserPrompt($cvSnapshot, $jobDescription, $language),
+                );
+
+                return JobMatchResultGuard::enforceProviderOutput($raw, $cvSnapshot, $jobDescription, 'Claude');
+            },
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->jobMatchAdvice($cvSnapshot, $jobDescription, $language)
+                : null,
+            'Claude jobMatchAdvice failed, falling back to Gemini',
+        );
     }
 
     /**

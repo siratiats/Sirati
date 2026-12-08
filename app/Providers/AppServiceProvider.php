@@ -8,8 +8,8 @@ use App\Models\User;
 use App\Observers\GeneratedCvObserver;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\ClaudeCvService;
-use App\Services\DeepInfraCvService;
 use App\Services\ErrorReporter;
+use App\Services\GeminiCvService;
 use App\Services\HealthMonitor;
 use App\Services\I18n\CatalogTranslationLoader;
 use App\Services\I18n\ServerText;
@@ -34,7 +34,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(OpenAiCvService::class);
         $this->app->singleton(ClaudeCvService::class);
-        $this->app->singleton(DeepInfraCvService::class);
+        $this->app->singleton(GeminiCvService::class);
 
         // Per request / queued job, so a published label edit is read at once (#12).
         $this->app->scoped(ServerText::class);
@@ -45,10 +45,10 @@ class AppServiceProvider extends ServiceProvider
 
             $concrete = match ($driver) {
                 'openai' => $app->make(OpenAiCvService::class),
-                'deepinfra', 'qwen', 'kimi' => $app->make(DeepInfraCvService::class),
+                'gemini', 'google' => $app->make(GeminiCvService::class),
                 'claude', 'anthropic' => $app->make(ClaudeCvService::class),
                 default => throw new InvalidArgumentException(
-                    "Unsupported CV_AI_PROVIDER [{$driver}]. Use openai, deepinfra, or claude."
+                    "Unsupported CV_AI_PROVIDER [{$driver}]. Use openai, gemini, or claude."
                 ),
             };
 
@@ -57,14 +57,21 @@ class AppServiceProvider extends ServiceProvider
             }
 
             // Pass the ACTIVE provider/model so cache keys are namespaced per
-            // vendor. Omitting these would let a Claude run read OpenAI's
+            // vendor. Omitting these would let a Claude/Gemini run read OpenAI's
             // cached responses and invalidate any quality comparison.
-            $provider = CachedCvAiProvider::activeProvider();
+            $provider = match ($driver) {
+                'claude', 'anthropic' => 'anthropic',
+                'gemini', 'google' => 'gemini',
+                default => 'openai',
+            };
+            $model = $provider === 'gemini'
+                ? (string) config('gemini.model', 'gemini-2.5-flash')
+                : CachedCvAiProvider::modelForProvider($provider);
 
             return new CachedCvAiProvider(
                 $concrete,
                 $provider,
-                CachedCvAiProvider::modelForProvider($provider),
+                $model,
             );
         });
     }

@@ -27,6 +27,7 @@
             ],
             'Growth' => [
                 ['key' => 'leads', 'route' => 'admin.leads.index', 'label' => 'Leads', 'icon' => 'funnel'],
+                ['key' => 'education-waitlist', 'route' => 'admin.education-waitlist.index', 'label' => 'Education waitlist', 'icon' => 'clipboard'],
                 ['key' => 'analyses', 'route' => 'admin.analyses.index', 'label' => 'CV analyses', 'icon' => 'bar-chart'],
                 ['key' => 'generated-cvs', 'route' => 'admin.generated-cvs.index', 'label' => 'Generated CVs', 'icon' => 'sparkles'],
             ],

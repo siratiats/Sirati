@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\Api\EducationWaitlistController;
 use App\Http\Controllers\Api\I18nController;
 use App\Http\Controllers\Api\SubscriptionPlanController;
 use App\Http\Controllers\Api\SubscriptionWebhookController;
+use App\Http\Controllers\Api\TelemetryController;
 use App\Http\Controllers\CvAnalysisController;
 use App\Http\Controllers\FcmTokenController;
 use App\Http\Controllers\GeneratedCvController;
@@ -39,6 +41,11 @@ Route::middleware('throttle:60,1')->group(function () {
     Route::get('/i18n/languages/{code}/strings', [I18nController::class, 'strings'])->name('api.i18n.strings');
 });
 
+Route::post('/site-visits', [TelemetryController::class, 'recordSiteVisit'])
+    ->middleware('throttle:60,1');
+Route::post('/mobile/app-installs', [TelemetryController::class, 'recordAppInstall'])
+    ->middleware('throttle:30,1');
+
 Route::get('/mobile/subscription-plans', [SubscriptionPlanController::class, 'index']);
 Route::get('/mobile/education', [MobileContentController::class, 'education']);
 Route::get('/mobile/education/{educationContent}', [MobileContentController::class, 'educationShow']);
@@ -52,6 +59,9 @@ Route::get('/generated-cvs/{generatedCv}/pdf', [GeneratedCvController::class, 'd
 Route::middleware('auth:sanctum')->group(function () {
     // Available before email verification (verify flow + session basics).
     Route::get('/auth/me', [MobileAuthController::class, 'me']);
+    Route::get('/mobile/education-interest/status', [EducationWaitlistController::class, 'status']);
+    Route::post('/mobile/education-interest', [EducationWaitlistController::class, 'store'])
+        ->middleware('throttle:10,1');
     Route::post('/subscriptions/restore', [SubscriptionWebhookController::class, 'restore'])
         ->middleware('throttle:6,1');
     Route::post('/auth/logout', [MobileAuthController::class, 'logout']);

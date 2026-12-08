@@ -81,6 +81,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/admin/education', [AdminController::class, 'education'])->name('admin.education.index');
     Route::get('/admin/jobs', [AdminController::class, 'jobs'])->name('admin.jobs.index');
     Route::get('/admin/leads', [AdminController::class, 'leads'])->name('admin.leads.index');
+    Route::get('/admin/education-waitlist', [AdminController::class, 'educationWaitlist'])->name('admin.education-waitlist.index');
+    Route::get('/admin/education-waitlist/export', [AdminController::class, 'exportEducationWaitlist'])->name('admin.education-waitlist.export');
     Route::get('/admin/analyses', [AdminController::class, 'analyses'])->name('admin.analyses.index');
     Route::get('/admin/generated-cvs', [AdminController::class, 'generatedCvs'])->name('admin.generated-cvs.index');
     Route::get('/admin/notifications', [AdminController::class, 'notifications'])->name('admin.notifications.index');

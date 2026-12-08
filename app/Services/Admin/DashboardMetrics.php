@@ -26,7 +26,15 @@ use Throwable;
  */
 class DashboardMetrics
 {
-    public const RANGES = ['today', '7d', '30d'];
+    public const RANGES = ['today', '7d', '30d', 'custom'];
+
+    public const MAX_CUSTOM_DAYS = 365;
+
+    private const PAID_WEBHOOK_EVENTS = [
+        'INITIAL_PURCHASE',
+        'RENEWAL',
+        'NON_RENEWING_PURCHASE',
+    ];
 
     public const CACHE_SECONDS = 60;
 
@@ -49,60 +57,142 @@ class DashboardMetrics
         return in_array($range, self::RANGES, true) ? $range : '7d';
     }
 
-    /**
-     * @return array{range: string, start: Carbon, end: Carbon, previous_start: Carbon, unit: string, buckets: list<array{key: string, label: string}>}
-     */
-    public function window(string $range, ?Carbon $now = null): array
+    public static function normalizeDate(?string $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+        $trimmed = trim($value);
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed)) {
+            return null;
+        }
+        try {
+            $parsed = Carbon::createFromFormat('Y-m-d', $trimmed);
+
+            return $parsed && $parsed->format('Y-m-d') === $trimmed ? $trimmed : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    public static function cacheKey(string $range, ?string $from = null, ?string $to = null): string
     {
         $range = self::normalizeRange($range);
-        $end = ($now ?? now())->copy();
-        $days = ['today' => 1, '7d' => 7, '30d' => 30][$range];
-        $start = $end->copy()->startOfDay()->subDays($days - 1);
+        if ($range !== 'custom') {
+            return "admin:dashboard-metrics:{$range}";
+        }
+
+        $fromKey = self::normalizeDate($from) ?? 'default';
+        $toKey = self::normalizeDate($to) ?? 'default';
+
+        return "admin:dashboard-metrics:custom:{$fromKey}:{$toKey}";
+    }
+
+    /**
+     * @return array{range: string, from: string, to: string, start: Carbon, end: Carbon, previous_start: Carbon, unit: string, buckets: list<array{key: string, label: string}>}
+     */
+    public function window(string $range, ?Carbon $now = null, ?string $customFrom = null, ?string $customTo = null): array
+    {
+        $range = self::normalizeRange($range);
+        $referenceNow = ($now ?? now())->copy();
+
+        if ($range === 'custom') {
+            $fromStr = self::normalizeDate($customFrom);
+            $toStr = self::normalizeDate($customTo);
+
+            if ($fromStr === null && $toStr === null) {
+                $end = $referenceNow->copy();
+                $start = $end->copy()->startOfDay()->subDays(6);
+            } else {
+                $fromDate = $fromStr !== null ? Carbon::createFromFormat('Y-m-d', $fromStr)->startOfDay() : null;
+                $toDate = $toStr !== null ? Carbon::createFromFormat('Y-m-d', $toStr)->endOfDay() : null;
+
+                if ($fromDate === null && $toDate !== null) {
+                    $fromDate = $toDate->copy()->startOfDay()->subDays(6);
+                } elseif ($toDate === null && $fromDate !== null) {
+                    $toDate = $referenceNow->copy();
+                }
+
+                if ($fromDate->gt($toDate)) {
+                    [$fromDate, $toDate] = [$toDate->copy()->startOfDay(), $fromDate->copy()->endOfDay()];
+                }
+
+                $end = $toDate->gt($referenceNow) ? $referenceNow->copy() : $toDate;
+                $start = $fromDate->gt($end) ? $end->copy()->startOfDay() : $fromDate;
+
+                if ($start->diffInDays($end) > self::MAX_CUSTOM_DAYS) {
+                    $start = $end->copy()->subDays(self::MAX_CUSTOM_DAYS)->startOfDay();
+                }
+            }
+
+            $spanDays = (int) $start->copy()->startOfDay()->diffInDays($end->copy()->startOfDay()) + 1;
+            $unit = $spanDays <= 1 ? 'hour' : ($spanDays <= 90 ? 'day' : 'month');
+        } else {
+            $end = $referenceNow->copy();
+            $days = ['today' => 1, '7d' => 7, '30d' => 30][$range];
+            $start = $end->copy()->startOfDay()->subDays($days - 1);
+            $unit = $range === 'today' ? 'hour' : 'day';
+        }
+
         $length = $start->diffInSeconds($end, true);
         $previousStart = $start->copy()->subSeconds((int) round($length));
 
         $buckets = [];
-        if ($range === 'today') {
+        if ($unit === 'hour') {
             for ($cursor = $start->copy(); $cursor->lte($end); $cursor->addHour()) {
                 $buckets[] = ['key' => $cursor->format('Y-m-d H'), 'label' => $cursor->format('H:00')];
             }
+        } elseif ($unit === 'month') {
+            for ($cursor = $start->copy()->startOfMonth(); $cursor->lte($end); $cursor->addMonth()) {
+                $buckets[] = ['key' => $cursor->format('Y-m'), 'label' => $cursor->format('M Y')];
+            }
         } else {
-            for ($cursor = $start->copy(); $cursor->lte($end); $cursor->addDay()) {
+            for ($cursor = $start->copy()->startOfDay(); $cursor->lte($end); $cursor->addDay()) {
                 $buckets[] = ['key' => $cursor->format('Y-m-d'), 'label' => $cursor->format('M j')];
             }
         }
 
         return [
             'range' => $range,
+            'from' => $start->toDateString(),
+            'to' => $end->toDateString(),
             'start' => $start,
             'end' => $end,
             'previous_start' => $previousStart,
-            'unit' => $range === 'today' ? 'hour' : 'day',
+            'unit' => $unit,
             'buckets' => $buckets,
         ];
     }
 
     /**
-     * Cached for 60 seconds per range.
+     * Cached for 60 seconds per range (and custom date bounds).
      */
-    public function overview(string $range): array
+    public function overview(string $range, ?string $from = null, ?string $to = null): array
     {
         $range = self::normalizeRange($range);
 
-        return Cache::remember("admin:dashboard-metrics:{$range}", self::CACHE_SECONDS, fn () => $this->compute($range));
+        return Cache::remember(
+            self::cacheKey($range, $from, $to),
+            self::CACHE_SECONDS,
+            fn () => $this->compute($range, null, $from, $to)
+        );
     }
 
     /**
      * Uncached: tests and the cache callback use this.
      */
-    public function compute(string $range, ?Carbon $now = null): array
+    public function compute(string $range, ?Carbon $now = null, ?string $customFrom = null, ?string $customTo = null): array
     {
-        $window = $this->window($range, $now);
+        $window = $this->window($range, $now, $customFrom, $customTo);
 
         return [
             'window' => $window,
             'generated_at' => $window['end']->copy(),
             'kpis' => $this->attempt(fn () => $this->kpis($window), []),
+            'app_downloads' => $this->attempt(fn () => $this->appDownloads($window), ['available' => false]),
+            'site_visits' => $this->attempt(fn () => $this->siteVisits($window), ['available' => false]),
+            'education_waitlist' => $this->attempt(fn () => $this->educationWaitlist($window), ['available' => false]),
+            'paid_vs_users' => $this->attempt(fn () => $this->paidVsUsers($window), ['available' => false]),
             'activity' => $this->attempt(fn () => $this->activity($window), ['labels' => [], 'series' => []]),
             'pipeline' => $this->attempt(fn () => $this->pipelineSummary($window['start'], $window['end']), ['completed' => 0, 'failed' => 0, 'failure_rate' => null, 'available' => false]),
             'landing_leads' => $this->attempt(fn () => $this->countBetween('landing_leads', $window['start'], $window['end']), null),
@@ -186,6 +276,175 @@ class DashboardMetrics
         }
 
         return (int) DB::query()->fromSub($union, 'activity')->count();
+    }
+
+    public function appDownloads(array $window): array
+    {
+        if (! $this->tableExists('app_installs')) {
+            return ['available' => false];
+        }
+
+        $inRange = DB::table('app_installs')
+            ->selectRaw('platform, count(*) as aggregate')
+            ->where('created_at', '>=', $window['start'])
+            ->where('created_at', '<=', $window['end'])
+            ->groupBy('platform')
+            ->pluck('aggregate', 'platform');
+
+        $ios = (int) ($inRange['ios'] ?? 0);
+        $android = (int) ($inRange['android'] ?? 0);
+        $total = $ios + $android;
+        $previous = $this->countBetween('app_installs', $window['previous_start'], $window['start'], false);
+
+        $allTime = DB::table('app_installs')
+            ->selectRaw('platform, count(*) as aggregate')
+            ->groupBy('platform')
+            ->pluck('aggregate', 'platform');
+
+        return [
+            'available' => true,
+            'total' => $total,
+            'ios' => $ios,
+            'android' => $android,
+            'previous' => $previous,
+            'delta' => self::delta($total, $previous),
+            'all_time_total' => (int) ($allTime['ios'] ?? 0) + (int) ($allTime['android'] ?? 0),
+            'all_time_ios' => (int) ($allTime['ios'] ?? 0),
+            'all_time_android' => (int) ($allTime['android'] ?? 0),
+            'series' => $this->series('app_installs', $window),
+        ];
+    }
+
+    public function siteVisits(array $window): array
+    {
+        if (! $this->tableExists('site_visits')) {
+            return ['available' => false];
+        }
+
+        $total = (int) DB::table('site_visits')
+            ->where('created_at', '>=', $window['start'])
+            ->where('created_at', '<=', $window['end'])
+            ->count();
+
+        $unique = (int) DB::table('site_visits')
+            ->where('created_at', '>=', $window['start'])
+            ->where('created_at', '<=', $window['end'])
+            ->distinct()
+            ->count('visitor_hash');
+
+        $previous = $this->countBetween('site_visits', $window['previous_start'], $window['start'], false);
+
+        return [
+            'available' => true,
+            'total' => $total,
+            'unique' => $unique,
+            'previous' => $previous,
+            'delta' => self::delta($total, $previous),
+            'series' => $this->series('site_visits', $window),
+        ];
+    }
+
+    public function educationWaitlist(array $window): array
+    {
+        if (! $this->tableExists('education_waitlist_entries')) {
+            return ['available' => false];
+        }
+
+        $byPlatform = DB::table('education_waitlist_entries')
+            ->selectRaw('platform, count(*) as aggregate')
+            ->where('created_at', '>=', $window['start'])
+            ->where('created_at', '<=', $window['end'])
+            ->groupBy('platform')
+            ->pluck('aggregate', 'platform');
+
+        $inRange = (int) $byPlatform->sum();
+        $previous = $this->countBetween('education_waitlist_entries', $window['previous_start'], $window['start'], false);
+        $allTime = (int) DB::table('education_waitlist_entries')->count();
+
+        return [
+            'available' => true,
+            'in_range' => $inRange,
+            'previous' => $previous,
+            'delta' => self::delta($inRange, $previous),
+            'total' => $allTime,
+            'ios' => (int) ($byPlatform['ios'] ?? 0),
+            'android' => (int) ($byPlatform['android'] ?? 0),
+            'series' => $this->series('education_waitlist_entries', $window),
+        ];
+    }
+
+    public function paidVsUsers(array $window): array
+    {
+        if (! $this->tableExists('users')) {
+            return ['available' => false];
+        }
+
+        $at = $window['end'];
+        $totalUsers = (int) DB::table('users')
+            ->where('created_at', '<=', $at)
+            ->count();
+
+        $paidStoreUsers = (int) DB::table('users')
+            ->where('created_at', '<=', $at)
+            ->where('subscription_provider', 'revenuecat')
+            ->where(function (Builder $query) use ($at): void {
+                $query->where('premium_until', '>', $at)
+                    ->orWhere(fn (Builder $q) => $q->whereNull('premium_until')->where('is_premium', true));
+            })
+            ->count();
+
+        $allPremiumUsers = (int) DB::table('users')
+            ->where('created_at', '<=', $at)
+            ->where(function (Builder $query) use ($at): void {
+                $query->where('premium_until', '>', $at)
+                    ->orWhere(fn (Builder $q) => $q->whereNull('premium_until')->where('is_premium', true));
+            })
+            ->count();
+        $adminGrantedUsers = max(0, $allPremiumUsers - $paidStoreUsers);
+
+        $paymentsInRange = 0;
+        $payingUsersInRange = 0;
+        if ($this->tableExists('subscription_webhook_events')) {
+            $payingUserSet = [];
+            $events = DB::table('subscription_webhook_events')
+                ->whereIn('event_type', self::PAID_WEBHOOK_EVENTS)
+                ->where('created_at', '>=', $window['start'])
+                ->where('created_at', '<=', $window['end'])
+                ->get(['app_user_id', 'payload']);
+
+            foreach ($events as $eventRow) {
+                $decoded = is_string($eventRow->payload) ? json_decode($eventRow->payload, true) : null;
+                $eventPayload = is_array($decoded) ? ($decoded['event'] ?? $decoded) : [];
+                $periodType = strtoupper((string) ($eventPayload['period_type'] ?? ''));
+                $environment = strtoupper((string) ($eventPayload['environment'] ?? ''));
+
+                if ($periodType === 'TRIAL' || $environment === 'SANDBOX') {
+                    continue;
+                }
+
+                $paymentsInRange++;
+                if ($eventRow->app_user_id !== null && $eventRow->app_user_id !== '') {
+                    $payingUserSet[(string) $eventRow->app_user_id] = true;
+                }
+            }
+
+            $payingUsersInRange = count($payingUserSet);
+        }
+
+        $newUsersInRange = $this->countBetween('users', $window['start'], $window['end'], true) ?? 0;
+
+        return [
+            'available' => true,
+            'total_users' => $totalUsers,
+            'paid_users' => $paidStoreUsers,
+            'admin_granted_users' => $adminGrantedUsers,
+            'all_premium_users' => $allPremiumUsers,
+            'conversion_rate' => $totalUsers > 0 ? round($paidStoreUsers / $totalUsers * 100, 2) : null,
+            'payments_in_range' => $paymentsInRange,
+            'paying_users_in_range' => $payingUsersInRange,
+            'new_users_in_range' => $newUsersInRange,
+            'range_conversion_rate' => $newUsersInRange > 0 ? round($payingUsersInRange / $newUsersInRange * 100, 2) : null,
+        ];
     }
 
     public function premiumUsers(Carbon $at): ?int
@@ -558,10 +817,26 @@ class DashboardMetrics
         $driver = DB::connection()->getDriverName();
 
         return match ($driver) {
-            'mysql', 'mariadb' => $unit === 'hour' ? "DATE_FORMAT(created_at, '%Y-%m-%d %H')" : "DATE_FORMAT(created_at, '%Y-%m-%d')",
-            'pgsql' => $unit === 'hour' ? "to_char(created_at, 'YYYY-MM-DD HH24')" : "to_char(created_at, 'YYYY-MM-DD')",
-            'sqlsrv' => $unit === 'hour' ? 'FORMAT(created_at, \'yyyy-MM-dd HH\')' : 'FORMAT(created_at, \'yyyy-MM-dd\')',
-            default => $unit === 'hour' ? "strftime('%Y-%m-%d %H', created_at)" : "strftime('%Y-%m-%d', created_at)",
+            'mysql', 'mariadb' => match ($unit) {
+                'hour' => "DATE_FORMAT(created_at, '%Y-%m-%d %H')",
+                'month' => "DATE_FORMAT(created_at, '%Y-%m')",
+                default => "DATE_FORMAT(created_at, '%Y-%m-%d')",
+            },
+            'pgsql' => match ($unit) {
+                'hour' => "to_char(created_at, 'YYYY-MM-DD HH24')",
+                'month' => "to_char(created_at, 'YYYY-MM')",
+                default => "to_char(created_at, 'YYYY-MM-DD')",
+            },
+            'sqlsrv' => match ($unit) {
+                'hour' => 'FORMAT(created_at, \'yyyy-MM-dd HH\')',
+                'month' => 'FORMAT(created_at, \'yyyy-MM\')',
+                default => 'FORMAT(created_at, \'yyyy-MM-dd\')',
+            },
+            default => match ($unit) {
+                'hour' => "strftime('%Y-%m-%d %H', created_at)",
+                'month' => "strftime('%Y-%m', created_at)",
+                default => "strftime('%Y-%m-%d', created_at)",
+            },
         };
     }
 

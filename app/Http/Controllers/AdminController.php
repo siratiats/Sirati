@@ -7,6 +7,7 @@ use App\Jobs\SendBulkNotificationJob;
 use App\Models\CvAnalysis;
 use App\Models\CvTemplate;
 use App\Models\EducationContent;
+use App\Models\EducationWaitlistEntry;
 use App\Models\GeneratedCv;
 use App\Models\JobNews;
 use App\Models\JobTitle;
@@ -39,16 +40,149 @@ class AdminController extends Controller
     {
         $this->authorizeAdmin($request);
 
-        $range = DashboardMetrics::normalizeRange($request->query('range'));
+        $rawRange = $request->query('range');
+        $rawFrom = $request->query('from');
+        $rawTo = $request->query('to');
+        $range = DashboardMetrics::normalizeRange(is_string($rawRange) ? $rawRange : null);
+        $from = DashboardMetrics::normalizeDate(is_string($rawFrom) ? $rawFrom : null);
+        $to = DashboardMetrics::normalizeDate(is_string($rawTo) ? $rawTo : null);
 
         if ($request->boolean('refresh')) {
-            Cache::forget("admin:dashboard-metrics:{$range}");
+            Cache::forget(DashboardMetrics::cacheKey($range, $from, $to));
         }
+
+        $overview = $metrics->overview($range, $from, $to);
 
         return view('admin.index', [
             'range' => $range,
-            'metrics' => $metrics->overview($range),
+            'from' => $overview['window']['from'],
+            'to' => $overview['window']['to'],
+            'metrics' => $overview,
         ]);
+    }
+
+    public function educationWaitlist(Request $request)
+    {
+        $this->authorizeAdmin($request);
+
+        $filters = $this->educationWaitlistFilters($request);
+
+        $query = $this->educationWaitlistQuery($filters);
+
+        $entries = $query
+            ->with('user:id,name,email')
+            ->latest()
+            ->latest('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        $platformTotals = EducationWaitlistEntry::query()
+            ->selectRaw('platform, count(*) as aggregate')
+            ->groupBy('platform')
+            ->pluck('aggregate', 'platform');
+
+        return view('admin.education-waitlist', [
+            'entries' => $entries,
+            'filters' => $filters,
+            'summary' => [
+                'total' => (int) $platformTotals->sum(),
+                'ios' => (int) ($platformTotals['ios'] ?? 0),
+                'android' => (int) ($platformTotals['android'] ?? 0),
+            ],
+        ]);
+    }
+
+    public function exportEducationWaitlist(Request $request): StreamedResponse
+    {
+        $this->authorizeAdmin($request);
+
+        $filters = $this->educationWaitlistFilters($request);
+
+        $filename = 'education-waitlist-'.now()->format('Y-m-d').'.csv';
+
+        return response()->streamDownload(function () use ($filters): void {
+            $out = fopen('php://output', 'w');
+            if ($out === false) {
+                return;
+            }
+            // UTF-8 BOM so Excel renders Arabic names and regions properly.
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['Name', 'Phone', 'Email', 'Region', 'Device OS', 'App Version', 'Requested At']);
+
+            foreach ($this->educationWaitlistQuery($filters)->lazyByIdDesc(200) as $row) {
+                fputcsv($out, [
+                    $this->csvSafe((string) $row->name),
+                    $this->csvSafe((string) ($row->phone ?? '')),
+                    $this->csvSafe((string) $row->email),
+                    $this->csvSafe((string) ($row->region ?? '')),
+                    strtoupper((string) $row->platform),
+                    $this->csvSafe((string) ($row->app_version ?? '')),
+                    $row->created_at?->format('Y-m-d H:i:s') ?? '',
+                ]);
+            }
+
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * @return array{q: string, platform: string, from: string, to: string}
+     */
+    private function educationWaitlistFilters(Request $request): array
+    {
+        $rawQ = $request->query('q');
+        $rawPlatform = $request->query('platform');
+        $rawFrom = $request->query('from');
+        $rawTo = $request->query('to');
+
+        return [
+            'q' => is_string($rawQ) ? trim($rawQ) : '',
+            'platform' => is_string($rawPlatform) && in_array($rawPlatform, EducationWaitlistEntry::PLATFORMS, true)
+                ? $rawPlatform
+                : '',
+            'from' => DashboardMetrics::normalizeDate(is_string($rawFrom) ? $rawFrom : null) ?? '',
+            'to' => DashboardMetrics::normalizeDate(is_string($rawTo) ? $rawTo : null) ?? '',
+        ];
+    }
+
+    /**
+     * Neutralize spreadsheet formula triggers (=, +, -, @, tab, CR) on CSV export.
+     */
+    private function csvSafe(string $value): string
+    {
+        if ($value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'".$value;
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array{q: string, platform: string, from: string, to: string}  $filters
+     */
+    private function educationWaitlistQuery(array $filters)
+    {
+        $from = $filters['from'];
+        $to = $filters['to'];
+        if ($from !== '' && $to !== '' && $from > $to) {
+            [$from, $to] = [$to, $from];
+        }
+
+        return EducationWaitlistEntry::query()
+            ->when($filters['q'] !== '', function ($query) use ($filters): void {
+                $term = '%'.$filters['q'].'%';
+                $query->where(function ($sub) use ($term): void {
+                    $sub->where('name', 'like', $term)
+                        ->orWhere('email', 'like', $term)
+                        ->orWhere('phone', 'like', $term)
+                        ->orWhere('region', 'like', $term);
+                });
+            })
+            ->when($filters['platform'] !== '', fn ($query) => $query->where('platform', $filters['platform']))
+            ->when($from !== '', fn ($query) => $query->where('created_at', '>=', Carbon::createFromFormat('Y-m-d', $from)->startOfDay()))
+            ->when($to !== '', fn ($query) => $query->where('created_at', '<=', Carbon::createFromFormat('Y-m-d', $to)->endOfDay()));
     }
 
     public function cvTemplates(Request $request)

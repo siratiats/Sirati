@@ -190,6 +190,7 @@ class SmartJobMatchScorer
      *     keyword_hits: int,
      *     title_hits: int,
      *     taxonomy_match: bool,
+     *     category_match: bool,
      *     location_bonus: int
      * }
      */
@@ -201,12 +202,13 @@ class SmartJobMatchScorer
     ): array {
         $profile ??= $this->buildUserProfile($user, $taxonomy);
 
-        if ($profile['keywords'] === [] && $profile['job_title_ids'] === []) {
+        if ($profile['keywords'] === [] && $profile['job_title_ids'] === [] && $profile['categories'] === []) {
             return [
                 'match_percent' => 0,
                 'keyword_hits' => 0,
                 'title_hits' => 0,
                 'taxonomy_match' => false,
+                'category_match' => false,
                 'location_bonus' => 0,
             ];
         }
@@ -251,15 +253,25 @@ class SmartJobMatchScorer
             ? 0
             : (int) round(85 * min(1.0, $weightedHits / $denominator));
 
+        $jobCategory = is_string($job->category) ? strtolower(trim($job->category)) : '';
+        $profileCategories = array_map(
+            static fn (string $category): string => strtolower(trim($category)),
+            $profile['categories'],
+        );
+        $categoryMatch = $jobCategory !== ''
+            && $jobCategory !== 'general'
+            && in_array($jobCategory, $profileCategories, true);
+
         if ($taxonomyMatch) {
             $taxonomyScore = 65 + min(20, ($titleHits * 12) + ($bodyOnlyHits * 5));
             $roleScore = max($taxonomyScore, $keywordScore);
+            if ($categoryMatch) {
+                $roleScore = max($roleScore, 75);
+            }
         } else {
             $roleScore = $keywordScore;
-            if ($roleScore > 0
-                && filled($job->category)
-                && in_array((string) $job->category, $profile['categories'], true)) {
-                $roleScore = min(85, $roleScore + 5);
+            if ($categoryMatch) {
+                $roleScore = max($roleScore > 0 ? min(85, $roleScore + 5) : 0, 75);
             }
         }
 
@@ -288,6 +300,7 @@ class SmartJobMatchScorer
             'keyword_hits' => $keywordHits,
             'title_hits' => $titleHits,
             'taxonomy_match' => $taxonomyMatch,
+            'category_match' => $categoryMatch,
             'location_bonus' => $locationBonus,
         ];
     }

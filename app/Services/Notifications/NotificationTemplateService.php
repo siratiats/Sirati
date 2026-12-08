@@ -28,7 +28,47 @@ class NotificationTemplateService
         'serverNotifyCvFailedTitle' => ['serverNotifyCvFailedBody'],
         'serverNotifyNewJobTitle' => ['serverNotifyNewJobBodyLocationCompany', 'serverNotifyNewJobBodyLocation', 'serverNotifyNewJobBodyCompany', 'serverNotifyNewJobBody'],
         'serverNotifySmartJobTitle' => ['serverNotifySmartJobBodyCompany', 'serverNotifySmartJobBody'],
+        'serverNotifyFieldJobTitle' => ['serverNotifyFieldJobBodyCompanyCity', 'serverNotifyFieldJobBodyCompany', 'serverNotifyFieldJobBodyCity', 'serverNotifyFieldJobBody'],
+        'serverNotifyFieldJobFallbackTitle' => ['serverNotifyFieldJobBodyCompanyCity', 'serverNotifyFieldJobBodyCompany', 'serverNotifyFieldJobBodyCity', 'serverNotifyFieldJobBody'],
     ];
+
+    /**
+     * Natural Arabic and English field labels for canonical job categories
+     * from AtsScoringService::jobKeywords() (excluding 'general').
+     *
+     * @var array<string, array{ar: string, en: string}>
+     */
+    public const CATEGORY_FIELD_LABELS = [
+        'healthcare' => ['ar' => 'المجال الطبي', 'en' => 'Healthcare'],
+        'pharmacy' => ['ar' => 'مجال الصيدلة', 'en' => 'Pharmacy'],
+        'engineering' => ['ar' => 'المجال الهندسي', 'en' => 'Engineering'],
+        'software' => ['ar' => 'مجال التقنية والبرمجيات', 'en' => 'Software & Tech'],
+        'data' => ['ar' => 'مجال البيانات والتحليلات', 'en' => 'Data & Analytics'],
+        'finance' => ['ar' => 'المجال المالي والمحاسبي', 'en' => 'Finance & Accounting'],
+        'hr' => ['ar' => 'مجال الموارد البشرية', 'en' => 'Human Resources'],
+        'marketing' => ['ar' => 'مجال التسويق', 'en' => 'Marketing'],
+        'sales' => ['ar' => 'مجال المبيعات', 'en' => 'Sales'],
+        'management' => ['ar' => 'المجال الإداري والقيادي', 'en' => 'Management'],
+        'legal' => ['ar' => 'المجال القانوني', 'en' => 'Legal'],
+        'supply_chain' => ['ar' => 'سلاسل الإمداد واللوجستيات', 'en' => 'Supply Chain & Logistics'],
+        'education' => ['ar' => 'مجال التعليم والتدريب', 'en' => 'Education & Training'],
+        'creative' => ['ar' => 'مجال التصميم والإعلام', 'en' => 'Design & Media'],
+        'ecommerce' => ['ar' => 'التجارة الإلكترونية', 'en' => 'E-Commerce'],
+        'hospitality' => ['ar' => 'مجال الضيافة والسياحة', 'en' => 'Hospitality & Tourism'],
+        'administration' => ['ar' => 'الإدارة وخدمة العملاء', 'en' => 'Administration & Support'],
+    ];
+
+    public static function categoryFieldLabel(?string $category, string $language = 'ar'): ?string
+    {
+        $key = strtolower(trim((string) $category));
+        if ($key === '' || $key === 'general' || ! isset(self::CATEGORY_FIELD_LABELS[$key])) {
+            return null;
+        }
+
+        $lang = str_starts_with(strtolower(trim($language)), 'en') ? 'en' : 'ar';
+
+        return self::CATEGORY_FIELD_LABELS[$key][$lang];
+    }
 
     /**
      * @return array{title: string, body: string}
@@ -92,6 +132,59 @@ class NotificationTemplateService
             : 'serverNotifySmartJobBody';
 
         return new NotificationText('serverNotifySmartJobTitle', $body, $params);
+    }
+
+    /**
+     * A field/category-aware job notification with a natural field heading
+     * and a clear job title (plus company / city when present).
+     */
+    public function fieldJobAlertText(
+        string $jobTitle,
+        ?string $category,
+        ?string $company = null,
+        ?string $city = null,
+        string $language = 'ar',
+    ): NotificationText {
+        $field = self::categoryFieldLabel($category, $language);
+        $params = array_filter([
+            'field' => $field,
+            'jobTitle' => $this->safeTip($jobTitle) ?? '',
+            'company' => $this->safeTip($company),
+            'city' => $this->safeTip($city),
+        ], fn ($value) => $value !== null);
+
+        $titleKey = $field !== null
+            ? 'serverNotifyFieldJobTitle'
+            : 'serverNotifyFieldJobFallbackTitle';
+
+        $bodyKey = match (true) {
+            isset($params['company'], $params['city']) => 'serverNotifyFieldJobBodyCompanyCity',
+            isset($params['company']) => 'serverNotifyFieldJobBodyCompany',
+            isset($params['city']) => 'serverNotifyFieldJobBodyCity',
+            default => 'serverNotifyFieldJobBody',
+        };
+
+        return new NotificationText($titleKey, $bodyKey, $params);
+    }
+
+    /**
+     * Render a field/category-aware job alert in the requested language.
+     *
+     * @return array{title: string, body: string}
+     */
+    public function fieldJobAlert(
+        string $jobTitle,
+        ?string $category,
+        ?string $company = null,
+        ?string $city = null,
+        string $language = 'ar',
+    ): array {
+        $text = $this->fieldJobAlertText($jobTitle, $category, $company, $city, $language);
+
+        return [
+            'title' => $text->title($language),
+            'body' => $text->body($language),
+        ];
     }
 
     /**

@@ -85,12 +85,19 @@ class SmartJobAlertService
             ->whereHas('fcmTokens', fn ($q) => $q->where('is_active', true))
             ->with(['jobTitle', 'notificationPreference']);
 
+        $jobCategory = is_string($job->category) ? strtolower(trim($job->category)) : '';
+        $hasSpecificCategory = $jobCategory !== '' && $jobCategory !== 'general';
+
         if ($job->job_title_id !== null) {
-            $usersQuery->where(function ($q) use ($job) {
+            $usersQuery->where(function ($q) use ($job, $hasSpecificCategory, $jobCategory) {
                 $q->where('job_title_id', $job->job_title_id)
                     ->orWhereNotNull('job_title_other')
                     ->orWhereHas('cvAnalyses')
                     ->orWhereHas('generatedCvs');
+
+                if ($hasSpecificCategory) {
+                    $q->orWhereHas('jobTitle', fn ($jt) => $jt->where('category', $jobCategory));
+                }
             });
         } else {
             $usersQuery->where(function ($q) {
@@ -154,12 +161,28 @@ class SmartJobAlertService
                 $actionUrl = $this->scorer->jobActionUrl((int) $job->id);
                 $idempotencyKey = "realtime_job:{$user->id}:{$job->id}";
 
-                $text = $this->templates->smartJobAlert(
-                    (string) $job->title,
-                    $job->company,
-                    $match['match_percent'],
-                );
+                $cityLabel = $job->city;
+                if (($cityLabel === null || trim($cityLabel) === '') && $job->location !== null) {
+                    $loc = trim($job->location);
+                    if ($loc !== '' && $loc !== 'المملكة العربية السعودية' && strcasecmp($loc, 'Saudi Arabia') !== 0) {
+                        $cityLabel = $loc;
+                    }
+                }
+
                 $language = $preference->language ?? config('smart_notifications.default_language', 'ar');
+                $text = NotificationTemplateService::categoryFieldLabel($job->category, $language) !== null
+                    ? $this->templates->fieldJobAlertText(
+                        (string) $job->title,
+                        $job->category,
+                        $job->company,
+                        $cityLabel,
+                        $language,
+                    )
+                    : $this->templates->smartJobAlert(
+                        (string) $job->title,
+                        $job->company,
+                        $match['match_percent'],
+                    );
                 $title = $text->title($language);
                 $body = $text->body($language);
 
@@ -175,6 +198,7 @@ class SmartJobAlertService
                         'job_id' => (string) $job->id,
                         'job_title' => $job->title,
                         'company' => $job->company,
+                        'category' => $job->category,
                         'match_percent' => $match['match_percent'],
                         'action_type' => 'screen',
                         'action_url' => $actionUrl,
@@ -205,13 +229,14 @@ class SmartJobAlertService
                     type: 'job_match',
                     actionType: 'screen',
                     actionUrl: $actionUrl,
-                    data: [
+                    data: array_filter([
                         'type' => 'job_match',
                         'job_id' => (string) $job->id,
+                        'category' => $job->category !== null ? (string) $job->category : null,
                         'match_percent' => (string) $match['match_percent'],
                         'action_url' => $actionUrl,
                         'decision_id' => (string) $decision->id,
-                    ],
+                    ], static fn ($value) => $value !== null),
                     text: $text->toArray(),
                 );
 

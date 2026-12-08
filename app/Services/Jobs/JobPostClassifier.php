@@ -14,6 +14,8 @@ class JobPostClassifier
 
     public const REJECT_NOT_A_JOB = 'not_a_job';
 
+    public const REJECT_NO_TITLE = 'no_title';
+
     /** A post that offers work (normalised text). Wins over a non-job cue. */
     private const HIRING_CUE = '/وظيف|وظائف|توظيف|شاغر|شواغر|(?<!\p{L})مطلوب|تمهير|تطوير الخريجين|فرص عمل|فرصه عمل|(?:نبحث|يبحث|تبحث) عن|بحاجه (?:الي|ل)|(?<![a-z])looking for(?![a-z])|(?<![a-z])(?:hiring|vacanc(?:y|ies)|jobs?|positions?|openings?)(?![a-z])/u';
 
@@ -35,6 +37,27 @@ class JobPostClassifier
         'جديده', 'جديد', 'عاجل', 'مطلوب', 'في', 'لدى', 'لدي', 'من', 'الخاص', 'رجال', 'ونساء', 'نساء', 'للجنسين',
         'عده', 'مدن', 'مناطق', 'المملكه', 'منطقه', 'انضم', 'الى', 'فريقنا', 'بمختلف', 'job', 'jobs', 'vacancy',
         'opportunity', 'hiring', 'now', 'we’re', "we're", 'were', 'are', 'للسعوديين', 'للسعوديات', 'والسعوديات', 'السعوديين', 'فقط',
+    ];
+
+    /** Calendar / weekday / month / date-label words (Arabic & English) that never form a job title on their own. */
+    private const DATE_WORDS = [
+        // Arabic weekdays & temporal markers
+        'الاحد', 'احد', 'الاثنين', 'اثنين', 'الثلاثاء', 'ثلاثاء', 'الاربعاء', 'اربعاء',
+        'الخميس', 'خميس', 'الجمعه', 'جمعه', 'السبت', 'سبت',
+        'اليوم', 'امس', 'غدا', 'تاريخ', 'بتاريخ', 'الموافق', 'موافق', 'هجري', 'ميلادي', 'ه', 'م',
+        'صباحا', 'مساء', 'الساعه', 'ساعه', 'تحديث', 'نشر', 'النشر',
+        // Arabic Gregorian months (Egypt/Gulf & Levant)
+        'يناير', 'فبراير', 'مارس', 'ابريل', 'مايو', 'يونيو', 'يوليو', 'اغسطس', 'سبتمبر', 'اكتوبر', 'نوفمبر', 'ديسمبر',
+        'كانون', 'شباط', 'اذار', 'نيسان', 'ايار', 'حزيران', 'تموز', 'اب', 'ايلول', 'تشرين',
+        // Arabic Hijri months
+        'محرم', 'صفر', 'ربيع', 'الاول', 'اول', 'الاخر', 'اخر', 'الثاني', 'ثاني',
+        'جمادي', 'الاولي', 'اولي', 'الاخره', 'اخره', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو', 'ذي', 'القعده', 'الحجه',
+        // English weekdays, months, and date markers
+        'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+        'mon', 'tue', 'tues', 'wed', 'thu', 'thur', 'thurs', 'fri', 'sat', 'sun',
+        'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+        'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
+        'today', 'yesterday', 'date', 'posted', 'updated', 'published', 'ah', 'ad', 'am', 'pm', 'gmt', 'utc', 'ast', 'ksa',
     ];
 
     /** A leading "عاجل |"-style segment that is not part of the title. */
@@ -94,7 +117,7 @@ class JobPostClassifier
         $candidates = [];
         foreach ($lines as $line) {
             $clean = $this->cleanLine($line);
-            if ($clean !== '') {
+            if ($clean !== '' && ! self::isDateLikeText($clean)) {
                 $candidates[] = $clean;
             }
         }
@@ -104,7 +127,7 @@ class JobPostClassifier
             foreach ($lines as $line) {
                 if (preg_match(self::ROLE_LINE, $line)) {
                     $role = $this->cleanLine(preg_replace('/^[^:：]*(?:المسمى(?: الوظيفي)?|job title)\s*[:：]/iu', '', $line));
-                    if ($role !== '' && ! $this->isGeneric($role)) {
+                    if ($role !== '' && ! self::isDateLikeText($role) && ! $this->isGeneric($role)) {
                         $title = $role;
                         break;
                     }
@@ -113,15 +136,19 @@ class JobPostClassifier
         }
         if ($title !== '' && $this->isGeneric($title)) {
             foreach (array_slice($candidates, 1, 3) as $candidate) {
-                if (! $this->isGeneric($candidate)) {
+                if (! self::isDateLikeText($candidate) && ! $this->isGeneric($candidate)) {
                     $title = $candidate;
                     break;
                 }
             }
         }
 
-        if (mb_strlen($title) < 5 && isset($candidates[1]) && $candidates[1] !== $title) {
+        if ($title !== '' && mb_strlen($title) < 5 && isset($candidates[1]) && $candidates[1] !== $title && ! self::isDateLikeText($candidates[1])) {
             $title = trim($title.' - '.$candidates[1], ' -');
+        }
+
+        if (! self::isValidTitleText($title)) {
+            return '';
         }
 
         return mb_strlen($title) > 180 ? mb_substr($title, 0, 177).'...' : $title;
@@ -129,11 +156,66 @@ class JobPostClassifier
 
     /**
      * Whether a stored title still carries what [titleFrom] removes (emoji,
-     * prefixes, a hashtag line) or is only a generic header.
+     * prefixes, a hashtag line), is only a generic header, or is a date/number.
      */
     public function isMessyTitle(string $title): bool
     {
-        return $this->cleanLine($title) !== trim($title) || $this->isGeneric($title);
+        return ! self::isValidTitleText($title) || $this->cleanLine($title) !== trim($title) || $this->isGeneric($title);
+    }
+
+    public function isValidTitle(string $title): bool
+    {
+        return self::isValidTitleText($title);
+    }
+
+    public static function isValidTitleText(string $title): bool
+    {
+        $trimmed = trim($title);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        $withoutTags = (string) preg_replace('/#\S+/u', '', $trimmed);
+        if (preg_match_all('/\p{L}/u', $withoutTags) < 3) {
+            return false;
+        }
+
+        return ! self::isDateLikeText($trimmed);
+    }
+
+    public static function isDateLikeText(string $line): bool
+    {
+        $text = trim($line);
+        if ($text === '') {
+            return true;
+        }
+
+        // Convert Arabic-Indic & Extended Arabic-Indic digits to Latin digits.
+        $text = strtr($text, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
+
+        // Normalize Arabic letter variants and strip diacritics/tatweel.
+        $text = mb_strtolower($text, 'UTF-8');
+        $text = (string) preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $text);
+        $text = str_replace(['أ', 'إ', 'آ', 'ٱ'], 'ا', $text);
+        $text = str_replace(['ة'], 'ه', $text);
+        $text = str_replace(['ى'], 'ي', $text);
+
+        // Strip numeric dates, times, ordinals (1st/2nd/3rd/4th), and standalone numbers.
+        $text = (string) preg_replace('/\b\d{1,4}\s*[\/\-.]\s*\d{1,2}(?:\s*[\/\-.]\s*\d{1,4})?\b/u', ' ', $text);
+        $text = (string) preg_replace('/\b\d{1,2}:\d{2}(?::\d{2})?\b/u', ' ', $text);
+        $text = (string) preg_replace('/\b\d+(?:st|nd|rd|th)?\b/iu', ' ', $text);
+
+        $padded = ' '.$text.' ';
+        foreach (self::DATE_WORDS as $word) {
+            $padded = (string) preg_replace('/(?<!\p{L})(?:[وبل]|ال)?'.preg_quote($word, '/').'(?!\p{L})/u', ' ', $padded);
+        }
+
+        return preg_match_all('/\p{L}/u', $padded) < 3;
     }
 
     /**

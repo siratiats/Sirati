@@ -3,15 +3,28 @@
 @php
     use App\Support\AdminCharts;
 
-    $rangeLabels = ['today' => 'Today', '7d' => '7d', '30d' => '30d'];
-    $rangeText = ['today' => 'today', '7d' => 'the last 7 days', '30d' => 'the last 30 days'][$range];
+    $rangeLabels = ['today' => 'Today', '7d' => '7d', '30d' => '30d', 'custom' => 'Custom'];
+    $customLabel = $from === $to ? $from : ($from.' → '.$to);
+    $rangeText = [
+        'today' => 'today',
+        '7d' => 'the last 7 days',
+        '30d' => 'the last 30 days',
+        'custom' => $customLabel,
+    ][$range];
     $kpis = $metrics['kpis'];
+    $appDownloads = $metrics['app_downloads'] ?? ['available' => false];
+    $siteVisits = $metrics['site_visits'] ?? ['available' => false];
+    $educationWaitlist = $metrics['education_waitlist'] ?? ['available' => false];
+    $paidVsUsers = $metrics['paid_vs_users'] ?? ['available' => false];
     $ai = $metrics['ai'];
     $queue = $metrics['queue'];
     $pipeline = $metrics['pipeline'];
     $activity = $metrics['activity'];
     $failures = $metrics['failures'];
     $localization = $metrics['localization'];
+    $refreshParams = $range === 'custom'
+        ? ['range' => 'custom', 'from' => $from, 'to' => $to, 'refresh' => 1]
+        : ['range' => $range, 'refresh' => 1];
 @endphp
 
 @section('admin_title', 'Overview')
@@ -21,12 +34,22 @@
 
 @section('admin_toolbar')
     <nav class="segmented" aria-label="Date range">
-        @foreach ($rangeLabels as $key => $label)
+        @foreach (['today' => 'Today', '7d' => '7d', '30d' => '30d'] as $key => $label)
             <a href="{{ route('admin.index', ['range' => $key]) }}" @if ($range === $key) aria-current="true" @endif>{{ $label }}</a>
         @endforeach
+        <a href="{{ route('admin.index', ['range' => 'custom', 'from' => $from, 'to' => $to]) }}" @if ($range === 'custom') aria-current="true" @endif>Custom</a>
     </nav>
+    <form method="GET" action="{{ route('admin.index') }}" class="custom-range-form" @if ($range !== 'custom') hidden @endif id="custom-range-form">
+        <input type="hidden" name="range" value="custom">
+        <label class="sr-only" for="range-from">From date</label>
+        <input id="range-from" type="date" name="from" value="{{ $from }}" aria-label="From date">
+        <span class="custom-range-sep" aria-hidden="true">→</span>
+        <label class="sr-only" for="range-to">To date</label>
+        <input id="range-to" type="date" name="to" value="{{ $to }}" aria-label="To date">
+        <button class="button button-sm" type="submit">Apply</button>
+    </form>
     <span class="admin-updated">Updated {{ $metrics['generated_at']->locale('en')->diffForHumans(null, true, true) }} ago</span>
-    <a class="button button-secondary" href="{{ route('admin.index', ['range' => $range, 'refresh' => 1]) }}">
+    <a class="button button-secondary" href="{{ route('admin.index', $refreshParams) }}">
         @include('admin.partials.icon', ['name' => 'refresh', 'class' => 'icon-sm']) Refresh
     </a>
 @endsection
@@ -66,6 +89,122 @@
         @empty
             <p class="unavailable">Metrics are unavailable right now.</p>
         @endforelse
+    </section>
+
+    {{-- Growth, acquisition & conversion KPIs --}}
+    <section class="growth-kpi-grid" aria-label="Downloads, visits, conversion and education waitlist for {{ $rangeText }}">
+        {{-- App downloads (iOS / Android) --}}
+        <article class="kpi">
+            <div class="kpi-head">
+                <span class="kpi-label">@include('admin.partials.icon', ['name' => 'download', 'class' => 'icon-sm']) App downloads</span>
+                @if (($appDownloads['available'] ?? false) && $appDownloads['delta'] !== null)
+                    @php $dir = $appDownloads['delta'] > 0 ? 'up' : ($appDownloads['delta'] < 0 ? 'down' : 'flat'); @endphp
+                    <span class="delta delta-{{ $dir }}" title="Previous period: {{ number_format($appDownloads['previous']) }}">
+                        {{ $appDownloads['delta'] > 0 ? '+' : '' }}{{ number_format($appDownloads['delta'], 1) }}%
+                    </span>
+                @endif
+            </div>
+            @if ($appDownloads['available'] ?? false)
+                <div class="kpi-value">{{ number_format($appDownloads['total']) }}</div>
+                <div class="kpi-sub-pills">
+                    <span class="badge badge-neutral">iOS: {{ number_format($appDownloads['ios']) }}</span>
+                    <span class="badge badge-success">Android: {{ number_format($appDownloads['android']) }}</span>
+                </div>
+                @php $dlSpark = AdminCharts::sparkline($appDownloads['series'] ?? []); @endphp
+                @if ($dlSpark)
+                    <svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+                        <path d="{{ $dlSpark['area'] }}" fill="#12b3a6" fill-opacity=".12"></path>
+                        <path d="{{ $dlSpark['line'] }}" fill="none" stroke="#12b3a6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                    </svg>
+                @endif
+                <div class="kpi-foot-note">All-time: {{ number_format($appDownloads['all_time_total']) }} (iOS {{ number_format($appDownloads['all_time_ios']) }} · Android {{ number_format($appDownloads['all_time_android']) }})</div>
+            @else
+                <div class="kpi-value">–</div>
+                <div class="spark-empty">Unavailable</div>
+            @endif
+        </article>
+
+        {{-- Website visits --}}
+        <article class="kpi">
+            <div class="kpi-head">
+                <span class="kpi-label">@include('admin.partials.icon', ['name' => 'globe', 'class' => 'icon-sm']) Website visits</span>
+                @if (($siteVisits['available'] ?? false) && $siteVisits['delta'] !== null)
+                    @php $dir = $siteVisits['delta'] > 0 ? 'up' : ($siteVisits['delta'] < 0 ? 'down' : 'flat'); @endphp
+                    <span class="delta delta-{{ $dir }}" title="Previous period: {{ number_format($siteVisits['previous']) }}">
+                        {{ $siteVisits['delta'] > 0 ? '+' : '' }}{{ number_format($siteVisits['delta'], 1) }}%
+                    </span>
+                @endif
+            </div>
+            @if ($siteVisits['available'] ?? false)
+                <div class="kpi-value">{{ number_format($siteVisits['total']) }}</div>
+                <div class="kpi-sub-pills">
+                    <span class="badge badge-info">Unique: {{ number_format($siteVisits['unique']) }}</span>
+                </div>
+                @php $visitSpark = AdminCharts::sparkline($siteVisits['series'] ?? []); @endphp
+                @if ($visitSpark)
+                    <svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+                        <path d="{{ $visitSpark['area'] }}" fill="#12b3a6" fill-opacity=".12"></path>
+                        <path d="{{ $visitSpark['line'] }}" fill="none" stroke="#12b3a6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                    </svg>
+                @endif
+                <div class="kpi-foot-note">Public pages · bots excluded</div>
+            @else
+                <div class="kpi-value">–</div>
+                <div class="spark-empty">Unavailable</div>
+            @endif
+        </article>
+
+        {{-- Paid vs Users conversion --}}
+        <article class="kpi">
+            <div class="kpi-head">
+                <span class="kpi-label">@include('admin.partials.icon', ['name' => 'credit-card', 'class' => 'icon-sm']) Paid vs users</span>
+                @if (($paidVsUsers['available'] ?? false) && $paidVsUsers['conversion_rate'] !== null)
+                    <span class="badge badge-success">{{ number_format($paidVsUsers['conversion_rate'], 2) }}%</span>
+                @endif
+            </div>
+            @if ($paidVsUsers['available'] ?? false)
+                <div class="kpi-value">{{ number_format($paidVsUsers['paid_users']) }} <small class="kpi-denom">/ {{ number_format($paidVsUsers['total_users']) }}</small></div>
+                <div class="bar-track" aria-hidden="true">
+                    <span class="bar-fill" style="width: {{ min(100, max(0, (float) ($paidVsUsers['conversion_rate'] ?? 0))) }}%"></span>
+                </div>
+                <div class="kpi-foot-note">
+                    In period: {{ number_format($paidVsUsers['payments_in_range']) }} payments ({{ number_format($paidVsUsers['paying_users_in_range']) }} paying / {{ number_format($paidVsUsers['new_users_in_range']) }} new users)
+                    @if ($paidVsUsers['admin_granted_users'] > 0)
+                        · +{{ number_format($paidVsUsers['admin_granted_users']) }} admin-granted
+                    @endif
+                </div>
+            @else
+                <div class="kpi-value">–</div>
+                <div class="spark-empty">Unavailable</div>
+            @endif
+        </article>
+
+        {{-- Education "Notify Me" waitlist --}}
+        <article class="kpi">
+            <div class="kpi-head">
+                <span class="kpi-label">@include('admin.partials.icon', ['name' => 'clipboard', 'class' => 'icon-sm']) Education waitlist</span>
+                @if (($educationWaitlist['available'] ?? false) && $educationWaitlist['delta'] !== null)
+                    @php $dir = $educationWaitlist['delta'] > 0 ? 'up' : ($educationWaitlist['delta'] < 0 ? 'down' : 'flat'); @endphp
+                    <span class="delta delta-{{ $dir }}" title="Previous period: {{ number_format($educationWaitlist['previous']) }}">
+                        {{ $educationWaitlist['delta'] > 0 ? '+' : '' }}{{ number_format($educationWaitlist['delta'], 1) }}%
+                    </span>
+                @endif
+            </div>
+            @if ($educationWaitlist['available'] ?? false)
+                <div class="kpi-value">{{ number_format($educationWaitlist['in_range']) }}</div>
+                <div class="kpi-sub-pills">
+                    <span class="badge badge-neutral">iOS: {{ number_format($educationWaitlist['ios']) }}</span>
+                    <span class="badge badge-success">Android: {{ number_format($educationWaitlist['android']) }}</span>
+                </div>
+                <div class="kpi-foot-note">
+                    All-time: {{ number_format($educationWaitlist['total']) }} ·
+                    <a class="button-link" href="{{ route('admin.education-waitlist.index') }}">View list ›</a>
+                </div>
+            @else
+                <div class="kpi-value">–</div>
+                <div class="spark-empty">Unavailable</div>
+            @endif
+        </article>
     </section>
 
     <div class="overview-grid">

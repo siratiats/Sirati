@@ -37,6 +37,7 @@ class JobNews extends Model
         'salary_min',
         'salary_max',
         'skills_required',
+        'ai_enriched_at',
     ];
 
     protected function casts(): array
@@ -52,6 +53,7 @@ class JobNews extends Model
             'salary_min' => 'integer',
             'salary_max' => 'integer',
             'skills_required' => 'array',
+            'ai_enriched_at' => 'datetime',
         ];
     }
 

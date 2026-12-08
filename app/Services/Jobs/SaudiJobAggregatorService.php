@@ -2,6 +2,7 @@
 
 namespace App\Services\Jobs;
 
+use App\Jobs\EnrichJobNewsWithGeminiJob;
 use App\Models\JobNews;
 use App\Models\JobTitle;
 use App\Services\Notifications\SmartJobAlertService;
@@ -339,8 +340,10 @@ class SaudiJobAggregatorService
             }
 
             $title = $this->classifier->titleFrom($cleanText);
-            if ($title === '') {
-                $title = Str::limit($cleanText, 60, '...');
+            if (! $this->classifier->isValidTitle($title)) {
+                $rejected[JobPostClassifier::REJECT_NO_TITLE] = ($rejected[JobPostClassifier::REJECT_NO_TITLE] ?? 0) + 1;
+                $this->retireRejected($feed['source'], $externalId);
+                continue;
             }
 
             // Unknown employer stays unknown: only an explicit "شركة/مجموعة/…" name counts.
@@ -371,11 +374,12 @@ class SaudiJobAggregatorService
                 'is_remote' => $match['is_remote'],
             ];
 
-            if ($jobData['apply_url'] !== null || $jobData['apply_email'] !== null) {
+            $status = $this->persistAggregatedJob($jobData);
+            if (($status === 'created' || $status === 'updated') && ($jobData['apply_url'] !== null || $jobData['apply_email'] !== null)) {
                 $withApply++;
             }
 
-            match ($this->persistAggregatedJob($jobData)) {
+            match ($status) {
                 'created' => $created++,
                 'updated' => $updated++,
                 default => null,
@@ -962,11 +966,12 @@ class SaudiJobAggregatorService
                 'is_remote' => true,
             ];
 
-            if ($jobData['apply_url'] !== null || $jobData['apply_email'] !== null) {
+            $status = $this->persistAggregatedJob($jobData);
+            if (($status === 'created' || $status === 'updated') && ($jobData['apply_url'] !== null || $jobData['apply_email'] !== null)) {
                 $withApply++;
             }
 
-            match ($this->persistAggregatedJob($jobData)) {
+            match ($status) {
                 'created' => $created++,
                 'updated' => $updated++,
                 default => null,
@@ -1096,11 +1101,34 @@ class SaudiJobAggregatorService
             ->where('external_id', $jobData['external_id'])
             ->first();
 
-        // A re-fetch never downgrades the destination: a stored link stays
-        // unless a new link replaces it; a stored email stays unless the
-        // re-fetch has some destination. Identity uses the values that will
-        // actually be stored.
+        $incomingTitle = (string) ($jobData['title'] ?? '');
+        $incomingTitleValid = $this->classifier->isValidTitle($incomingTitle);
+
+        // Never publish a brand-new job whose title is empty, purely numeric, or a date.
+        if ($existing === null && ! $incomingTitleValid) {
+            return 'rejected';
+        }
+
+        // A re-fetch never downgrades the destination, never re-publishes a post
+        // Gemini rejected as non-job, and never overwrites Gemini-enriched fields
+        // with raw scraped text.
         if ($existing !== null) {
+            if ($existing->ai_enriched_at !== null && ! $existing->is_published) {
+                return 'rejected';
+            }
+
+            if ($existing->ai_enriched_at !== null) {
+                foreach (['title', 'body', 'company', 'location', 'city', 'category', 'job_title_id', 'language'] as $preservedField) {
+                    if ($existing->{$preservedField} !== null && $existing->{$preservedField} !== '') {
+                        $jobData[$preservedField] = $existing->{$preservedField};
+                    }
+                }
+                if ($existing->is_remote) {
+                    $jobData['is_remote'] = true;
+                }
+            } elseif (! $incomingTitleValid && $this->classifier->isValidTitle((string) $existing->title)) {
+                $jobData['title'] = $existing->title;
+            }
             if ($jobData['apply_url'] === null && $existing->apply_url !== null) {
                 $jobData['apply_url'] = $existing->apply_url;
             }
@@ -1150,7 +1178,12 @@ class SaudiJobAggregatorService
         }
 
         $job = JobNews::query()->create($jobData);
-        $this->notifyInterestedCandidates($job);
+        $enricher = app(GeminiJobEnricherService::class);
+        if ($enricher->isConfigured() && $enricher->hasDailyBudget() && $enricher->shouldEnrich($job)) {
+            EnrichJobNewsWithGeminiJob::dispatch($job->id);
+        } else {
+            $this->notifyInterestedCandidates($job);
+        }
 
         return 'created';
     }
