@@ -10,6 +10,7 @@ use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Services\Cv\CvMarkdownRenderer;
 use App\Services\Cv\LogicalTextMpdf;
+use App\Services\Cv\TypstCvPdfRenderer;
 use App\Support\CvMarkdownIdentityBlock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -26,16 +27,22 @@ class CvTemplateRenderer
      * Bump when template HTML, fonts, or renderer behaviour changes so a
      * stored PDF from a previous deploy cannot outlive the new code.
      */
-    public const RENDERER_VERSION = '9';
+    public const RENDERER_VERSION = '10';
 
     public function __construct(
         private readonly CvMarkdownRenderer $markdownRenderer,
         private readonly ?EntitlementService $entitlements = null,
+        private readonly ?TypstCvPdfRenderer $typstRenderer = null,
     ) {}
 
     private function entitlementService(): EntitlementService
     {
         return $this->entitlements ?? app(EntitlementService::class);
+    }
+
+    private function typstRenderer(): TypstCvPdfRenderer
+    {
+        return $this->typstRenderer ?? app(TypstCvPdfRenderer::class);
     }
 
     public function resolve(?string $templateKey, string $language): CvTemplate
@@ -182,33 +189,37 @@ class CvTemplateRenderer
             }
 
             $started = hrtime(true);
-            $pdf = $this->renderPdfBlobUncached($generatedCv, $template, $language);
+            $rendered = $this->renderPdfBlobUncached($generatedCv, $template, $language);
+            $pdf = $rendered['bytes'];
             $renderMs = (hrtime(true) - $started) / 1_000_000;
-            $group = explode('-', $fingerprint, 2)[0];
 
-            // Publish atomically, then prune only this template/language group.
-            Cache::lock('cv-pdf-files:'.$generatedCv->id, 180)->block(180, function () use ($generatedCv, $template, $language, $fingerprint, $disk, $directory, $path, $group, $pdf): void {
-                // An edit during rendering must not evict its replacement.
-                $currentCv = $generatedCv->exists ? $generatedCv->fresh() : $generatedCv;
-                $currentTemplate = $template->exists ? $template->fresh() : $template;
-                if ($currentCv === null || $currentTemplate === null || $this->pdfFingerprint($currentCv, $currentTemplate, $language) !== $fingerprint) {
-                    return;
-                }
-                $temporary = $path.'.'.Str::uuid().'.tmp';
-                try {
-                    $disk->put($temporary, $pdf, ['visibility' => 'private']);
-                    $disk->move($temporary, $path);
-                } finally {
-                    $disk->delete($temporary);
-                }
-                foreach ($disk->files($directory) as $older) {
-                    if ($older !== $path && str_starts_with(basename($older), $group.'-') && str_ends_with($older, '.pdf')) {
-                        $disk->delete($older);
+            if ($rendered['cacheable']) {
+                $group = explode('-', $fingerprint, 2)[0];
+
+                // Publish atomically, then prune only this template/language group.
+                Cache::lock('cv-pdf-files:'.$generatedCv->id, 180)->block(180, function () use ($generatedCv, $template, $language, $fingerprint, $disk, $directory, $path, $group, $pdf): void {
+                    // An edit during rendering must not evict its replacement.
+                    $currentCv = $generatedCv->exists ? $generatedCv->fresh() : $generatedCv;
+                    $currentTemplate = $template->exists ? $template->fresh() : $template;
+                    if ($currentCv === null || $currentTemplate === null || $this->pdfFingerprint($currentCv, $currentTemplate, $language) !== $fingerprint) {
+                        return;
                     }
-                }
-            });
+                    $temporary = $path.'.'.Str::uuid().'.tmp';
+                    try {
+                        $disk->put($temporary, $pdf, ['visibility' => 'private']);
+                        $disk->move($temporary, $path);
+                    } finally {
+                        $disk->delete($temporary);
+                    }
+                    foreach ($disk->files($directory) as $older) {
+                        if ($older !== $path && str_starts_with(basename($older), $group.'-') && str_ends_with($older, '.pdf')) {
+                            $disk->delete($older);
+                        }
+                    }
+                });
+            }
 
-            return [$pdf, ['cache' => 'miss', 'render_ms' => $renderMs]];
+            return [$pdf, ['cache' => $rendered['cacheable'] ? 'miss' : 'bypass', 'render_ms' => $renderMs]];
         });
     }
 
@@ -226,12 +237,48 @@ class CvTemplateRenderer
         }
     }
 
+    /** @return array{bytes: string, cacheable: bool} */
     private function renderPdfBlobUncached(
         GeneratedCv $generatedCv,
         CvTemplate $template,
         string $language,
-    ): string {
+    ): array {
         $cv = $this->viewModel($generatedCv, $template, false, $language, true);
+        $typstFallback = false;
+
+        if (filter_var(config('services.typst.enabled', true), FILTER_VALIDATE_BOOL)) {
+            $typst = $this->typstRenderer();
+            if ($typst::isAvailable()) {
+                try {
+                    return [
+                        'bytes' => $typst->renderPdf(
+                            document: $this->resolvedDocumentForTypst($generatedCv, $language),
+                            template: $template,
+                            language: $language,
+                            watermark: false,
+                            arrangedSections: ! empty($cv['structured_sections']) ? $cv['structured_sections'] : null,
+                        ),
+                        'cacheable' => true,
+                    ];
+                } catch (\Throwable $exception) {
+                    $typstFallback = true;
+                    Log::warning('Typst CV PDF compilation failed; falling back to mPDF', [
+                        'generated_cv_id' => $generatedCv->id,
+                        'template' => $template->slug,
+                        'language' => $language,
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
+            } else {
+                Log::warning('Typst binary unavailable; falling back to mPDF', [
+                    'generated_cv_id' => $generatedCv->id,
+                    'template' => $template->slug,
+                    'language' => $language,
+                    'binary' => (string) config('services.typst.binary', 'typst'),
+                ]);
+            }
+        }
+
         try {
             $html = $this->renderView($generatedCv, $template, $cv);
         } catch (\Throwable $exception) {
@@ -321,7 +368,21 @@ class CvTemplateRenderer
         }
         $pdf->WriteHTML($this->markdownRenderer->preparePdfHtml($body, $language), HTMLParserMode::HTML_BODY);
 
-        return $pdf->Output('', 'S');
+        return [
+            'bytes' => $pdf->Output('', 'S'),
+            'cacheable' => ! $typstFallback,
+        ];
+    }
+
+    private function activePdfEngine(): string
+    {
+        if (! filter_var(config('services.typst.enabled', true), FILTER_VALIDATE_BOOL)) {
+            return 'mpdf';
+        }
+
+        $typst = $this->typstRenderer();
+
+        return $typst::isAvailable() ? 'typst' : 'mpdf';
     }
 
     public function viewModel(
@@ -444,6 +505,7 @@ class CvTemplateRenderer
 
         $inputs = [
             'renderer' => self::RENDERER_VERSION,
+            'engine' => $this->activePdfEngine(),
             'cv' => $attributes,
             'document' => $generatedCv->cvDocument()->toArray(),
             'resolved' => $generatedCv->cvDocument()->resolve($language),
@@ -659,6 +721,38 @@ class CvTemplateRenderer
             $fullName,
             $headline,
             array_values($contacts),
+        );
+    }
+
+    private function resolvedDocumentForTypst(GeneratedCv $generatedCv, string $language): ResolvedCvDocument
+    {
+        $document = $generatedCv->cvDocument();
+        $resolved = $document->resolve($language);
+
+        if ($resolved->toStructuredSections() === [] && trim((string) $generatedCv->generated_markdown) !== '') {
+            $resolved = $document
+                ->overlayGeneratedMarkdown($this->bodyMarkdown($generatedCv, $resolved, $language), $language)
+                ->resolve($language);
+        }
+
+        return new ResolvedCvDocument(
+            language: $language,
+            fullName: $resolved->fullName !== '' ? $resolved->fullName : (string) $generatedCv->full_name,
+            headline: $resolved->headline !== '' ? $resolved->headline : (string) $generatedCv->target_job_title,
+            email: $resolved->email ?? $generatedCv->email,
+            phone: $resolved->phone ?? $generatedCv->phone,
+            linkedin: $resolved->linkedin ?? $generatedCv->linkedin,
+            location: $resolved->location !== '' ? $resolved->location : (string) $generatedCv->location,
+            summary: $resolved->summary !== '' ? $resolved->summary : (string) $generatedCv->summary_input,
+            skills: $resolved->skills !== '' ? $resolved->skills : (string) $generatedCv->skills_input,
+            experience: $resolved->experience !== '' ? $resolved->experience : (string) $generatedCv->experience_input,
+            education: $resolved->education !== '' ? $resolved->education : (string) $generatedCv->education_input,
+            certifications: $resolved->certifications !== '' ? $resolved->certifications : (string) $generatedCv->certifications_input,
+            languages: $resolved->languages,
+            projects: $resolved->projects,
+            plainText: $resolved->plainText,
+            sectionOrder: $resolved->sectionOrder,
+            structuredSections: $resolved->structuredSections,
         );
     }
 }

@@ -7,6 +7,7 @@ use App\Enums\AiStatus;
 use App\Exceptions\AiRefusalException;
 use App\Exceptions\AiTruncationException;
 use App\Models\GeneratedCv;
+use App\Models\User;
 use App\Services\Ai\AiTimeouts;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\AtsScoringService;
@@ -46,11 +47,6 @@ class GenerateCvContentJob implements ShouldQueue
 
         $startedAt = hrtime(true);
 
-        $generatedCv->update([
-            'ai_status' => AiStatus::Processing,
-            'ai_error' => null,
-        ]);
-
         if (! $provider->isConfigured()) {
             $exception = new RuntimeException('AI provider is not configured.');
             $generatedCv->update([
@@ -62,8 +58,15 @@ class GenerateCvContentJob implements ShouldQueue
             return;
         }
 
-        if ($generatedCv->user !== null) {
-            Auth::setUser($generatedCv->user);
+        $generatedCv->update([
+            'ai_status' => AiStatus::Processing,
+            'ai_error' => null,
+        ]);
+
+        // Set a lightweight user stub from the FK-guaranteed user_id so
+        // Auth::id() in AiCallLog works without a redundant SELECT on `users`.
+        if ($generatedCv->user_id !== null) {
+            Auth::setUser((new User)->forceFill(['id' => $generatedCv->user_id]));
         }
 
         try {
@@ -114,15 +117,19 @@ class GenerateCvContentJob implements ShouldQueue
 
     public function failed(?Throwable $exception): void
     {
-        GeneratedCv::whereKey($this->generatedCvId)->update([
+        $generatedCv = GeneratedCv::query()
+            ->select(['id', 'user_id'])
+            ->find($this->generatedCvId);
+        if ($generatedCv === null) {
+            return;
+        }
+
+        GeneratedCv::whereKey($generatedCv->id)->update([
             'ai_status' => AiStatus::Failed->value,
             'ai_error' => $exception?->getMessage() ?? 'AI content job failed.',
         ]);
 
-        $generatedCv = GeneratedCv::find($this->generatedCvId);
-        if ($generatedCv !== null) {
-            $this->notifyUser($generatedCv, completed: false);
-        }
+        $this->notifyUser($generatedCv, completed: false);
     }
 
     private function notifyUser(GeneratedCv $generatedCv, bool $completed): void

@@ -5,8 +5,10 @@ namespace App\Services\Notifications;
 use App\Jobs\SendPushNotificationJob;
 use App\Models\JobNews;
 use App\Models\NotificationDecision;
+use App\Models\NotificationPreference;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * Dispatches targeted, high-match smart job alerts when new Saudi jobs are published.
@@ -27,6 +29,20 @@ class SmartJobAlertService
      */
     private array $notifiedUsersInBatch = [];
 
+    /**
+     * Batch-scoped cache of NotificationPreference keyed by user ID.
+     *
+     * @var array<int, NotificationPreference>
+     */
+    private array $preferenceCache = [];
+
+    /**
+     * Batch-scoped cache of 7-day NotificationDecisions keyed by user ID.
+     *
+     * @var array<int, Collection<int, NotificationDecision>>
+     */
+    private array $recentDecisionsCache = [];
+
     public function __construct(
         private readonly SmartJobMatchScorer $scorer,
         private readonly NotificationPolicyService $policy,
@@ -37,6 +53,8 @@ class SmartJobAlertService
     public function resetBatch(): void
     {
         $this->notifiedUsersInBatch = [];
+        $this->preferenceCache = [];
+        $this->recentDecisionsCache = [];
         $this->scorer->flushCaches();
     }
 
@@ -58,10 +76,14 @@ class SmartJobAlertService
         $minPercent = (int) config('smart_notifications.smart_job_alert_min_percent', 75);
         $maxRecipients = (int) config('smart_notifications.smart_job_alert_max_recipients_per_job', 100);
 
+        if ($maxRecipients <= 0) {
+            return compact('sent', 'skipped');
+        }
+
         $usersQuery = User::query()
             ->whereNotNull('email_verified_at')
             ->whereHas('fcmTokens', fn ($q) => $q->where('is_active', true))
-            ->with('jobTitle');
+            ->with(['jobTitle', 'notificationPreference']);
 
         if ($job->job_title_id !== null) {
             $usersQuery->where(function ($q) use ($job) {
@@ -79,98 +101,170 @@ class SmartJobAlertService
             });
         }
 
-        $users = $usersQuery->limit($maxRecipients)->get();
-
-        foreach ($users as $user) {
-            if (isset($this->notifiedUsersInBatch[$user->id])) {
-                $skipped++;
-                continue;
+        $usersQuery->chunkById(100, function (Collection $users) use (
+            $job,
+            $now,
+            $minPercent,
+            $maxRecipients,
+            &$sent,
+            &$skipped,
+        ): bool {
+            if ($sent >= $maxRecipients) {
+                return false;
             }
 
-            $preference = $this->preferences->forUser($user);
+            $this->warmRecentDecisionsCache($users, $now);
 
-            $recentDecisions = NotificationDecision::query()
-                ->where('user_id', $user->id)
-                ->where('created_at', '>=', $now->copy()->subDays(7))
-                ->get();
+            foreach ($users as $user) {
+                if ($sent >= $maxRecipients) {
+                    return false;
+                }
 
-            $evaluation = $this->policy->evaluateSmartJobAlert($user, $preference, $recentDecisions, $now);
-            if (! ($evaluation['allowed'] ?? false)) {
-                $skipped++;
-                continue;
+                if (isset($this->notifiedUsersInBatch[$user->id])) {
+                    $skipped++;
+                    continue;
+                }
+
+                $preference = $this->preferenceForUser($user);
+                $recentDecisions = $this->recentDecisionsCache[$user->id] ?? collect();
+
+                $evaluation = $this->policy->evaluateSmartJobAlert(
+                    $user,
+                    $preference,
+                    $recentDecisions,
+                    $now,
+                    assumeActiveToken: true,
+                );
+                if (! ($evaluation['allowed'] ?? false)) {
+                    $skipped++;
+                    continue;
+                }
+
+                if ($this->scorer->hasUserBeenNotifiedForJob($user, (int) $job->id)) {
+                    $skipped++;
+                    continue;
+                }
+
+                $match = $this->scorer->score($user, $job);
+                if ($match['match_percent'] < $minPercent) {
+                    $skipped++;
+                    continue;
+                }
+
+                $actionUrl = $this->scorer->jobActionUrl((int) $job->id);
+                $idempotencyKey = "realtime_job:{$user->id}:{$job->id}";
+
+                $text = $this->templates->smartJobAlert(
+                    (string) $job->title,
+                    $job->company,
+                    $match['match_percent'],
+                );
+                $language = $preference->language ?? config('smart_notifications.default_language', 'ar');
+                $title = $text->title($language);
+                $body = $text->body($language);
+
+                // Atomic across concurrent workers via unique idempotency_key.
+                $decision = NotificationDecision::query()->createOrFirst([
+                    'idempotency_key' => $idempotencyKey,
+                ], [
+                    'user_id' => $user->id,
+                    'rule_key' => 'matching_job',
+                    'template_key' => 'matching_job',
+                    'context' => [
+                        'type' => 'job_match',
+                        'job_id' => (string) $job->id,
+                        'job_title' => $job->title,
+                        'company' => $job->company,
+                        'match_percent' => $match['match_percent'],
+                        'action_type' => 'screen',
+                        'action_url' => $actionUrl,
+                        'language' => $language,
+                    ],
+                    'scheduled_for' => $now,
+                    'status' => 'queued',
+                    'queued_at' => $now,
+                ]);
+
+                if (! $decision->wasRecentlyCreated) {
+                    $this->scorer->recordNotifiedJob($user->id, (int) $job->id);
+                    $skipped++;
+                    continue;
+                }
+
+                $this->notifiedUsersInBatch[$user->id] = true;
+                if (isset($this->recentDecisionsCache[$user->id])) {
+                    $this->recentDecisionsCache[$user->id]->push($decision);
+                }
+                $this->scorer->recordNotifiedJob($user->id, (int) $job->id);
+                $sent++;
+
+                SendPushNotificationJob::dispatch(
+                    userId: $user->id,
+                    title: $title,
+                    body: $body,
+                    type: 'job_match',
+                    actionType: 'screen',
+                    actionUrl: $actionUrl,
+                    data: [
+                        'type' => 'job_match',
+                        'job_id' => (string) $job->id,
+                        'match_percent' => (string) $match['match_percent'],
+                        'action_url' => $actionUrl,
+                        'decision_id' => (string) $decision->id,
+                    ],
+                    text: $text->toArray(),
+                );
+
+                if ($sent >= $maxRecipients) {
+                    return false;
+                }
             }
 
-            if ($this->scorer->hasUserBeenNotifiedForJob($user, (int) $job->id)) {
-                $skipped++;
-                continue;
-            }
-
-            $match = $this->scorer->score($user, $job);
-            if ($match['match_percent'] < $minPercent) {
-                $skipped++;
-                continue;
-            }
-
-            $actionUrl = $this->scorer->jobActionUrl((int) $job->id);
-            $idempotencyKey = "realtime_job:{$user->id}:{$job->id}";
-
-            $text = $this->templates->smartJobAlert(
-                (string) $job->title,
-                $job->company,
-                $match['match_percent'],
-            );
-            $language = $preference->language ?? config('smart_notifications.default_language', 'ar');
-            $title = $text->title($language);
-            $body = $text->body($language);
-
-            // Atomic across concurrent workers via unique idempotency_key.
-            $decision = NotificationDecision::query()->createOrFirst([
-                'idempotency_key' => $idempotencyKey,
-            ], [
-                'user_id' => $user->id,
-                'rule_key' => 'matching_job',
-                'template_key' => 'matching_job',
-                'context' => [
-                    'type' => 'job_match',
-                    'job_id' => (string) $job->id,
-                    'job_title' => $job->title,
-                    'company' => $job->company,
-                    'match_percent' => $match['match_percent'],
-                    'action_type' => 'screen',
-                    'action_url' => $actionUrl,
-                    'language' => $language,
-                ],
-                'scheduled_for' => $now,
-                'status' => 'queued',
-                'queued_at' => $now,
-            ]);
-
-            if (! $decision->wasRecentlyCreated) {
-                $skipped++;
-                continue;
-            }
-
-            $this->notifiedUsersInBatch[$user->id] = true;
-            $sent++;
-
-            SendPushNotificationJob::dispatch(
-                userId: $user->id,
-                title: $title,
-                body: $body,
-                type: 'job_match',
-                actionType: 'screen',
-                actionUrl: $actionUrl,
-                data: [
-                    'type' => 'job_match',
-                    'job_id' => (string) $job->id,
-                    'match_percent' => (string) $match['match_percent'],
-                    'action_url' => $actionUrl,
-                    'decision_id' => (string) $decision->id,
-                ],
-                text: $text->toArray(),
-            );
-        }
+            return true;
+        });
 
         return compact('sent', 'skipped');
+    }
+
+    private function preferenceForUser(User $user): NotificationPreference
+    {
+        if (isset($this->preferenceCache[$user->id])) {
+            return $this->preferenceCache[$user->id];
+        }
+
+        if ($user->relationLoaded('notificationPreference') && $user->notificationPreference !== null) {
+            return $this->preferenceCache[$user->id] = $user->notificationPreference;
+        }
+
+        return $this->preferenceCache[$user->id] = $this->preferences->forUser($user);
+    }
+
+    /**
+     * @param  Collection<int, User>  $users
+     */
+    private function warmRecentDecisionsCache(Collection $users, Carbon $now): void
+    {
+        $missingUserIds = [];
+
+        foreach ($users as $user) {
+            if (! isset($this->notifiedUsersInBatch[$user->id])
+                && ! array_key_exists($user->id, $this->recentDecisionsCache)) {
+                $missingUserIds[] = $user->id;
+            }
+        }
+
+        if ($missingUserIds === []) {
+            return;
+        }
+
+        $grouped = NotificationDecision::query()
+            ->whereIn('user_id', $missingUserIds)
+            ->where('created_at', '>=', $now->copy()->subDays(7))
+            ->get()
+            ->groupBy('user_id');
+
+        foreach ($missingUserIds as $userId) {
+            $this->recentDecisionsCache[$userId] = $grouped->get($userId, collect());
+        }
     }
 }

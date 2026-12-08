@@ -105,6 +105,14 @@ return [
         'csv_url' => env('JOBS_SHEET_CSV_URL'),
     ],
 
+    'careerjet' => [
+        'affid' => env('CAREERJET_AFFID'),
+    ],
+
+    'jooble' => [
+        'api_key' => env('JOOBLE_API_KEY'),
+    ],
+
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),
@@ -125,6 +133,17 @@ return [
         // The RevenueCat entitlement that grants Siratie Premium. Required:
         // empty fails closed outside local development.
         'entitlement_id' => env('REVENUECAT_ENTITLEMENT_ID', 'pro'),
+    ],
+
+    'typst' => [
+        'enabled' => filter_var(env('TYPST_ENABLED', true), FILTER_VALIDATE_BOOL),
+        'binary' => (string) env('TYPST_BINARY', 'typst'),
+        'timeout' => (int) env('TYPST_TIMEOUT', 5),
+        'font_paths' => array_values(array_filter([
+            resource_path('fonts/ibm-plex-sans-arabic'),
+            resource_path('fonts/liberation-sans'),
+            ...array_map('trim', explode(PATH_SEPARATOR, (string) env('TYPST_FONT_PATHS', ''))),
+        ])),
     ],
 
 ];

@@ -153,7 +153,7 @@ class JobTitleTaxonomyTest extends TestCase
     {
         $this->seed(JobTitleSeeder::class);
         $firstCount = JobTitle::query()->count();
-        $this->assertGreaterThanOrEqual(100, $firstCount);
+        $this->assertGreaterThanOrEqual(160, $firstCount);
 
         $this->seed(JobTitleSeeder::class);
         $this->assertSame($firstCount, JobTitle::query()->count());
@@ -199,6 +199,14 @@ class JobTitleTaxonomyTest extends TestCase
                 10,
                 JobTitle::query()->active()->where('category', $category)->count(),
                 "Category [{$category}] should offer at least 10 titles.",
+            );
+        }
+
+        foreach (['legal', 'supply_chain', 'hospitality', 'administration', 'education', 'creative'] as $category) {
+            $this->assertGreaterThanOrEqual(
+                4,
+                JobTitle::query()->active()->where('category', $category)->count(),
+                "Category [{$category}] should offer at least 4 titles.",
             );
         }
 

@@ -5,7 +5,11 @@ namespace Tests\Feature;
 use App\Contracts\CvAiProvider;
 use App\Exceptions\AiTruncationException;
 use App\Services\Ai\AiCallContext;
+use App\Services\Ai\AiHttpRetry;
 use App\Services\Ai\CachedCvAiProvider;
+use App\Services\Ai\GenerateCvResultGuard;
+use App\Services\Ai\Prompts\GenerateCvPrompt;
+use App\Services\Ai\Schemas\GenerateCvSchema;
 use App\Services\ClaudeCvService;
 use App\Services\DeepInfraCvService;
 use App\Services\OpenAiCvService;
@@ -205,6 +209,95 @@ class CvAiProviderResilienceTest extends TestCase
 
         $this->assertSame('# Retry User', $output['cv_markdown']);
         Http::assertSentCount(2);
+    }
+
+    /**
+     * @param  class-string<CvAiProvider>  $class
+     */
+    #[DataProvider('providerDrivers')]
+    public function test_provider_generate_cv_enforces_token_diet_prompt_and_http2_transport(string $class): void
+    {
+        $spec = $this->driverSpec($class);
+        $this->configureDriver($class);
+
+        Http::fake([
+            $spec['url'] => Http::response($spec['success'], 200),
+        ]);
+
+        app($class)->generateCv([
+            'full_name' => 'Diet User',
+            'target_job_title' => 'Backend Engineer',
+            'language' => 'en',
+        ]);
+
+        Http::assertSent(function ($request) use ($class): bool {
+            $payload = $request->data();
+            if ($class === ClaudeCvService::class) {
+                $system = is_string($payload['system'] ?? null) ? $payload['system'] : '';
+                $user = (string) ($payload['messages'][0]['content'] ?? '');
+            } else {
+                $system = (string) ($payload['messages'][0]['content'] ?? '');
+                $user = (string) ($payload['messages'][1]['content'] ?? '');
+            }
+
+            $maxItems = GenerateCvPrompt::MAX_AUXILIARY_ITEMS;
+            $maxWords = GenerateCvPrompt::MAX_AUXILIARY_WORDS;
+            $maxHeadline = GenerateCvPrompt::MAX_HEADLINE_WORDS;
+
+            $this->assertStringContainsString("<= {$maxHeadline} words", $system);
+            $this->assertStringContainsString("at most {$maxItems} short, high-signal items of <= {$maxWords} words", $system);
+            $this->assertStringContainsString('punchy, quantified 1-line ATS achievements', $system);
+
+            $this->assertStringContainsString("headline (string): concise target role headline (<= {$maxHeadline} words)", $user);
+            $this->assertStringContainsString("ats_notes (array of strings): at most {$maxItems} short, high-signal items (<= {$maxWords} words each); [] when none", $user);
+            $this->assertStringContainsString("missing_information (array of strings): at most {$maxItems} short missing-fact items (<= {$maxWords} words each); [] when none", $user);
+
+            if (AiHttpRetry::supportsHttp2()) {
+                $this->assertSame('2.0', $request->toPsrRequest()->getProtocolVersion());
+            }
+
+            return true;
+        });
+    }
+
+    public function test_generate_cv_schema_and_guard_preserve_contract_and_cap_auxiliary_lists(): void
+    {
+        $this->assertGreaterThanOrEqual(14, (int) CachedCvAiProvider::PROMPT_VERSION);
+
+        $schema = GenerateCvSchema::schema();
+        $this->assertSame(
+            ['cv_markdown', 'headline', 'ats_notes', 'missing_information'],
+            $schema['required'],
+        );
+
+        $guard = new GenerateCvResultGuard;
+
+        for ($n = 0; $n <= 8; $n++) {
+            $notes = [];
+            $missing = [];
+            for ($i = 1; $i <= $n; $i++) {
+                $notes[] = "  Note {$i}  ";
+                $missing[] = "  Missing {$i}  ";
+            }
+
+            $enforced = $guard->enforce([
+                'cv_markdown' => "# Candidate {$n}\n\n## Professional Summary\nconcise summary.",
+                'headline' => "  Senior Engineer {$n}  ",
+                'ats_notes' => ['', '   ', ...$notes, null, ['nested']],
+                'missing_information' => [...$missing, ''],
+            ], 'TestProvider');
+
+            $expectedCount = min($n, GenerateCvPrompt::MAX_AUXILIARY_ITEMS);
+            $this->assertCount($expectedCount, $enforced['ats_notes']);
+            $this->assertCount($expectedCount, $enforced['missing_information']);
+            $this->assertSame("Senior Engineer {$n}", $enforced['headline']);
+
+            for ($i = 0; $i < $expectedCount; $i++) {
+                $idx = $i + 1;
+                $this->assertSame("Note {$idx}", $enforced['ats_notes'][$i]);
+                $this->assertSame("Missing {$idx}", $enforced['missing_information'][$i]);
+            }
+        }
     }
 
     /**

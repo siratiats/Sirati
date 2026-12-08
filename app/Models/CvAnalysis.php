@@ -86,6 +86,12 @@ class CvAnalysis extends Model
             'pharmacy' => 'الصيدلة',
             'healthcare' => 'الرعاية الصحية والطب',
             'engineering' => 'الهندسة',
+            'legal' => 'القانون والامتثال',
+            'supply_chain' => 'سلاسل الإمداد واللوجستيات',
+            'hospitality' => 'الضيافة والسياحة والفعاليات',
+            'administration' => 'الإدارة المساندة وخدمة العملاء',
+            'education' => 'التعليم والتدريب والترجمة',
+            'creative' => 'التصميم الإبداعي والإعلام',
             default => 'تقييم عام (مهارات مهنية مشتركة)',
         };
     }
@@ -104,6 +110,12 @@ class CvAnalysis extends Model
             'pharmacy' => 'Pharmacy',
             'healthcare' => 'Healthcare & Medical',
             'engineering' => 'Engineering',
+            'legal' => 'Legal & Compliance',
+            'supply_chain' => 'Supply Chain & Logistics',
+            'hospitality' => 'Hospitality, Tourism & Events',
+            'administration' => 'Administration & Customer Support',
+            'education' => 'Education, Training & Translation',
+            'creative' => 'Creative Design & Media',
             default => 'General Profile (Transferable Skills)',
         };
     }

@@ -78,6 +78,55 @@ class AiHttpRetryTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_configures_http2_tcp_keepalive_and_shared_persistent_handler_without_breaking_http_fake(): void
+    {
+        $url = 'https://ai-retry.test/http2-'.bin2hex(random_bytes(4));
+
+        Http::fake([
+            $url => Http::response(['ok' => true], 200),
+        ]);
+
+        $first = AiHttpRetry::configure(Http::acceptJson());
+        $second = AiHttpRetry::configure(Http::acceptJson());
+
+        $this->assertSame(
+            AiHttpRetry::sharedCurlHandler(),
+            AiHttpRetry::sharedCurlHandler(),
+            'Persistent cURL handler must be reused across AI HTTP calls.',
+        );
+
+        $options = $first->getOptions();
+        if (AiHttpRetry::supportsHttp2()) {
+            $this->assertSame('2.0', $options['version'] ?? null);
+        }
+        if (\defined('CURLOPT_TCP_KEEPALIVE')) {
+            $this->assertSame(1, $options['curl'][\CURLOPT_TCP_KEEPALIVE] ?? null);
+        }
+        if (\defined('CURLOPT_TCP_NODELAY')) {
+            $this->assertSame(1, $options['curl'][\CURLOPT_TCP_NODELAY] ?? null);
+        }
+        if (\defined('CURLOPT_DNS_CACHE_TIMEOUT')) {
+            $this->assertSame(300, $options['curl'][\CURLOPT_DNS_CACHE_TIMEOUT] ?? null);
+        }
+
+        $this->assertSame($options, $second->getOptions());
+
+        $response = $first->post($url, ['ping' => 1])->throw();
+        $this->assertTrue($response->json('ok'));
+
+        Http::assertSent(function ($request) use ($url): bool {
+            if ($request->url() !== $url) {
+                return false;
+            }
+
+            if (AiHttpRetry::supportsHttp2()) {
+                $this->assertSame('2.0', $request->toPsrRequest()->getProtocolVersion());
+            }
+
+            return true;
+        });
+    }
+
     /**
      * @param  array<string, string>  $headers
      */

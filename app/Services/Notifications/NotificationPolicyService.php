@@ -129,6 +129,7 @@ class NotificationPolicyService
         NotificationPreference $preference,
         Collection $recentDecisions,
         ?Carbon $now = null,
+        bool $assumeActiveToken = false,
     ): array {
         $now = $now?->copy() ?? now();
 
@@ -140,7 +141,7 @@ class NotificationPolicyService
             return $this->deny('opted_out');
         }
 
-        if ($user->fcmTokens()->where('is_active', true)->doesntExist()) {
+        if (! $assumeActiveToken && $user->fcmTokens()->where('is_active', true)->doesntExist()) {
             return $this->deny('no_active_token');
         }
 

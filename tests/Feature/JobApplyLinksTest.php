@@ -367,6 +367,8 @@ How to Apply: send your CV with the subject line" => 'How to Apply',
 
     private function telegramPage(string $channel, int $postId, string $messageHtml): string
     {
+        $publishedAt = now()->toIso8601String();
+
         // The wrapper carries the channel's own avatar link, as on t.me/s/<channel>.
         return <<<HTML
 <html><body>
@@ -374,7 +376,7 @@ How to Apply: send your CV with the subject line" => 'How to Apply',
   <div class="tgme_widget_message js-widget_message" data-post="{$channel}/{$postId}">
     <a class="tgme_widget_message_user_photo" href="https://t.me/{$channel}"><img src="https://cdn4.telesco.pe/file/a.jpg"></a>
     <div class="tgme_widget_message_text js-message_text">{$messageHtml}</div>
-    <time datetime="2026-10-28T12:00:00+03:00"></time>
+    <time datetime="{$publishedAt}"></time>
   </div>
 </div>
 </body></html>
@@ -408,8 +410,9 @@ HTML;
 
         $job = JobNews::where('external_id', '77')->firstOrFail();
         $this->assertSame('https://careers.example-co.com/jobs/9', $job->apply_url);
-        $this->assertSame('https://t.me/chan/77', $job->url, 'Telegram post stays as the source only');
+        $this->assertSame('https://careers.example-co.com/jobs/9', $job->url, 'Direct employer link only, never t.me');
         $this->assertStringNotContainsString('instagram', $job->body);
+        $this->assertStringNotContainsString('https://', $job->body);
         $this->assertNull($job->company, 'no invented employer');
         $this->assertNotNull($job->fingerprint);
     }
@@ -418,14 +421,37 @@ HTML;
     {
         $this->seed(JobTitleSeeder::class);
 
-        $this->ingest('chan', $this->telegramPage('chan', 80, 'مطلوب كاشير لمطعم في جدة<br/>التواصل عبر الواتس 0551234567'));
-        $job = JobNews::where('external_id', '80')->firstOrFail();
-        $this->assertNull($job->apply_url);
-        $this->assertNull($job->apply_email);
+        $noLinkPage = $this->telegramPage('chan80', 80, 'مطلوب كاشير لمطعم في جدة<br/>التواصل عبر الواتس 0551234567');
+        $withLinkPage = $this->telegramPage('chan80', 80, 'مطلوب كاشير لمطعم في جدة<br/>للتقديم <a href="https://careers.example-co.com/jobs/80">هنا</a>');
 
-        // Same post later shows a link, then loses it again on another fetch.
-        $job->forceFill(['apply_url' => 'https://careers.example-co.com/jobs/80'])->save();
-        $this->ingest('chan', $this->telegramPage('chan', 80, 'مطلوب كاشير لمطعم في جدة<br/>التواصل عبر الواتس 0551234567'));
+        Http::fake([
+            'https://t.me/s/chan80*' => Http::sequence()
+                ->push($noLinkPage, 200)
+                ->push($withLinkPage, 200)
+                ->push($noLinkPage, 200),
+        ]);
+
+        $feed = [
+            'source' => 'telegram_chan80',
+            'name' => '@chan80',
+            'channel' => 'chan80',
+            'type' => 'telegram',
+            'language' => 'ar',
+        ];
+        $service = app(SaudiJobAggregatorService::class);
+
+        // 1. Brand-new post without a direct apply URL or email is rejected.
+        $res = $service->aggregateFeed($feed);
+        $this->assertSame(1, $res['rejected']['no_direct_apply'] ?? 0);
+        $this->assertDatabaseMissing('job_news', ['external_id' => '80']);
+
+        // 2. Same post with a direct apply link is stored.
+        $service->aggregateFeed($feed);
+        $job = JobNews::where('external_id', '80')->firstOrFail();
+        $this->assertSame('https://careers.example-co.com/jobs/80', $job->apply_url);
+
+        // 3. A later link-less refetch preserves the stored apply_url.
+        $service->aggregateFeed($feed);
         $this->assertSame('https://careers.example-co.com/jobs/80', $job->fresh()->apply_url);
     }
 
@@ -433,12 +459,12 @@ HTML;
     {
         $this->seed(JobTitleSeeder::class);
 
-        // Same headline, no employer, no destination: may be different jobs.
+        // Posts without any direct apply URL or email are rejected under direct-apply-only policy.
         $this->ingest('one', $this->telegramPage('one', 1, 'مطلوب مهندس مدني للعمل فورا في الرياض<br/>خبرة سنتين'));
         $this->ingest('two', $this->telegramPage('two', 2, 'مطلوب مهندس مدني للعمل فورا في الرياض<br/>خبرة سنتين'));
-        $this->assertSame(2, JobNews::query()->where('title', 'like', '%مهندس مدني%')->count());
+        $this->assertSame(0, JobNews::query()->where('title', 'like', '%مهندس مدني%')->count());
 
-        // Same employer and headline but different requisitions.
+        // Same employer and headline but different requisitions stay separate.
         $text = 'شركة الأفق تعلن عن وظيفة مهندس كهرباء في الدمام<br/>للتقديم ';
         $this->ingest('three', $this->telegramPage('three', 3, $text.'<a href="https://careers.alofoq.example/jobs/101">هنا</a>'));
         $this->ingest('four', $this->telegramPage('four', 4, $text.'<a href="https://careers.alofoq.example/jobs/202">هنا</a>'));

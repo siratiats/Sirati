@@ -483,9 +483,11 @@ class MobileContentController extends Controller
         $salaryRange = $formatter->formatSalary($item->salary_min, $item->salary_max);
 
         // Re-checked on every response, so rows stored under older rules can
-        // never offer Telegram or a social page as "Apply".
+        // never offer Telegram or a social page as "Apply", and descriptions
+        // never leak raw URLs or third-party aggregator publisher names.
         $links = app(ApplyLinkExtractor::class);
         $apply = $links->resolve($item->apply_url, $item->apply_email);
+        $cleanBody = $links->sanitizeBodyForDisplay((string) $item->body);
         $applyInstructions = $apply['method'] === ApplyLinkExtractor::METHOD_NONE
             ? $links->applyInstructions((string) $item->body)
             : null;
@@ -498,12 +500,12 @@ class MobileContentController extends Controller
             'location' => $item->location,
             'city' => $item->city,
             'is_remote' => (bool) $item->is_remote,
-            'body' => $item->body,
+            'body' => $cleanBody,
             'category' => $this->inferJobCategory($item),
             'job_title_id' => $item->job_title_id,
-            'url' => $item->url,
-            'source_url' => $item->url,
-            'source_name' => $item->source,
+            'url' => null,
+            'source_url' => null,
+            'source_name' => null,
             'apply_method' => $apply['method'],
             'apply_url' => $apply['url'],
             'apply_email' => $apply['email'],

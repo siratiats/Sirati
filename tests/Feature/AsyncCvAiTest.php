@@ -15,8 +15,11 @@ use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Services\Ai\AiTimeouts;
 use App\Services\AtsScoringService;
+use App\Services\OpenAiCvService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Sanctum\Sanctum;
 use Mockery;
@@ -163,6 +166,95 @@ class AsyncCvAiTest extends TestCase
         $this->assertSame($output, $generatedCv->ai_output);
         $this->assertSame($output['cv_markdown'], $generatedCv->generated_markdown);
         $this->assertNull($generatedCv->ai_error);
+    }
+
+    public function test_generated_cv_job_attributes_ai_call_log_user_without_querying_users_table(): void
+    {
+        Queue::fake([SendPushNotificationJob::class, RenderCvPdfJob::class]);
+        config([
+            'services.openai.api_key' => 'test-key',
+            'services.openai.model' => 'gpt-4.1-mini',
+            'services.openai.base_url' => 'https://api.openai.com/v1',
+            'services.cv_ai.response_cache_enabled' => false,
+        ]);
+
+        $user = User::factory()->create();
+        $generatedCv = $this->generatedCv($user);
+
+        $queriesDuringAiPhase = [];
+        Http::fake([
+            'https://api.openai.com/v1/chat/completions' => function () use (&$queriesDuringAiPhase) {
+                $queriesDuringAiPhase = DB::getQueryLog();
+
+                return Http::response([
+                    'choices' => [[
+                        'finish_reason' => 'stop',
+                        'message' => [
+                            'content' => json_encode([
+                                'cv_markdown' => "# Queue User\n\n## Core Competencies\nBackend | Laravel, PHP, SQL",
+                                'headline' => 'Laravel Developer',
+                                'ats_notes' => ['Strong keyword coverage'],
+                                'missing_information' => [],
+                            ], JSON_THROW_ON_ERROR),
+                        ],
+                    ]],
+                    'usage' => ['prompt_tokens' => 110, 'completion_tokens' => 45],
+                ], 200);
+            },
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            (new GenerateCvContentJob($generatedCv->id))
+                ->handle(app(OpenAiCvService::class), app(AtsScoringService::class));
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        $userSelectsBeforeAi = array_filter(
+            $queriesDuringAiPhase,
+            static fn (array $entry): bool => preg_match('/\bfrom\s+[`"]?users[`"]?\b/i', $entry['query']) === 1,
+        );
+        $this->assertCount(0, $userSelectsBeforeAi, 'GenerateCvContentJob::handle() must not lazy-load users before calling the AI provider.');
+
+        $this->assertDatabaseHas('ai_call_logs', [
+            'provider' => 'openai',
+            'operation' => 'generate_cv',
+            'user_id' => $user->id,
+        ]);
+    }
+
+    public function test_generated_cv_job_fails_immediately_with_single_update_when_provider_unconfigured(): void
+    {
+        $user = User::factory()->create();
+        $generatedCv = $this->generatedCv($user);
+
+        $provider = Mockery::mock(CvAiProvider::class);
+        $provider->shouldReceive('isConfigured')->once()->andReturnFalse();
+        $provider->shouldNotReceive('generateCv');
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            (new GenerateCvContentJob($generatedCv->id))
+                ->handle($provider, app(AtsScoringService::class));
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        $updates = array_filter(
+            $queries,
+            static fn (array $entry): bool => preg_match('/^\s*update\s+[`"]?generated_cvs[`"]?\b/i', $entry['query']) === 1,
+        );
+        $this->assertCount(1, $updates, 'Unconfigured provider should write Failed directly without a preceding Processing update.');
+
+        $generatedCv->refresh();
+        $this->assertSame(AiStatus::Failed, $generatedCv->ai_status);
+        $this->assertSame('AI provider is not configured.', $generatedCv->ai_error);
     }
 
     public function test_connection_failure_is_recorded_and_rethrown_for_retry(): void

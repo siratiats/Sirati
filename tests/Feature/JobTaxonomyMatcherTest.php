@@ -117,4 +117,28 @@ class JobTaxonomyMatcherTest extends TestCase
             }
         }
     }
+
+    public function test_vision_2030_expanded_roles_match_accurately_across_all_sectors(): void
+    {
+        $cases = [
+            ['title' => 'Senior Legal Counsel - Riyadh', 'body' => 'Corporate law and arbitration', 'slug' => 'legal-counsel', 'category' => 'legal'],
+            ['title' => 'أخصائي حوكمة وامتثال - الرياض', 'body' => 'SAMA compliance and GRC', 'slug' => 'grc-compliance-specialist', 'category' => 'legal'],
+            ['title' => 'Supply Chain Manager - NEOM', 'body' => 'Demand planning and S&OP', 'slug' => 'supply-chain-manager', 'category' => 'supply_chain'],
+            ['title' => 'مخلّص جمركي - ميناء جدة', 'body' => 'منصة فسح وتخليص جمركي', 'slug' => 'customs-clearance-specialist', 'category' => 'supply_chain'],
+            ['title' => 'Hotel Manager - Red Sea Global', 'body' => 'Hotel operations and guest satisfaction', 'slug' => 'hotel-manager', 'category' => 'hospitality'],
+            ['title' => 'منسق علاقات حكومية (GRO)', 'body' => 'إدارة منصات قوى ومقيم والتأمينات', 'slug' => 'government-relations-officer', 'category' => 'administration'],
+            ['title' => 'Instructional Designer', 'body' => 'Articulate Storyline and LMS', 'slug' => 'instructional-designer', 'category' => 'education'],
+            ['title' => 'مصمم موشن جرافيك', 'body' => 'After Effects and 2D animation', 'slug' => 'motion-graphics-designer', 'category' => 'creative'],
+            ['title' => 'AML & Fraud Specialist - Banking', 'body' => 'KYC and transaction monitoring', 'slug' => 'aml-fraud-specialist', 'category' => 'finance'],
+            ['title' => 'Senior Flutter Developer', 'body' => 'Dart, Riverpod, BLoC mobile apps', 'slug' => 'flutter-developer', 'category' => 'software'],
+        ];
+
+        foreach ($cases as $case) {
+            $match = $this->matcher->match($case['title'], $case['body']);
+            $resolved = $match['job_title_id'] !== null ? JobTitle::find($match['job_title_id']) : null;
+
+            $this->assertSame($case['slug'], $resolved?->slug, "Posting [{$case['title']}] resolved to [".($resolved?->slug ?? 'null').'].');
+            $this->assertSame($case['category'], $match['category'], "Posting [{$case['title']}] category mismatch.");
+        }
+    }
 }

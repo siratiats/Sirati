@@ -39,7 +39,7 @@ class JobTitleSeeder extends Seeder
     }
 
     /**
-     * 123 MENA/Gulf-oriented titles + "other". Arabic primary, English secondary.
+     * 160 MENA/Gulf-oriented Vision 2030 titles + "other". Arabic primary, English secondary.
      *
      * @return list<array{
      *     slug: string,
@@ -200,6 +200,57 @@ class JobTitleSeeder extends Seeder
             ['slug' => 'project-engineer', 'name_ar' => 'مهندس مشاريع', 'name_en' => 'Project Engineer', 'category' => 'engineering', 'keywords' => ['project engineering', 'primavera', 'submittals', 'rfi management', 'project scheduling']],
             ['slug' => 'qa-qc-engineer', 'name_ar' => 'مهندس ضبط وتوكيد جودة', 'name_en' => 'QA/QC Engineer', 'category' => 'engineering', 'keywords' => ['qa/qc', 'quality inspection', 'inspection test plans', 'non-conformance reports', 'iso 9001']],
             ['slug' => 'hse-engineer', 'name_ar' => 'مهندس سلامة وصحة مهنية', 'name_en' => 'HSE Engineer', 'category' => 'engineering', 'keywords' => ['hse management', 'nebosh', 'hse risk assessment', 'osha', 'incident investigation']],
+
+            // legal (4)
+            ['slug' => 'lawyer', 'name_ar' => 'محامي', 'name_en' => 'Lawyer', 'category' => 'legal', 'keywords' => ['lawyer', 'litigation', 'legal representation', 'courts', 'pleadings', 'saudi law', 'محامي', 'محاماة', 'ترافع']],
+            ['slug' => 'legal-counsel', 'name_ar' => 'مستشار قانوني', 'name_en' => 'Legal Counsel', 'category' => 'legal', 'keywords' => ['legal counsel', 'corporate law', 'legal advisory', 'contract drafting', 'arbitration', 'مستشار قانوني', 'استشارات قانونية', 'صياغة عقود']],
+            ['slug' => 'grc-compliance-specialist', 'name_ar' => 'أخصائي حوكمة وامتثال', 'name_en' => 'GRC & Compliance Specialist', 'category' => 'legal', 'keywords' => ['grc', 'governance', 'regulatory compliance', 'sama compliance', 'policies', 'حوكمة', 'امتثال', 'مخاطر والتزام']],
+            ['slug' => 'contracts-tenders-manager', 'name_ar' => 'مدير عقود ومناقصات', 'name_en' => 'Contracts & Tenders Manager', 'category' => 'legal', 'keywords' => ['contracts management', 'tenders', 'etimad', 'fidic', 'bid evaluation', 'عقود ومناقصات', 'منافسات', 'منصة اعتماد']],
+
+            // supply_chain (5)
+            ['slug' => 'procurement-specialist', 'name_ar' => 'أخصائي مشتريات', 'name_en' => 'Procurement Specialist', 'category' => 'supply_chain', 'keywords' => ['procurement', 'purchasing', 'rfq', 'vendor sourcing', 'supplier negotiation', 'مشتريات', 'أخصائي مشتريات', 'توريد']],
+            ['slug' => 'supply-chain-manager', 'name_ar' => 'مدير سلاسل إمداد', 'name_en' => 'Supply Chain Manager', 'category' => 'supply_chain', 'keywords' => ['supply chain', 'demand planning', 's&op', 'procurement strategy', 'inventory optimization', 'سلاسل إمداد', 'سلاسل الإمداد', 'إمداد']],
+            ['slug' => 'logistics-coordinator', 'name_ar' => 'منسق لوجستيات', 'name_en' => 'Logistics Coordinator', 'category' => 'supply_chain', 'keywords' => ['logistics', 'freight forwarding', 'shipment tracking', 'fleet coordination', 'dispatch', 'لوجستيات', 'خدمات لوجستية', 'شحن']],
+            ['slug' => 'warehouse-manager', 'name_ar' => 'مدير مستودعات', 'name_en' => 'Warehouse Manager', 'category' => 'supply_chain', 'keywords' => ['warehouse management', 'warehouse operations', 'wms', 'inventory management', 'distribution center', 'مستودعات', 'إدارة مستودعات', 'مخازن']],
+            ['slug' => 'customs-clearance-specialist', 'name_ar' => 'مخلّص جمركي', 'name_en' => 'Customs Clearance Specialist', 'category' => 'supply_chain', 'keywords' => ['customs clearance', 'fasah', 'zatca customs', 'hs codes', 'import export', 'تخليص جمركي', 'مخلص جمركي', 'فسح']],
+
+            // hospitality (5)
+            ['slug' => 'hotel-manager', 'name_ar' => 'مدير فندق', 'name_en' => 'Hotel Manager', 'category' => 'hospitality', 'keywords' => ['hotel management', 'hotel operations', 'revpar', 'front office', 'guest satisfaction', 'إدارة فنادق', 'مدير فندق', 'فندقة']],
+            ['slug' => 'events-conferences-coordinator', 'name_ar' => 'منسق فعاليات ومؤتمرات', 'name_en' => 'Events & Conferences Coordinator', 'category' => 'hospitality', 'keywords' => ['event management', 'conferences', 'exhibitions', 'event planning', 'venue coordination', 'تنظيم فعاليات', 'فعاليات ومؤتمرات', 'معارض']],
+            ['slug' => 'hospitality-supervisor', 'name_ar' => 'مشرف ضيافة', 'name_en' => 'Hospitality Supervisor', 'category' => 'hospitality', 'keywords' => ['hospitality', 'guest experience', 'f&b service', 'banquet', 'vip hospitality', 'ضيافة', 'مشرف ضيافة', 'خدمات الضيافة']],
+            ['slug' => 'travel-tourism-specialist', 'name_ar' => 'أخصائي سياحة وسفر', 'name_en' => 'Travel & Tourism Specialist', 'category' => 'hospitality', 'keywords' => ['travel and tourism', 'amadeus', 'tour packages', 'ticketing', 'destination management', 'سياحة وسفر', 'حجوزات طيران', 'إرشاد سياحي']],
+            ['slug' => 'executive-chef', 'name_ar' => 'شيف تنفيذي', 'name_en' => 'Executive Chef', 'category' => 'hospitality', 'keywords' => ['executive chef', 'culinary arts', 'menu engineering', 'haccp', 'kitchen operations', 'شيف تنفيذي', 'طهي', 'إدارة مطابخ']],
+
+            // administration (6)
+            ['slug' => 'executive-secretary', 'name_ar' => 'سكرتير تنفيذي', 'name_en' => 'Executive Secretary', 'category' => 'administration', 'keywords' => ['executive secretary', 'calendar management', 'board minutes', 'executive support', 'correspondence', 'سكرتير تنفيذي', 'سكرتارية', 'إدارة مكاتب']],
+            ['slug' => 'administrative-assistant', 'name_ar' => 'مساعد إداري', 'name_en' => 'Administrative Assistant', 'category' => 'administration', 'keywords' => ['administrative support', 'office administration', 'filing', 'scheduling', 'cleric duties', 'مساعد إداري', 'شؤون إدارية', 'دعم إداري']],
+            ['slug' => 'government-relations-officer', 'name_ar' => 'منسق علاقات حكومية', 'name_en' => 'Government Relations Officer', 'category' => 'administration', 'keywords' => ['government relations', 'gro', 'qiwa', 'muqeem', 'gosi', 'absher business', 'علاقات حكومية', 'معقب', 'قوى', 'مقيم']],
+            ['slug' => 'customer-service-representative', 'name_ar' => 'ممثل خدمة عملاء', 'name_en' => 'Customer Service Representative', 'category' => 'administration', 'keywords' => ['customer service', 'customer support', 'ticket resolution', 'live chat', 'csat', 'خدمة عملاء', 'دعم العملاء', 'ممثل خدمة عملاء']],
+            ['slug' => 'call-center-supervisor', 'name_ar' => 'مشرف مركز اتصال', 'name_en' => 'Call Center Supervisor', 'category' => 'administration', 'keywords' => ['call center', 'contact center', 'sla monitoring', 'aht', 'quality assurance calls', 'مركز اتصال', 'مشرف مركز اتصال', 'كول سنتر']],
+            ['slug' => 'data-entry-specialist', 'name_ar' => 'مدخل بيانات', 'name_en' => 'Data Entry Specialist', 'category' => 'administration', 'keywords' => ['data entry', 'typing speed', 'spreadsheets', 'records management', 'database entry', 'مدخل بيانات', 'إدخال بيانات', 'أرشفة إلكترونية']],
+
+            // education (5)
+            ['slug' => 'teacher', 'name_ar' => 'معلم', 'name_en' => 'Teacher', 'category' => 'education', 'keywords' => ['teaching', 'classroom management', 'lesson planning', 'curriculum delivery', 'student assessment', 'معلم', 'معلمة', 'تدريس']],
+            ['slug' => 'certified-trainer', 'name_ar' => 'مدرب معتمد', 'name_en' => 'Certified Trainer', 'category' => 'education', 'keywords' => ['certified trainer', 'tvtc', 'corporate training', 'workshops', 'facilitation', 'مدرب معتمد', 'تدريب مهني', 'حقائب تدريبية']],
+            ['slug' => 'university-lecturer', 'name_ar' => 'محاضر جامعي', 'name_en' => 'University Lecturer', 'category' => 'education', 'keywords' => ['university lecturer', 'higher education', 'academic research', 'syllabus', 'faculty', 'محاضر جامعي', 'تدريس جامعي', 'أكاديمي']],
+            ['slug' => 'instructional-designer', 'name_ar' => 'مصمم تعليمي', 'name_en' => 'Instructional Designer', 'category' => 'education', 'keywords' => ['instructional design', 'e-learning', 'articulate storyline', 'lms', 'scorm', 'مصمم تعليمي', 'تصميم تعليمي', 'تعليم إلكتروني']],
+            ['slug' => 'professional-translator', 'name_ar' => 'مترجم محترف', 'name_en' => 'Professional Translator', 'category' => 'education', 'keywords' => ['translation', 'arabic english translation', 'localization', 'proofreading', 'cat tools', 'مترجم', 'ترجمة احترافية', 'تعريب']],
+
+            // creative (5)
+            ['slug' => 'graphic-designer', 'name_ar' => 'مصمم جرافيك', 'name_en' => 'Graphic Designer', 'category' => 'creative', 'keywords' => ['graphic design', 'adobe photoshop', 'illustrator', 'indesign', 'visual identity', 'مصمم جرافيك', 'تصميم جرافيك', 'هوية بصرية']],
+            ['slug' => 'motion-graphics-designer', 'name_ar' => 'مصمم موشن جرافيك', 'name_en' => 'Motion Graphics Designer', 'category' => 'creative', 'keywords' => ['motion graphics', 'after effects', '2d animation', '3d motion', 'kinetic typography', 'موشن جرافيك', 'تحريك', 'مصمم موشن']],
+            ['slug' => 'video-editor', 'name_ar' => 'مونتير فيديو', 'name_en' => 'Video Editor', 'category' => 'creative', 'keywords' => ['video editing', 'premiere pro', 'davinci resolve', 'color grading', 'post production', 'مونتير', 'مونتاج فيديو', 'تحرير فيديو']],
+            ['slug' => 'photographer-videographer', 'name_ar' => 'مصور فوتوغرافي وفيديو', 'name_en' => 'Photographer / Videographer', 'category' => 'creative', 'keywords' => ['photography', 'videography', 'cinematography', 'lighting setup', 'photo retouching', 'مصور فوتوغرافي', 'تصوير فيديو', 'تصوير منتجات']],
+            ['slug' => 'copywriter', 'name_ar' => 'كاتب محتوى إعلاني', 'name_en' => 'Copywriter', 'category' => 'creative', 'keywords' => ['copywriter', 'ad copy', 'creative writing', 'brand voice', 'scriptwriting', 'كاتب محتوى إعلاني', 'كتابة إعلانية', 'محتوى إعلاني']],
+
+            // banking, insurance & fintech additions (6 finance + 1 software)
+            ['slug' => 'relationship-manager', 'name_ar' => 'مدير علاقات مصرفية', 'name_en' => 'Relationship Manager', 'category' => 'finance', 'keywords' => ['relationship management', 'corporate banking', 'wealth management', 'credit facilities', 'banking portfolio', 'علاقات مصرفية', 'مدير علاقات', 'مصرفية الشركات']],
+            ['slug' => 'insurance-claims-specialist', 'name_ar' => 'أخصائي تأمين ومطالبات', 'name_en' => 'Insurance & Claims Specialist', 'category' => 'finance', 'keywords' => ['insurance claims', 'underwriting', 'policy administration', 'medical insurance', 'claims adjudication', 'تأمين ومطالبات', 'مطالبات تأمينية', 'تأمين']],
+            ['slug' => 'aml-fraud-specialist', 'name_ar' => 'أخصائي مكافحة غسل أموال', 'name_en' => 'AML & Fraud Specialist', 'category' => 'finance', 'keywords' => ['anti-money laundering', 'aml', 'kyc', 'fraud detection', 'transaction monitoring', 'مكافحة غسل أموال', 'مكافحة الاحتيال', 'اعرف عميلك']],
+            ['slug' => 'risk-manager', 'name_ar' => 'مدير مخاطر', 'name_en' => 'Risk Manager', 'category' => 'finance', 'keywords' => ['risk management', 'enterprise risk', 'credit risk', 'operational risk', 'basel', 'إدارة المخاطر', 'مدير مخاطر', 'تحليل المخاطر']],
+            ['slug' => 'financial-controller', 'name_ar' => 'مراقب مالي', 'name_en' => 'Financial Controller', 'category' => 'finance', 'keywords' => ['financial controller', 'ifrs', 'financial reporting', 'internal controls', 'zatca', 'مراقب مالي', 'رقابة مالية', 'معايير دولية']],
+            ['slug' => 'internal-auditor', 'name_ar' => 'مدقق داخلي', 'name_en' => 'Internal Auditor', 'category' => 'finance', 'keywords' => ['internal audit', 'internal auditing', 'cia', 'risk controls', 'audit reports', 'مدقق داخلي', 'تدقيق داخلي', 'مراجعة داخلية']],
+            ['slug' => 'flutter-developer', 'name_ar' => 'مطور Flutter', 'name_en' => 'Flutter Developer', 'category' => 'software', 'keywords' => ['flutter', 'dart', 'flutter developer', 'riverpod', 'bloc', 'cross-platform', 'مطور flutter', 'فلاتر']],
 
             // Catch-all (last)
             [

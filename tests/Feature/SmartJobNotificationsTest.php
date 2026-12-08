@@ -10,17 +10,20 @@ use App\Models\JobNews;
 use App\Models\JobTitle;
 use App\Models\MobileNotification;
 use App\Models\NotificationDecision;
+use App\Models\NotificationPreference;
 use App\Models\User;
 use App\Models\UserFcmToken;
 use App\Services\FirebaseNotificationService;
 use App\Services\Notifications\DailyNotificationCandidateService;
 use App\Services\Notifications\DailyNotificationPlanner;
+use App\Services\Notifications\NotificationPolicyService;
 use App\Services\Notifications\NotificationPreferenceService;
 use App\Services\Notifications\NotificationTemplateService;
 use App\Services\Notifications\SmartJobAlertService;
 use App\Services\Notifications\SmartJobMatchScorer;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -540,6 +543,212 @@ class SmartJobNotificationsTest extends TestCase
         $result = app(SmartJobAlertService::class)->notifyForJob($job, Carbon::parse('2026-07-17 13:00:00', 'UTC'));
         $this->assertSame(1, $result['sent']);
         Queue::assertPushed(SendPushNotificationJob::class, 1);
+    }
+
+    public function test_chunked_recipient_iteration_does_not_starve_users_beyond_cap_or_first_chunk(): void
+    {
+        Queue::fake();
+
+        $role = JobTitle::query()->create([
+            'slug' => 'backend-engineer',
+            'name_ar' => 'مهندس خلفية',
+            'name_en' => 'Backend Engineer',
+            'category' => 'software',
+            'keywords' => ['backend', 'laravel', 'postgresql', 'microservices', 'api'],
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        $now = Carbon::parse('2026-07-17 13:00:00', 'UTC');
+        $timestamp = $now->toDateTimeString();
+
+        // Create 105 lower-ID verified users with active tokens who are opted out (> 100-row chunk).
+        $skippedUserRows = [];
+        for ($i = 1; $i <= 105; $i++) {
+            $skippedUserRows[] = [
+                'name' => "Skipped User {$i}",
+                'email' => "skipped-{$i}@example.test",
+                'password' => 'hashed-password',
+                'email_verified_at' => $timestamp,
+                'job_title_id' => $role->id,
+                'location' => 'Riyadh',
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
+            ];
+        }
+        User::query()->insert($skippedUserRows);
+
+        $skippedIds = User::query()
+            ->where('email', 'like', 'skipped-%@example.test')
+            ->orderBy('id')
+            ->pluck('id');
+        $this->assertCount(105, $skippedIds);
+
+        $tokenRows = [];
+        $prefRows = [];
+        foreach ($skippedIds as $idx => $uid) {
+            $token = "skipped-fcm-{$idx}";
+            $tokenRows[] = [
+                'user_id' => $uid,
+                'token' => $token,
+                'token_hash' => hash('sha256', $token),
+                'platform' => 'android',
+                'is_active' => true,
+                'last_seen_at' => $timestamp,
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
+            ];
+            $prefRows[] = [
+                'user_id' => $uid,
+                'enabled' => false,
+                'language' => 'ar',
+                'timezone_offset_minutes' => 0,
+                'preferred_time' => '12:00',
+                'quiet_hours_start' => '01:00',
+                'quiet_hours_end' => '02:00',
+                'max_per_week' => 4,
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
+            ];
+        }
+        UserFcmToken::query()->insert($tokenRows);
+        NotificationPreference::query()->insert($prefRows);
+
+        // Create 3 matching eligible users AFTER the 105 skipped users (IDs beyond the first 100 chunk).
+        $eligible1 = $this->verifiedUserWithToken(['job_title_id' => $role->id, 'location' => 'Riyadh']);
+        $this->configureOpenPreference($eligible1);
+        $eligible2 = $this->verifiedUserWithToken(['job_title_id' => $role->id, 'location' => 'Riyadh']);
+        $this->configureOpenPreference($eligible2);
+        $eligible3 = $this->verifiedUserWithToken(['job_title_id' => $role->id, 'location' => 'Riyadh']);
+        $this->configureOpenPreference($eligible3);
+
+        $job = JobNews::query()->create([
+            'language' => 'en',
+            'title' => 'Senior Backend Laravel API Engineer',
+            'company' => 'Riyadh Tech',
+            'body' => 'Build microservices with Laravel, PostgreSQL, and REST APIs.',
+            'job_title_id' => $role->id,
+            'city' => 'riyadh',
+            'is_published' => true,
+            'published_at' => $now,
+        ]);
+
+        // Cap recipients to 2: must skip all 105 opted-out users across chunks, notify eligible1 & eligible2, and stop before eligible3.
+        config(['smart_notifications.smart_job_alert_max_recipients_per_job' => 2]);
+
+        $result = app(SmartJobAlertService::class)->notifyForJob($job, $now);
+
+        $this->assertSame(2, $result['sent']);
+        $this->assertSame(105, $result['skipped']);
+        Queue::assertPushed(SendPushNotificationJob::class, 2);
+        Queue::assertPushed(SendPushNotificationJob::class, fn (SendPushNotificationJob $j) => $j->userId === $eligible1->id);
+        Queue::assertPushed(SendPushNotificationJob::class, fn (SendPushNotificationJob $j) => $j->userId === $eligible2->id);
+        Queue::assertNotPushed(SendPushNotificationJob::class, fn (SendPushNotificationJob $j) => $j->userId === $eligible3->id);
+    }
+
+    public function test_batch_memoization_bounds_sql_queries_across_multi_job_batch(): void
+    {
+        Queue::fake();
+
+        $role = JobTitle::query()->create([
+            'slug' => 'platform-engineer',
+            'name_ar' => 'مهندس منصات',
+            'name_en' => 'Platform Engineer',
+            'category' => 'software',
+            'keywords' => ['kubernetes', 'terraform', 'golang', 'prometheus', 'linux'],
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        $now = Carbon::parse('2026-07-17 13:00:00', 'UTC');
+
+        // Create 10 eligible users so every user is evaluated across all jobs in the batch.
+        $users = [];
+        for ($i = 0; $i < 10; $i++) {
+            $u = $this->verifiedUserWithToken(['job_title_id' => $role->id, 'location' => 'Jeddah']);
+            $this->configureOpenPreference($u);
+            $users[] = $u;
+        }
+
+        // Direct NotificationPolicyService check still enforces active FCM token by default ($assumeActiveToken = false).
+        $noTokenUser = User::factory()->create(['email_verified_at' => $now]);
+        $noTokenPref = app(NotificationPreferenceService::class)->forUser($noTokenUser);
+        $directEval = app(NotificationPolicyService::class)->evaluateSmartJobAlert($noTokenUser, $noTokenPref, collect(), $now);
+        $this->assertFalse($directEval['allowed']);
+        $this->assertSame('no_active_token', $directEval['reason']);
+
+        // Create 5 jobs with the same job_title_id that score below a 99% threshold so all 10 users
+        // traverse preference, recent decisions, policy, dedup, and scorer on every single job.
+        config(['smart_notifications.smart_job_alert_min_percent' => 99]);
+
+        $jobs = [];
+        for ($j = 1; $j <= 5; $j++) {
+            $jobs[] = JobNews::query()->create([
+                'language' => 'en',
+                'title' => "Platform Support Role #{$j}",
+                'body' => 'General infrastructure support.',
+                'job_title_id' => $role->id,
+                'city' => 'riyadh',
+                'is_published' => true,
+                'published_at' => $now,
+            ]);
+        }
+
+        $alerts = app(SmartJobAlertService::class);
+        $alerts->resetBatch();
+
+        // Warm batch caches on job 1.
+        $firstResult = $alerts->notifyForJob($jobs[0], $now);
+        $this->assertSame(0, $firstResult['sent']);
+        $this->assertSame(10, $firstResult['skipped']);
+
+        // Measure SQL queries across the remaining 4 jobs (40 user-job evaluations).
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            $queries[] = $query->sql;
+        });
+
+        for ($j = 1; $j < 5; $j++) {
+            $res = $alerts->notifyForJob($jobs[$j], $now);
+            $this->assertSame(0, $res['sent']);
+            $this->assertSame(10, $res['skipped']);
+        }
+
+        // Only the O(1) chunk + eager-load queries per job should run (3 queries/job * 4 jobs = 12).
+        // Without memoization this would be > 200 queries (O(jobs * users)).
+        $this->assertLessThanOrEqual(16, count($queries), 'Expected bounded O(jobs) SQL queries across batch, got '.count($queries));
+
+        foreach ($queries as $sql) {
+            $lower = strtolower($sql);
+            $this->assertStringNotContainsString('notification_decisions', $lower);
+            $this->assertStringNotContainsString('mobile_notifications', $lower);
+            if (! str_contains($lower, 'from "users"')) {
+                $this->assertStringNotContainsString('user_fcm_tokens', $lower);
+                $this->assertStringNotContainsString('cv_analyses', $lower);
+                $this->assertStringNotContainsString('generated_cvs', $lower);
+            }
+        }
+
+        // Verify resetBatch() flushes memoized preferences so subsequent DB changes take effect.
+        config(['smart_notifications.smart_job_alert_min_percent' => 75]);
+        $matchingJob = JobNews::query()->create([
+            'language' => 'en',
+            'title' => 'Senior Kubernetes Terraform Platform Engineer',
+            'body' => 'Golang, Prometheus, and Linux cluster operations.',
+            'job_title_id' => $role->id,
+            'city' => 'jeddah',
+            'is_published' => true,
+            'published_at' => $now,
+        ]);
+
+        // Opt out the first user after warming cache, then resetBatch().
+        NotificationPreference::query()->where('user_id', $users[0]->id)->update(['enabled' => false]);
+        $alerts->resetBatch();
+
+        $afterReset = $alerts->notifyForJob($matchingJob, $now);
+        $this->assertSame(9, $afterReset['sent']);
+        $this->assertSame(1, $afterReset['skipped']);
+        Queue::assertNotPushed(SendPushNotificationJob::class, fn (SendPushNotificationJob $j) => $j->userId === $users[0]->id);
     }
 
     private function verifiedUserWithToken(array $overrides = []): User

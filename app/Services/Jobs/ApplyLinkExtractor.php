@@ -392,6 +392,50 @@ class ApplyLinkExtractor
         return null;
     }
 
+    /**
+     * Strip all URLs, channel handles, and "apply link / source" promo lines
+     * from a job description so users only see clean job details and apply
+     * exclusively through the dedicated direct Apply button.
+     */
+    public function sanitizeBodyForDisplay(string $body): string
+    {
+        $stripped = $this->stripPromoFooter($body);
+        $lines = preg_split('/\R/u', $stripped) ?: [];
+        $clean = [];
+
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                if ($clean !== [] && end($clean) !== '') {
+                    $clean[] = '';
+                }
+                continue;
+            }
+
+            // Drop explicit source/publisher lines (requiring delimiter) or Telegram channel promo lines.
+            if (preg_match('/^[\s\p{P}\p{S}\p{Cf}]*(?:(?:المصدر|source)\s*[:：\-]|(?:قناتنا|قناة\s+(?:التوظيف|الوظائف|تيليجرام|تليجرام|تلغرام)|تيليجرام|تليجرام|تلغرام|telegram)\b)/iu', $line)) {
+                continue;
+            }
+
+            // Strip any http(s) URL, www.* URL, t.me/* link, or @channel handle.
+            $line = (string) preg_replace('/https?:\/\/\S+/iu', '', $line);
+            $line = (string) preg_replace('/\b(?:www\.|t\.me\/|telegram\.me\/|bit\.ly\/|tinyurl\.com\/|wa\.me\/)\S+/iu', '', $line);
+            $line = (string) preg_replace('/(?<![A-Za-z0-9._%+\-])@[A-Za-z0-9_]{3,}/u', '', $line);
+
+            // Collapse stray punctuation left behind when a link was on a label line
+            // (e.g. "رابط التقديم:" or "للتقديم عبر الرابط:").
+            $trimmed = trim((string) preg_replace('/\s{2,}/u', ' ', $line));
+            $labelOnly = trim((string) preg_replace('/[\s\p{P}\p{S}\p{Cf}]+/u', ' ', $trimmed));
+            if ($labelOnly === '' || preg_match('/^(?:رابط التقديم|للتقديم|التقديم|للتسجيل|رابط التسجيل|طريقة التقديم|التقديم عبر الرابط|التقديم من هنا|اضغط هنا|من هنا|apply|apply here|apply now|application link)$/iu', $labelOnly)) {
+                continue;
+            }
+
+            $clean[] = $trimmed;
+        }
+
+        return trim(implode("\n", $clean));
+    }
+
     private function findEmail(string $text): ?string
     {
         return preg_match(self::EMAIL_PATTERN, $text, $m) ? strtolower($m[0]) : null;

@@ -19,6 +19,26 @@ class SmartJobMatchScorer
     /** @var Collection<int, JobTitle>|null */
     private ?Collection $taxonomyMemo = null;
 
+    /**
+     * Batch-scoped cache of normalized user matching profiles keyed by user ID.
+     *
+     * @var array<int, array{
+     *     keywords: list<string>,
+     *     job_title_ids: list<int>,
+     *     categories: list<string>,
+     *     extra_skills: list<string>,
+     *     city: ?string
+     * }>
+     */
+    private array $userProfileMemo = [];
+
+    /**
+     * Batch-scoped cache of notified JobNews IDs keyed by user ID.
+     *
+     * @var array<int, array<int, true>>
+     */
+    private array $notifiedJobIdsMemo = [];
+
     public function __construct(
         private readonly JobTaxonomyMatcher $taxonomyMatcher,
     ) {}
@@ -26,6 +46,15 @@ class SmartJobMatchScorer
     public function flushCaches(): void
     {
         $this->taxonomyMemo = null;
+        $this->userProfileMemo = [];
+        $this->notifiedJobIdsMemo = [];
+    }
+
+    public function recordNotifiedJob(int $userId, int $jobId): void
+    {
+        if (isset($this->notifiedJobIdsMemo[$userId])) {
+            $this->notifiedJobIdsMemo[$userId][$jobId] = true;
+        }
     }
 
     /**
@@ -55,8 +84,26 @@ class SmartJobMatchScorer
      */
     public function buildUserProfile(User $user, ?Collection $taxonomy = null): array
     {
-        $taxonomy ??= $this->taxonomy();
-        $cvTitles = $this->cvDerivedTitles($user);
+        if ($taxonomy === null && isset($this->userProfileMemo[$user->id])) {
+            return $this->userProfileMemo[$user->id];
+        }
+
+        $resolvedTaxonomy = $taxonomy ?? $this->taxonomy();
+        $recentAnalyses = $user->cvAnalyses()
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get(['target_job_title', 'keywords_found']);
+        $recentCvs = $user->generatedCvs()
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get(['target_job_title', 'skills_input']);
+
+        $cvTitles = $recentAnalyses->pluck('target_job_title')
+            ->merge($recentCvs->pluck('target_job_title'))
+            ->map(fn ($t) => trim((string) $t))
+            ->filter()
+            ->unique()
+            ->values();
 
         $keywords = [];
         $jobTitleIds = [];
@@ -64,7 +111,7 @@ class SmartJobMatchScorer
 
         if ($cvTitles->isNotEmpty()) {
             foreach ($cvTitles as $title) {
-                $bestRow = $this->bestTaxonomyRowForTitle($title, $taxonomy);
+                $bestRow = $this->bestTaxonomyRowForTitle($title, $resolvedTaxonomy);
 
                 if ($bestRow !== null) {
                     $jobTitleIds[$bestRow->id] = (int) $bestRow->id;
@@ -87,7 +134,7 @@ class SmartJobMatchScorer
                 $keywords = $this->keywordsFromJobTitle($user->jobTitle);
             } elseif (filled($user->job_title_other)) {
                 $other = (string) $user->job_title_other;
-                $bestRow = $this->bestTaxonomyRowForTitle($other, $taxonomy);
+                $bestRow = $this->bestTaxonomyRowForTitle($other, $resolvedTaxonomy);
                 if ($bestRow !== null) {
                     $jobTitleIds[$bestRow->id] = (int) $bestRow->id;
                     if (filled($bestRow->category)) {
@@ -104,7 +151,7 @@ class SmartJobMatchScorer
         $keywordLookup = array_fill_keys($normalizedKeywords, true);
 
         $extraSkills = array_values(array_filter(
-            $this->extractUserSkills($user),
+            $this->extractUserSkillsFromRecent($recentCvs->first(), $recentAnalyses->first()),
             static fn (string $skill): bool => ! isset($keywordLookup[$skill]),
         ));
 
@@ -112,13 +159,19 @@ class SmartJobMatchScorer
             ? $this->taxonomyMatcher->detectCity((string) $user->location)['city']
             : null;
 
-        return [
+        $profile = [
             'keywords' => $normalizedKeywords,
             'job_title_ids' => array_values($jobTitleIds),
             'categories' => array_values($categories),
             'extra_skills' => $extraSkills,
             'city' => $city,
         ];
+
+        if ($taxonomy === null) {
+            $this->userProfileMemo[$user->id] = $profile;
+        }
+
+        return $profile;
     }
 
     /**
@@ -247,6 +300,10 @@ class SmartJobMatchScorer
      */
     public function notifiedJobIdsForUser(User $user): array
     {
+        if (isset($this->notifiedJobIdsMemo[$user->id])) {
+            return $this->notifiedJobIdsMemo[$user->id];
+        }
+
         $ids = [];
 
         $decisions = NotificationDecision::query()
@@ -281,7 +338,7 @@ class SmartJobMatchScorer
             }
         }
 
-        return $ids;
+        return $this->notifiedJobIdsMemo[$user->id] = $ids;
     }
 
     public function hasUserBeenNotifiedForJob(User $user, int $jobId): bool
@@ -303,36 +360,16 @@ class SmartJobMatchScorer
     }
 
     /**
-     * @return Collection<int, string>
-     */
-    private function cvDerivedTitles(User $user): Collection
-    {
-        return $user->cvAnalyses()
-            ->orderByDesc('id')
-            ->limit(5)
-            ->pluck('target_job_title')
-            ->merge(
-                $user->generatedCvs()->orderByDesc('id')->limit(5)->pluck('target_job_title')
-            )
-            ->map(fn ($t) => trim((string) $t))
-            ->filter()
-            ->unique()
-            ->values();
-    }
-
-    /**
      * @return list<string>
      */
-    private function extractUserSkills(User $user): array
+    private function extractUserSkillsFromRecent(?object $latestCv, ?object $latestAnalysis): array
     {
         $raw = [];
 
-        $latestCv = $user->generatedCvs()->latest('id')->first(['skills_input']);
         if ($latestCv !== null && filled($latestCv->skills_input)) {
             $raw = array_merge($raw, $this->tokensFromText((string) $latestCv->skills_input));
         }
 
-        $latestAnalysis = $user->cvAnalyses()->latest('id')->first(['keywords_found']);
         if ($latestAnalysis !== null && is_array($latestAnalysis->keywords_found)) {
             foreach ($latestAnalysis->keywords_found as $kw) {
                 if (is_string($kw) && trim($kw) !== '') {

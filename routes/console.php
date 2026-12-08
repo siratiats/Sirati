@@ -15,6 +15,11 @@ Schedule::command('jobs:aggregate-saudi')
     ->everyThreeHours()
     ->withoutOverlapping();
 
+// Delete jobs older than 30 days every night to keep server storage lean
+Schedule::command('jobs:prune-expired --days=30')
+    ->dailyAt('03:00')
+    ->withoutOverlapping();
+
 // Dispatch smart daily notifications based on user activity, timezone & job preferences.
 // Registered only here; every 15 minutes so a user is reached soon after their quiet hours end.
 Schedule::command('notifications:plan-daily')

@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai;
 
+use App\Services\Ai\Prompts\GenerateCvPrompt;
 use UnexpectedValueException;
 
 /**
@@ -30,8 +31,8 @@ final class GenerateCvResultGuard
             ...$result,
             'cv_markdown' => $markdown,
             'headline' => is_scalar($result['headline'] ?? null) ? trim((string) $result['headline']) : '',
-            'ats_notes' => $this->strings($result['ats_notes'] ?? []),
-            'missing_information' => $this->strings($result['missing_information'] ?? []),
+            'ats_notes' => array_slice($this->strings($result['ats_notes'] ?? []), 0, GenerateCvPrompt::MAX_AUXILIARY_ITEMS),
+            'missing_information' => array_slice($this->strings($result['missing_information'] ?? []), 0, GenerateCvPrompt::MAX_AUXILIARY_ITEMS),
         ];
     }
 
