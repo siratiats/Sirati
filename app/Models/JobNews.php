@@ -79,11 +79,18 @@ class JobNews extends Model
         };
 
         $normalizedTitle = $normalize($title);
-        if (mb_strlen(str_replace(' ', '', $normalizedTitle)) < 10) {
+        $titleChars = mb_strlen(str_replace(' ', '', $normalizedTitle));
+        $anchor = $normalize($company);
+        $normalizedCity = $normalize($city);
+
+        // Short clear titles like "مدير متجر" (8 chars) or "محاسب" (5 chars) are
+        // uniquely identifiable when both employer AND city are present; otherwise
+        // keep the 10-char minimum so generic headers aren't over-merged.
+        $minTitleChars = ($anchor !== '' && $normalizedCity !== '') ? 4 : 10;
+        if ($titleChars < $minTitleChars) {
             return null;
         }
 
-        $anchor = $normalize($company);
         if ($anchor === '') {
             $destination = self::normalizeDestination($destination);
             if ($destination === null) {
@@ -92,7 +99,7 @@ class JobNews extends Model
             $anchor = 'dest:'.$destination;
         }
 
-        return sha1($normalizedTitle.'|'.$anchor.'|'.$normalize($city));
+        return sha1($normalizedTitle.'|'.$anchor.'|'.$normalizedCity);
     }
 
     /**
