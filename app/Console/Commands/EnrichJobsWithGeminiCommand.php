@@ -11,6 +11,7 @@ class EnrichJobsWithGeminiCommand extends Command
     protected $signature = 'jobs:enrich-gemini
         {--limit=30 : Maximum number of eligible jobs to enrich in this run}
         {--force : Also consider structured feeds whose titles look clean}
+        {--re-enrich : Re-enrich previously enriched published jobs (resets ai_enriched_at before enriching)}
         {--test : Run a single dry-run extraction on a sample messy Arabic post without writing to the database}
         {--model= : Temporarily override gemini_jobs.model for this run}';
 
@@ -44,14 +45,20 @@ class EnrichJobsWithGeminiCommand extends Command
 
         $limit = max(1, (int) $this->option('limit'));
         $force = (bool) $this->option('force');
+        $reEnrich = (bool) $this->option('re-enrich');
 
-        $candidates = JobNews::query()
+        $query = JobNews::query()
             ->where('is_published', true)
-            ->whereNull('ai_enriched_at')
             ->latest('published_at')
-            ->latest('id')
-            ->limit($limit * 3)
-            ->get();
+            ->latest('id');
+
+        if ($reEnrich) {
+            $query->whereNotNull('ai_enriched_at');
+        } else {
+            $query->whereNull('ai_enriched_at');
+        }
+
+        $candidates = $query->limit($limit * 3)->get();
 
         $processed = 0;
         $enriched = 0;
@@ -60,6 +67,10 @@ class EnrichJobsWithGeminiCommand extends Command
         foreach ($candidates as $job) {
             if ($processed >= $limit) {
                 break;
+            }
+
+            if ($reEnrich) {
+                $job->ai_enriched_at = null;
             }
 
             if (! $force && ! $enricher->shouldEnrich($job)) {

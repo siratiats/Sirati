@@ -163,11 +163,9 @@ class GeminiJobEnricherService
 
         $endpoint = "{$baseUrl}/models/{$model}:generateContent";
 
-        $userPrompt = "استخرج ونظّف بيانات هذه الوظيفة:\n"
-            .($currentTitle ? "العنوان الحالي: {$currentTitle}\n" : '')
-            .($currentCompany ? "الشركة الحالية: {$currentCompany}\n" : '')
-            .($currentLocation ? "الموقع الحالي: {$currentLocation}\n" : '')
-            ."نص الإعلان:\n{$inputText}";
+        // Never pass dirty scraped company/location strings as hints — they anchor
+        // the model to noisy prefixes like "بنده للتجزئة توفر شاغر...".
+        $userPrompt = "استخرج ونظّف بيانات هذه الوظيفة من نص الإعلان التالي:\n{$inputText}";
 
         $started = microtime(true);
 
@@ -239,8 +237,8 @@ class GeminiJobEnricherService
         $isJob = (bool) ($parsed['is_job'] ?? true);
         $title = trim((string) ($parsed['title'] ?? ''));
         $description = trim((string) ($parsed['description'] ?? ''));
-        $company = isset($parsed['company']) && is_string($parsed['company']) && trim($parsed['company']) !== ''
-            ? Str::limit(trim($parsed['company']), 160, '')
+        $company = isset($parsed['company']) && is_string($parsed['company'])
+            ? self::normalizeCompany($parsed['company'])
             : null;
         $city = isset($parsed['city']) && is_string($parsed['city']) && trim($parsed['city']) !== ''
             ? Str::limit(trim($parsed['city']), 120, '')
@@ -305,28 +303,45 @@ class GeminiJobEnricherService
             $updates['body'] = Str::limit($cleanDescription, 3000, '');
         }
 
-        if ($job->company === null && $result['company'] !== null) {
+        // Always accept Gemini's cleaned brand name (or clean the existing dirty
+        // scraper string) so cross-channel duplicates share an identical company.
+        if ($result['company'] !== null) {
             $updates['company'] = $result['company'];
-        }
-
-        if ($result['city'] !== null) {
-            $currentLoc = trim((string) ($job->location ?? ''));
-            if ($currentLoc === '' || $currentLoc === 'المملكة العربية السعودية') {
-                $updates['location'] = $result['city'];
+        } elseif ($job->company !== null) {
+            $cleanedExisting = self::normalizeCompany((string) $job->company);
+            if ($cleanedExisting !== $job->company) {
+                $updates['company'] = $cleanedExisting;
             }
         }
 
-        // Re-run taxonomy matcher with the cleaner title/description/location.
+        // Treat Gemini's workplace city as authoritative over stale scraper location.
+        if ($result['city'] !== null) {
+            $updates['location'] = $result['city'];
+        }
+
+        // Re-run taxonomy matcher using Gemini's cleaned fields.
         $effectiveTitle = (string) ($updates['title'] ?? $job->title);
         $effectiveBody = (string) ($updates['body'] ?? $job->body);
-        $effectiveLocation = (string) ($updates['location'] ?? $job->location ?? '');
+        $effectiveLocation = (string) ($result['city'] ?? $updates['location'] ?? $job->location ?? '');
         $match = $this->matcher->match($effectiveTitle, $effectiveBody, $effectiveLocation);
 
-        if ($match['job_title_id'] !== null) {
-            $updates['job_title_id'] = $match['job_title_id'];
-            if ($match['category'] !== null) {
-                $updates['category'] = $match['category'];
+        // Only let taxonomy override Gemini's non-general category when the CLEANED
+        // TITLE itself matches a canonical JobTitle (not a stray body keyword).
+        $titleOnlyMatch = $this->matcher->resolveJobTitle($effectiveTitle, '');
+
+        if ($titleOnlyMatch !== null) {
+            $updates['job_title_id'] = $titleOnlyMatch->id;
+            $updates['category'] = $titleOnlyMatch->category;
+        } elseif ($result['category'] !== null && $result['category'] !== 'general') {
+            $updates['category'] = $result['category'];
+            if ($match['job_title_id'] !== null && $match['category'] === $result['category']) {
+                $updates['job_title_id'] = $match['job_title_id'];
+            } else {
+                $updates['job_title_id'] = null;
             }
+        } elseif ($match['job_title_id'] !== null) {
+            $updates['job_title_id'] = $match['job_title_id'];
+            $updates['category'] = $match['category'];
         } elseif ($match['category'] !== null && $match['category'] !== 'general') {
             $updates['category'] = $match['category'];
         } elseif ($result['category'] !== null) {
@@ -334,6 +349,7 @@ class GeminiJobEnricherService
         } elseif ($match['category'] !== null) {
             $updates['category'] = $match['category'];
         }
+
         if ($match['city'] !== null) {
             $updates['city'] = $match['city'];
         }
@@ -386,17 +402,43 @@ class GeminiJobEnricherService
         return 'gemini_jobs:daily:'.now()->toDateString();
     }
 
+    /**
+     * Strips scraper noise ("تعلن عن...", "توفر شاغر...", stray brackets/asterisks)
+     * so company names stay clean brand names for display and fingerprinting.
+     */
+    public static function normalizeCompany(string $raw): ?string
+    {
+        $clean = trim($raw);
+        if ($clean === '') {
+            return null;
+        }
+
+        $clean = (string) preg_replace('/\s+(?:تعلن|يعلن|توفر|يوفر|تطلب|يطلب|تبحث|يبحث|عن وظيف|بمسمى|مع السيرة|في\s+(?:الرياض|جدة|الدمام|الخبر|مكة|المدينة|السعودية|المملكة)).*$/u', '', $clean);
+        $clean = trim((string) preg_replace('/[\s*•:：\-–—|،,؛]+$/u', '', $clean));
+        $clean = trim((string) preg_replace('/^[\s*•:：\-–—|،,؛]+/u', '', $clean));
+        if (substr_count($clean, '(') > substr_count($clean, ')')) {
+            $clean = trim((string) preg_replace('/\s*\([^)]*$/u', '', $clean));
+        }
+        $clean = trim((string) preg_replace('/\s{2,}/u', ' ', $clean));
+
+        if ($clean === '' || mb_strlen($clean) < 2) {
+            return null;
+        }
+
+        return Str::limit($clean, 160, '');
+    }
+
     private function systemInstruction(): string
     {
         return implode("\n", [
             'You are a strict job-listing editor for Siratie (سيرتي), a Saudi career platform.',
             'Given a raw job post (Arabic or English), return ONLY valid JSON matching the schema:',
-            '- is_job: true ONLY if this is an actual job vacancy/internship/Tamheer/GDP. Return false for courses, workshops, ads, news, or spam.',
-            '- title: a clean, specific job title (e.g. "مهندس برمجيات أول", "Senior Accountant"). NEVER a date, weekday, Hijri/Gregorian number, emoji, hashtag, or generic urgency word like "عاجل" or "فرصة وظيفية". Keep the original language (Arabic for Arabic posts, English for English posts).',
+            '- is_job: true ONLY if this is an actual job vacancy/internship/Tamheer/GDP. Return false for courses, workshops, diplomas without employment, bare URLs, ads, news, or spam.',
+            '- title: a clean, specific job title (e.g. "مهندس برمجيات أول", "مدير متجر", "Senior Accountant"). NEVER a date, weekday, Hijri/Gregorian number, emoji, hashtag, or vague placeholder like "وظيفة شاغرة" or "وظائف متنوعة". If multiple roles are listed, use the primary specific role or combine the top 2 roles concisely; if roles are unnamed for a known employer, include the employer (e.g. "وظائف في سدايا"). Keep the original language.',
             '- description: a clean, well-structured, concise summary of the vacancy (role, key requirements, location/type) in the original language. Remove Telegram channel footers, hashtags, spam, and excessive emojis. Never invent facts, salaries, or URLs not in the post.',
-            '- company: explicit employer/company name if stated in the post, otherwise null. Never guess or invent.',
-            '- city: explicit Saudi city name (e.g. "الرياض", "جدة", "الدمام") or "عن بعد" if remote, otherwise null.',
-            '- category: classify using the exact enum value matching the job\'s primary field (e.g. "healthcare" for medical/nursing/doctors/clinical roles, "pharmacy" for pharmacists, "engineering" for civil/mechanical/electrical/industrial engineers, "software" for developers/IT, "data" for data/BI/AI analysts, "finance" for accounting/finance, "hr" for human resources, "sales" for sales/BD, "marketing" for marketing, "legal" for legal/compliance, "supply_chain" for logistics/procurement, "hospitality" for hotel/tourism/events, "administration" for admin/customer service, "education" for teaching/training/translation, "creative" for design/media, "ecommerce" for e-commerce/retail, "management" for executive/project management). Use "general" ONLY when the field is truly ambiguous.',
+            '- company: SHORT brand/employer name ONLY (e.g. "بنده للتجزئة", "سابك", "طيران الرياض", "مستشفى الملك خالد التخصصي للعيون"). Strip verbs like "تعلن/توفر/تطلب", job counts, cities, and brackets. Return null if no employer is explicitly named.',
+            '- city: the WORKPLACE Saudi city name (e.g. "الرياض", "جدة", "الدمام", "الخبر") or "عن بعد" if remote — NOT the HQ or channel name. Return null if not stated.',
+            '- category: classify using the exact enum value matching the job\'s primary field (e.g. "healthcare" for medical/nursing/doctors/clinical roles, "pharmacy" for pharmacists, "engineering" for civil/mechanical/electrical/safety/aircraft engineers, "software" for developers/IT, "data" for data/BI/AI analysts, "finance" for accounting/finance, "hr" for human resources, "sales" for sales/BD, "marketing" for marketing, "legal" for legal/compliance, "supply_chain" for logistics/procurement, "hospitality" for hotel/tourism/events, "administration" for admin/customer service/government relations, "education" for teaching/training/translation, "creative" for design/media, "ecommerce" for e-commerce/retail, "management" for executive/project management). Use "general" ONLY when the field is truly ambiguous.',
         ]);
     }
 
