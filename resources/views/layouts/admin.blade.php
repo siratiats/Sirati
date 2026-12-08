@@ -339,18 +339,30 @@
                     tip.style.top = '24px';
                 };
 
-                svg.addEventListener('mouseleave', hide);
-                svg.addEventListener('mousemove', (event) => {
+                const inspectClientX = (clientX) => {
                     const box = svg.getBoundingClientRect();
                     if (!box.width) return;
                     const viewWidth = svg.viewBox.baseVal.width || 680;
-                    const x = (event.clientX - box.left) / box.width * viewWidth;
+                    const x = (clientX - box.left) / box.width * viewWidth;
                     let nearestIdx = 0;
                     points.forEach((p, idx) => {
                         if (Math.abs(p.x - x) < Math.abs(points[nearestIdx].x - x)) nearestIdx = idx;
                     });
                     showAt(nearestIdx);
-                });
+                };
+
+                svg.addEventListener('mouseleave', hide);
+                svg.addEventListener('mousemove', (event) => inspectClientX(event.clientX));
+                const handleTouch = (event) => {
+                    const touch = event.touches && event.touches[0];
+                    if (!touch) return;
+                    inspectClientX(touch.clientX);
+                };
+                svg.addEventListener('touchstart', handleTouch, { passive: true });
+                svg.addEventListener('touchmove', handleTouch, { passive: true });
+                document.addEventListener('touchstart', (event) => {
+                    if (activeIndex >= 0 && !wrap.contains(event.target)) hide();
+                }, { passive: true });
 
                 wrap.addEventListener('keydown', (event) => {
                     if (event.key === 'ArrowRight') {
@@ -372,12 +384,144 @@
                 wrap.addEventListener('blur', hide);
             });
 
+            // Command palette (Ctrl+K / Cmd+K)
+            const cmdDialog = document.getElementById('admin-command-palette');
+            const cmdInput = document.getElementById('admin-cmd-input');
+            const cmdList = document.getElementById('admin-cmd-list');
+            const cmdEmpty = cmdDialog?.querySelector('.cmd-empty');
+            if (cmdDialog && cmdInput && cmdList) {
+                const cmdItems = Array.from(cmdList.querySelectorAll('.cmd-item'));
+                let cmdActiveIdx = -1;
+
+                const visibleCmdItems = () => cmdItems.filter((item) => !item.hidden);
+                const setCmdActive = (index) => {
+                    const visible = visibleCmdItems();
+                    cmdItems.forEach((item) => {
+                        item.classList.remove('is-active');
+                        item.setAttribute('aria-selected', 'false');
+                    });
+                    if (!visible.length || index < 0) {
+                        cmdActiveIdx = -1;
+                        return;
+                    }
+                    const wrapped = ((index % visible.length) + visible.length) % visible.length;
+                    cmdActiveIdx = wrapped;
+                    const active = visible[wrapped];
+                    active.classList.add('is-active');
+                    active.setAttribute('aria-selected', 'true');
+                    active.scrollIntoView({ block: 'nearest' });
+                };
+
+                const filterCmdItems = (rawQuery) => {
+                    const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+                    let visibleCount = 0;
+                    cmdItems.forEach((item) => {
+                        const haystack = `${item.textContent || ''} ${item.dataset.cmdKeywords || ''}`.toLowerCase();
+                        const matched = tokens.every((token) => haystack.includes(token));
+                        item.hidden = !matched;
+                        if (matched) visibleCount += 1;
+                    });
+                    if (cmdEmpty) cmdEmpty.hidden = visibleCount > 0;
+                    setCmdActive(visibleCount > 0 ? 0 : -1);
+                };
+
+                const openCmdPalette = () => {
+                    if (typeof cmdDialog.showModal !== 'function') return;
+                    if (cmdDialog.open) {
+                        cmdInput.focus();
+                        return;
+                    }
+                    cmdInput.value = '';
+                    filterCmdItems('');
+                    cmdDialog.showModal();
+                    cmdInput.focus();
+                };
+
+                const closeCmdPalette = () => {
+                    if (cmdDialog.open) cmdDialog.close();
+                };
+
+                document.querySelectorAll('[data-cmd-open]').forEach((btn) => {
+                    btn.addEventListener('click', (event) => {
+                        event.preventDefault();
+                        openCmdPalette();
+                    });
+                });
+                cmdDialog.querySelectorAll('[data-cmd-close]').forEach((btn) => {
+                    btn.addEventListener('click', closeCmdPalette);
+                });
+                cmdDialog.addEventListener('click', (event) => {
+                    if (event.target === cmdDialog) closeCmdPalette();
+                });
+                cmdInput.addEventListener('input', () => filterCmdItems(cmdInput.value));
+                cmdDialog.addEventListener('keydown', (event) => {
+                    if (event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        setCmdActive(cmdActiveIdx + 1);
+                    } else if (event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        setCmdActive(cmdActiveIdx <= 0 ? visibleCmdItems().length - 1 : cmdActiveIdx - 1);
+                    } else if (event.key === 'Enter') {
+                        const visible = visibleCmdItems();
+                        const active = cmdActiveIdx >= 0 ? visible[cmdActiveIdx] : visible[0];
+                        if (active) {
+                            event.preventDefault();
+                            active.click();
+                        }
+                    }
+                });
+                cmdItems.forEach((item) => {
+                    item.addEventListener('mouseenter', () => {
+                        const idx = visibleCmdItems().indexOf(item);
+                        if (idx >= 0) setCmdActive(idx);
+                    });
+                });
+                document.addEventListener('keydown', (event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+                        event.preventDefault();
+                        if (cmdDialog.open) {
+                            closeCmdPalette();
+                        } else {
+                            openCmdPalette();
+                        }
+                    }
+                });
+            }
+
+            // Custom date range dialog (#admin-custom-range-dialog)
+            const customRangeDialog = document.getElementById('admin-custom-range-dialog');
+            if (customRangeDialog) {
+                const closeCustomRange = () => {
+                    if (customRangeDialog.open) customRangeDialog.close();
+                };
+                document.querySelectorAll('[data-custom-range-open]').forEach((trigger) => {
+                    trigger.addEventListener('click', (event) => {
+                        if (typeof customRangeDialog.showModal !== 'function') return;
+                        event.preventDefault();
+                        if (!customRangeDialog.open) customRangeDialog.showModal();
+                        customRangeDialog.querySelector('input[type="date"], input')?.focus();
+                    });
+                });
+                customRangeDialog.querySelectorAll('[data-custom-range-close]').forEach((btn) => {
+                    btn.addEventListener('click', closeCustomRange);
+                });
+                customRangeDialog.addEventListener('click', (event) => {
+                    if (event.target === customRangeDialog) closeCustomRange();
+                });
+            }
+
             // Live 60s JSON metrics poll on Overview (paused when tab is hidden)
             const liveUpdatedEl = document.querySelector('[data-live-metrics-url]');
             if (liveUpdatedEl) {
                 const liveUrl = liveUpdatedEl.dataset.liveMetricsUrl;
+                const liveTextEl = liveUpdatedEl.querySelector('[data-live-updated-text]') || liveUpdatedEl;
                 let inFlight = false;
                 let pollTimer = null;
+
+                const setLiveState = (stateClass) => {
+                    liveUpdatedEl.classList.remove('is-live-ok', 'is-live-warn', 'is-live-paused');
+                    if (stateClass) liveUpdatedEl.classList.add(stateClass);
+                };
 
                 const formatMetric = (el, rawValue) => {
                     if (rawValue === null || rawValue === undefined) return '–';
@@ -396,14 +540,19 @@
                         });
                         const contentType = response.headers.get('content-type') || '';
                         if (response.redirected || response.status === 401 || response.status === 403 || !contentType.includes('application/json')) {
-                            liveUpdatedEl.textContent = 'Live updates paused';
+                            setLiveState('is-live-paused');
+                            liveTextEl.textContent = 'Live updates paused';
                             if (pollTimer) clearInterval(pollTimer);
                             return;
                         }
-                        if (!response.ok) return;
+                        if (!response.ok) {
+                            setLiveState('is-live-warn');
+                            return;
+                        }
                         const payload = await response.json();
+                        setLiveState('is-live-ok');
                         if (payload.updated_ago) {
-                            liveUpdatedEl.textContent = `Updated ${payload.updated_ago} ago`;
+                            liveTextEl.textContent = `Updated ${payload.updated_ago} ago`;
                         }
                         const metrics = payload.metrics || {};
                         Object.entries(metrics).forEach(([key, rawValue]) => {
@@ -413,7 +562,7 @@
                                 if (changed) {
                                     el.textContent = formatted;
                                     if (!reducedMotion) {
-                                        const container = el.closest('.kpi, .stat');
+                                        const container = el.closest('.kpi, .stat, .op-cell');
                                         if (container) {
                                             container.classList.remove('kpi-flash');
                                             container.getBoundingClientRect();
@@ -439,7 +588,8 @@
                             }
                         });
                     } catch (_) {
-                        // Silent fail on transient network error; next tick retries.
+                        // Mark transient warning state; next tick retries.
+                        setLiveState('is-live-warn');
                     } finally {
                         inFlight = false;
                     }

@@ -36,6 +36,18 @@
             fn (array $items) => array_values(array_filter($items, fn (array $item) => \Illuminate\Support\Facades\Route::has($item['route']))),
             $adminNavGroups,
         ));
+        $adminBottomNavItems = array_values(array_filter([
+            ['key' => 'overview', 'route' => 'admin.index', 'label' => 'Overview', 'icon' => 'overview'],
+            ['key' => 'jobs', 'route' => 'admin.jobs.index', 'label' => 'Jobs', 'icon' => 'briefcase'],
+            ['key' => 'users', 'route' => 'admin.users.index', 'label' => 'Users', 'icon' => 'users'],
+            ['key' => 'education-waitlist', 'route' => 'admin.education-waitlist.index', 'label' => 'Waitlist', 'icon' => 'clipboard'],
+            ['key' => 'health', 'route' => 'admin.health.index', 'label' => 'Health', 'icon' => 'health'],
+        ], fn (array $item) => \Illuminate\Support\Facades\Route::has($item['route'])));
+        $adminQuickRanges = \Illuminate\Support\Facades\Route::has('admin.index') ? [
+            ['label' => 'Overview: Today', 'url' => route('admin.index', ['range' => 'today']), 'keywords' => 'today range overview date'],
+            ['label' => 'Overview: Last 7 days', 'url' => route('admin.index', ['range' => '7d']), 'keywords' => '7d 7 days week range overview date'],
+            ['label' => 'Overview: Last 30 days', 'url' => route('admin.index', ['range' => '30d']), 'keywords' => '30d 30 days month range overview date'],
+        ] : [];
 
         $environment = (string) app()->environment();
         $environmentClass = in_array($environment, ['production', 'staging', 'local', 'testing'], true) ? 'env-'.$environment : 'env-other';
@@ -100,9 +112,19 @@
                         <span class="admin-crumb-sep" aria-hidden="true">/</span>
                         <span class="admin-crumb">{!! $crumb !!}</span>
                     @endif
-                    <span class="env-badge {{ $environmentClass }}" title="Application environment">{{ ucfirst($environment) }}</span>
+                    <span class="env-badge {{ $environmentClass }}" title="Application environment">
+                        @if ($environment === 'production')
+                            <span class="live-dot" aria-hidden="true"></span>
+                        @endif
+                        {{ ucfirst($environment) }}
+                    </span>
                 </div>
                 <div class="admin-topbar-tools">
+                    <button class="cmd-trigger" type="button" data-cmd-open aria-label="Open command palette (Ctrl+K)" aria-haspopup="dialog" aria-controls="admin-command-palette">
+                        @include('admin.partials.icon', ['name' => 'search', 'class' => 'icon-sm'])
+                        <span class="cmd-trigger-label">Search…</span>
+                        <kbd class="cmd-kbd">⌘K</kbd>
+                    </button>
                     @yield('admin_toolbar')
                     @hasSection('admin_actions')
                         @yield('admin_actions')
@@ -145,9 +167,74 @@
                 @yield('admin_content')
             </main>
         </div>
+
+        @if (count($adminBottomNavItems) > 0)
+            <nav class="admin-bottom-nav" aria-label="Quick navigation">
+                @foreach ($adminBottomNavItems as $item)
+                    <a href="{{ route($item['route']) }}" @if ($activeAdminPage === $item['key']) aria-current="page" @endif>
+                        @include('admin.partials.icon', ['name' => $item['icon']])
+                        <span>{{ $item['label'] }}</span>
+                    </a>
+                @endforeach
+            </nav>
+        @endif
     </div>
 
-    <dialog class="admin-drawer admin-confirm-dialog" id="admin-confirm-dialog" aria-labelledby="admin-confirm-title" aria-describedby="admin-confirm-message">
+    <dialog class="admin-drawer admin-cmd-dialog" id="admin-command-palette" closedby="any" aria-label="Command palette">
+        <div class="cmd-head">
+            @include('admin.partials.icon', ['name' => 'search', 'class' => 'icon-sm'])
+            <input
+                type="search"
+                class="cmd-input"
+                id="admin-cmd-input"
+                role="combobox"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls="admin-cmd-list"
+                aria-activedescendant=""
+                placeholder="Jump to page, switch range, or run action…"
+                autocomplete="off"
+                aria-label="Search commands"
+            >
+            <button class="drawer-close" type="button" data-cmd-close aria-label="Close command palette">Close</button>
+        </div>
+        @php($cmdOptIndex = 0)
+        <div class="cmd-list" role="listbox" id="admin-cmd-list">
+            @foreach ($adminNavGroups as $group => $items)
+                @foreach ($items as $item)
+                    <a
+                        id="cmd-opt-{{ $cmdOptIndex++ }}"
+                        class="cmd-item"
+                        role="option"
+                        aria-selected="false"
+                        href="{{ route($item['route']) }}"
+                        data-cmd-keywords="{{ strtolower($item['label'].' '.$group.' '.$item['key']) }}"
+                    >
+                        @include('admin.partials.icon', ['name' => $item['icon'], 'class' => 'icon-sm'])
+                        <span>{{ $item['label'] }}</span>
+                        <span class="cmd-item-group">{{ $group }}</span>
+                    </a>
+                @endforeach
+            @endforeach
+            @foreach ($adminQuickRanges as $quickRange)
+                <a
+                    id="cmd-opt-{{ $cmdOptIndex++ }}"
+                    class="cmd-item"
+                    role="option"
+                    aria-selected="false"
+                    href="{{ $quickRange['url'] }}"
+                    data-cmd-keywords="{{ $quickRange['keywords'] }}"
+                >
+                    @include('admin.partials.icon', ['name' => 'calendar', 'class' => 'icon-sm'])
+                    <span>{{ $quickRange['label'] }}</span>
+                    <span class="cmd-item-group">Date range</span>
+                </a>
+            @endforeach
+        </div>
+        <p class="cmd-empty" hidden>No matching commands.</p>
+    </dialog>
+
+    <dialog class="admin-drawer admin-confirm-dialog" id="admin-confirm-dialog" closedby="any" aria-labelledby="admin-confirm-title" aria-describedby="admin-confirm-message">
         <div class="drawer-body">
             <div class="drawer-header">
                 <div>

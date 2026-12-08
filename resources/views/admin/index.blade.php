@@ -62,9 +62,9 @@
         @foreach (['today' => 'Today', '7d' => '7d', '30d' => '30d'] as $key => $label)
             <a href="{{ route('admin.index', ['range' => $key]) }}" @if ($range === $key) aria-current="true" @endif>{{ $label }}</a>
         @endforeach
-        <a href="{{ route('admin.index', ['range' => 'custom', 'from' => $from, 'to' => $to]) }}" @if ($range === 'custom') aria-current="true" @endif>Custom</a>
+        <button type="button" data-custom-range-open @if ($range === 'custom') aria-current="true" @endif>Custom</button>
     </nav>
-    <form method="GET" action="{{ route('admin.index') }}" class="custom-range-form" @if ($range !== 'custom') hidden @endif id="custom-range-form">
+    <form method="GET" action="{{ route('admin.index') }}" class="custom-range-form custom-range-inline" @if ($range !== 'custom') hidden @endif id="custom-range-form">
         <input type="hidden" name="range" value="custom">
         <label class="sr-only" for="range-from">From date</label>
         <input id="range-from" type="date" name="from" value="{{ $from }}" aria-label="From date">
@@ -73,13 +73,67 @@
         <input id="range-to" type="date" name="to" value="{{ $to }}" aria-label="To date">
         <button class="button button-sm" type="submit">Apply</button>
     </form>
-    <span class="admin-updated" data-live-updated @if ($liveMetricsUrl) data-live-metrics-url="{{ $liveMetricsUrl }}" @endif>Updated {{ $metrics['generated_at']->locale('en')->diffForHumans(null, true, true) }} ago</span>
-    <a class="button button-secondary" href="{{ route('admin.index', $refreshParams) }}">
-        @include('admin.partials.icon', ['name' => 'refresh', 'class' => 'icon-sm']) Refresh
+    <span @class(['admin-updated', 'is-live-ok' => $liveMetricsUrl !== null, 'is-live-paused' => $liveMetricsUrl === null]) data-live-updated @if ($liveMetricsUrl) data-live-metrics-url="{{ $liveMetricsUrl }}" @endif>@if ($liveMetricsUrl)<span class="live-dot" aria-hidden="true"></span>@endif<span data-live-updated-text>Updated {{ $metrics['generated_at']->locale('en')->diffForHumans(null, true, true) }} ago</span></span>
+    <a class="button button-secondary admin-refresh-btn" href="{{ route('admin.index', $refreshParams) }}" aria-label="Refresh metrics">
+        @include('admin.partials.icon', ['name' => 'refresh', 'class' => 'icon-sm']) <span class="admin-refresh-label">Refresh</span>
     </a>
 @endsection
 
 @section('admin_content')
+    @php
+        $attentionAlerts = [];
+        if (($queue['failed'] ?? 0) > 0) {
+            $failedCount = (int) $queue['failed'];
+            $attentionAlerts[] = [
+                'severity' => 'danger',
+                'message' => "{$failedCount} failed queue job(s) need attention",
+                'href' => Route::has('admin.health.index') ? route('admin.health.index') : null,
+                'action' => 'Inspect health',
+            ];
+        }
+        if (
+            ($jobsPipeline['available'] ?? false)
+            && ($jobsPipeline['daily_budget_limit'] ?? 0) > 0
+            && (($jobsPipeline['daily_budget_used'] ?? 0) / $jobsPipeline['daily_budget_limit']) >= 0.9
+        ) {
+            $budgetPctAlert = (int) round((($jobsPipeline['daily_budget_used'] ?? 0) / $jobsPipeline['daily_budget_limit']) * 100);
+            $attentionAlerts[] = [
+                'severity' => 'warning',
+                'message' => "Daily Gemini jobs budget at {$budgetPctAlert}%",
+                'href' => Route::has('admin.jobs.index') ? route('admin.jobs.index') : null,
+                'action' => 'Review jobs',
+            ];
+        }
+        if (($pipeline['available'] ?? false) && ($pipeline['failure_rate'] ?? 0) > 5) {
+            $pipelineFailureRate = number_format((float) $pipeline['failure_rate'], 1);
+            $attentionAlerts[] = [
+                'severity' => 'warning',
+                'message' => "CV pipeline failure rate is {$pipelineFailureRate}%",
+                'href' => Route::has('admin.health.index') ? route('admin.health.index') : null,
+                'action' => 'Check pipeline',
+            ];
+        }
+    @endphp
+
+    @if ($attentionAlerts !== [])
+        <section class="attention-strip" aria-label="Items needing attention">
+            @foreach ($attentionAlerts as $alert)
+                <div class="attention-item attention-{{ $alert['severity'] }}">
+                    <span class="attention-item-main">
+                        @include('admin.partials.icon', ['name' => 'alert', 'class' => 'icon-sm'])
+                        <span>{{ $alert['message'] }}</span>
+                    </span>
+                    @if ($alert['href'])
+                        <a class="attention-action" href="{{ $alert['href'] }}">
+                            {{ $alert['action'] }}
+                            @include('admin.partials.icon', ['name' => 'arrow-right', 'class' => 'icon-sm'])
+                        </a>
+                    @endif
+                </div>
+            @endforeach
+        </section>
+    @endif
+
     {{-- Headline Growth & Health KPIs --}}
     <section class="hero-kpi-grid" aria-label="Headline growth and health metrics for {{ $rangeText }}">
         {{-- Active users --}}
@@ -121,7 +175,12 @@
                 @else
                     <div class="spark-empty">Distinct active accounts</div>
                 @endif
-                <div class="kpi-foot-note">Users with analysis, CV or job match · {{ $rangeText }}</div>
+                <div class="kpi-foot-note">
+                    Users with analysis, CV or job match · {{ $rangeText }}
+                    @if (($activeUsersKpi['previous'] ?? null) !== null)
+                        · Prev: {{ number_format((int) $activeUsersKpi['previous']) }}
+                    @endif
+                </div>
             @else
                 <div class="kpi-value" data-live-metric="active_users">–</div>
                 <div class="spark-empty">Unavailable</div>
@@ -190,7 +249,12 @@
                         <path class="spark-line" d="{{ $dlSpark['line'] }}" fill="none" stroke="{{ $dlStroke }}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
                     </svg>
                 @endif
-                <div class="kpi-foot-note">All-time: {{ number_format($appDownloads['all_time_total']) }} (iOS {{ number_format($appDownloads['all_time_ios']) }} · Android {{ number_format($appDownloads['all_time_android']) }})</div>
+                <div class="kpi-foot-note">
+                    All-time: {{ number_format($appDownloads['all_time_total']) }} (iOS {{ number_format($appDownloads['all_time_ios']) }} · Android {{ number_format($appDownloads['all_time_android']) }})
+                    @if (($appDownloads['previous'] ?? null) !== null)
+                        · Prev: {{ number_format((int) $appDownloads['previous']) }}
+                    @endif
+                </div>
             @else
                 <div class="kpi-value" data-live-metric="app_downloads">–</div>
                 <div class="spark-empty">Unavailable</div>
@@ -223,7 +287,12 @@
                         <path class="spark-line" d="{{ $visitSpark['line'] }}" fill="none" stroke="{{ $visitStroke }}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
                     </svg>
                 @endif
-                <div class="kpi-foot-note">Public pages · bots excluded</div>
+                <div class="kpi-foot-note">
+                    Public pages · bots excluded
+                    @if (($siteVisits['previous'] ?? null) !== null)
+                        · Prev: {{ number_format((int) $siteVisits['previous']) }}
+                    @endif
+                </div>
             @else
                 <div class="kpi-value" data-live-metric="site_visits">–</div>
                 <div class="spark-empty">Unavailable</div>
@@ -231,10 +300,12 @@
         </article>
     </section>
 
-    {{-- Secondary operational KPI tiles --}}
-    <section class="kpi-grid" aria-label="Operational metrics for {{ $rangeText }}">
+    {{-- Unified Operational Metric Strip --}}
+    <section class="op-strip" aria-label="Operational metrics for {{ $rangeText }}">
         @if ($kpis === [])
-            <p class="unavailable">Metrics are unavailable right now.</p>
+            <div class="op-cell op-cell-unavailable">
+                <p class="unavailable">Metrics are unavailable right now.</p>
+            </div>
         @else
             @foreach ($secondaryOrder as $key)
                 @if (isset($kpis[$key]))
@@ -243,7 +314,7 @@
                         $kpiHref = $secondaryKpiLinks[$key] ?? null;
                         $kpiStroke = $sparkColor($kpi['delta'] ?? null);
                     @endphp
-                    <article @class(['kpi', 'kpi-clickable' => $kpiHref !== null]) @if ($kpi['note']) title="{{ $kpi['note'] }}" @endif>
+                    <div @class(['op-cell', 'op-cell-clickable' => $kpiHref !== null]) @if ($kpi['note']) title="{{ $kpi['note'] }}" @endif>
                         <div class="kpi-head">
                             <span class="kpi-label">
                                 @if ($kpiHref)
@@ -276,7 +347,7 @@
                         @else
                             <div class="spark-empty">{{ $key === 'premium_users' ? 'Snapshot' : ' ' }}</div>
                         @endif
-                    </article>
+                    </div>
                 @endif
             @endforeach
         @endif
@@ -285,7 +356,7 @@
         @php
             $waitlistHref = Route::has('admin.education-waitlist.index') ? route('admin.education-waitlist.index') : null;
         @endphp
-        <article @class(['kpi', 'kpi-clickable' => $waitlistHref !== null])>
+        <div @class(['op-cell', 'op-cell-clickable' => $waitlistHref !== null])>
             <div class="kpi-head">
                 <span class="kpi-label">
                     @if ($waitlistHref)
@@ -310,7 +381,7 @@
                 <div class="kpi-value" data-live-metric="education_waitlist">–</div>
                 <div class="spark-empty">Unavailable</div>
             @endif
-        </article>
+        </div>
     </section>
 
     <div class="overview-grid">
@@ -682,4 +753,33 @@
             @endif
         </div>
     </div>
+
+    <dialog class="admin-drawer admin-sheet-dialog" id="admin-custom-range-dialog" closedby="any" aria-labelledby="custom-range-title">
+        <div class="drawer-body">
+            <div class="drawer-header">
+                <div>
+                    <h2 id="custom-range-title">Custom date range</h2>
+                    <p class="muted">Filter overview metrics between two dates.</p>
+                </div>
+                <button class="drawer-close" type="button" data-custom-range-close aria-label="Close date range dialog">Close</button>
+            </div>
+            <form method="GET" action="{{ route('admin.index') }}" class="custom-range-sheet-form">
+                <input type="hidden" name="range" value="custom">
+                <div class="grid grid-2">
+                    <label for="sheet-range-from">
+                        <span>From date</span>
+                        <input id="sheet-range-from" type="date" name="from" value="{{ $from }}" required>
+                    </label>
+                    <label for="sheet-range-to">
+                        <span>To date</span>
+                        <input id="sheet-range-to" type="date" name="to" value="{{ $to }}" required>
+                    </label>
+                </div>
+                <div class="confirm-dialog-actions">
+                    <button class="button button-secondary" type="button" data-custom-range-close>Cancel</button>
+                    <button class="button button-teal" type="submit">Apply</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
 @endsection

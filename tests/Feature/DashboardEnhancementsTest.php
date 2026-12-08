@@ -553,4 +553,147 @@ class DashboardEnhancementsTest extends TestCase
             $this->assertCount(1, $pushedForId, "Job {$id} must only be dispatched once on double-click.");
         }
     }
+
+    public function test_overview_renders_mobile_nav_command_palette_custom_range_dialog_and_op_strip(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+        $admin = User::factory()->create(['email' => self::ADMIN_EMAIL]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.index', ['refresh' => 1]))
+            ->assertOk()
+            ->assertSee('class="admin-bottom-nav"', false)
+            ->assertSee('aria-current="page"', false)
+            ->assertSee('id="admin-command-palette"', false)
+            ->assertSee('role="combobox"', false)
+            ->assertSee('aria-activedescendant=""', false)
+            ->assertSee('id="cmd-opt-0"', false)
+            ->assertSee('data-cmd-open', false)
+            ->assertSee('id="admin-custom-range-dialog"', false)
+            ->assertSee('data-custom-range-open', false)
+            ->assertSee('class="op-strip"', false)
+            ->assertSee('class="op-cell', false)
+            ->assertSee('class="live-dot"', false)
+            ->assertSee('data-live-updated-text', false);
+    }
+
+    public function test_attention_strip_is_hidden_when_healthy_and_shown_when_alerts_exist(): void
+    {
+        Carbon::setTestNow('2026-11-20 12:00:00');
+        $admin = User::factory()->create(['email' => self::ADMIN_EMAIL]);
+
+        config(['gemini_jobs.daily_limit' => 200]);
+        Cache::put('gemini_jobs:daily:2026-11-20', 20, now()->endOfDay());
+
+        // Healthy baseline: 0 failed jobs, 10% Gemini budget, 0% pipeline failure -> zero-noise (no attention strip)
+        $this->actingAs($admin)
+            ->get(route('admin.index', ['refresh' => 1]))
+            ->assertOk()
+            ->assertDontSee('class="attention-strip"', false);
+
+        // 1. Failed queue job triggers danger attention alert
+        DB::table('failed_jobs')->insert([
+            'uuid' => '11111111-2222-3333-4444-555555555555',
+            'connection' => 'database',
+            'queue' => 'default',
+            'payload' => '{}',
+            'exception' => 'RuntimeException: simulated failure',
+            'failed_at' => now()->subMinutes(5),
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.index', ['refresh' => 1]))
+            ->assertOk()
+            ->assertSee('class="attention-strip"', false)
+            ->assertSee('1 failed queue job(s) need attention')
+            ->assertSee('Inspect health');
+
+        // Clear failed jobs and verify budget boundary: 89% (178/200) stays hidden, 90% (180/200) triggers alert
+        DB::table('failed_jobs')->delete();
+        Cache::put('gemini_jobs:daily:2026-11-20', 178, now()->endOfDay()); // 89%
+        $this->actingAs($admin)
+            ->get(route('admin.index', ['refresh' => 1]))
+            ->assertOk()
+            ->assertDontSee('class="attention-strip"', false);
+
+        Cache::put('gemini_jobs:daily:2026-11-20', 180, now()->endOfDay()); // exactly 90%
+        $this->actingAs($admin)
+            ->get(route('admin.index', ['refresh' => 1]))
+            ->assertOk()
+            ->assertSee('class="attention-strip"', false)
+            ->assertSee('Daily Gemini jobs budget at 90%')
+            ->assertSee('Review jobs')
+            ->assertDontSee('failed queue job(s) need attention');
+
+        // Lower budget back to healthy and verify CV pipeline failure threshold: exactly 5.0% (1/20) stays hidden
+        Cache::put('gemini_jobs:daily:2026-11-20', 10, now()->endOfDay());
+        for ($i = 0; $i < 19; $i++) {
+            DB::table('cv_analyses')->insert([
+                'user_id' => $admin->id,
+                'target_job_title' => 'Engineer',
+                'resume_text' => 'Resume',
+                'score_total' => 70,
+                'grade' => 'B',
+                'job_match' => 70,
+                'criteria' => '[]',
+                'strengths' => '[]',
+                'weaknesses' => '[]',
+                'keywords_found' => '[]',
+                'keywords_missing' => '[]',
+                'quick_wins' => '[]',
+                'ai_status' => 'completed',
+                'created_at' => now()->subHour(),
+                'updated_at' => now()->subHour(),
+            ]);
+        }
+        DB::table('cv_analyses')->insert([
+            'user_id' => $admin->id,
+            'target_job_title' => 'Engineer',
+            'resume_text' => 'Resume',
+            'score_total' => 70,
+            'grade' => 'B',
+            'job_match' => 70,
+            'criteria' => '[]',
+            'strengths' => '[]',
+            'weaknesses' => '[]',
+            'keywords_found' => '[]',
+            'keywords_missing' => '[]',
+            'quick_wins' => '[]',
+            'ai_status' => 'failed',
+            'created_at' => now()->subHour(),
+            'updated_at' => now()->subHour(),
+        ]);
+
+        // Exactly 5.0% failure rate must NOT trigger (> 5% rule)
+        $this->actingAs($admin)
+            ->get(route('admin.index', ['refresh' => 1]))
+            ->assertOk()
+            ->assertDontSee('class="attention-strip"', false);
+
+        // Second failure pushes rate above 5% (2/21 = 9.5%) -> triggers warning alert
+        DB::table('cv_analyses')->insert([
+            'user_id' => $admin->id,
+            'target_job_title' => 'Engineer',
+            'resume_text' => 'Resume',
+            'score_total' => 70,
+            'grade' => 'B',
+            'job_match' => 70,
+            'criteria' => '[]',
+            'strengths' => '[]',
+            'weaknesses' => '[]',
+            'keywords_found' => '[]',
+            'keywords_missing' => '[]',
+            'quick_wins' => '[]',
+            'ai_status' => 'failed',
+            'created_at' => now()->subHour(),
+            'updated_at' => now()->subHour(),
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.index', ['refresh' => 1]))
+            ->assertOk()
+            ->assertSee('class="attention-strip"', false)
+            ->assertSee('CV pipeline failure rate is 9.5%')
+            ->assertSee('Check pipeline');
+    }
 }
