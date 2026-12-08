@@ -77,6 +77,12 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::post('/admin/logout', [AdminAuthController::class, 'destroy'])->name('admin.logout');
     Route::get('/admin', [AdminController::class, 'index'])->name('admin.index');
+    Route::get('/admin/metrics.json', [AdminController::class, 'metricsJson'])
+        ->middleware('throttle:30,1')
+        ->name('admin.metrics.json');
+    Route::post('/admin/jobs/enrich-gemini', [AdminController::class, 'enrichJobsWithGemini'])
+        ->middleware('throttle:6,1')
+        ->name('admin.jobs.enrich-gemini');
     Route::get('/admin/templates', [AdminController::class, 'cvTemplates'])->name('admin.cv-templates.index');
     Route::get('/admin/education', [AdminController::class, 'education'])->name('admin.education.index');
     Route::get('/admin/jobs', [AdminController::class, 'jobs'])->name('admin.jobs.index');

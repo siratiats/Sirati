@@ -2,6 +2,7 @@
 
 @php
     use App\Support\AdminCharts;
+    use Illuminate\Support\Facades\Route;
 
     $rangeLabels = ['today' => 'Today', '7d' => '7d', '30d' => '30d', 'custom' => 'Custom'];
     $customLabel = $from === $to ? $from : ($from.' → '.$to);
@@ -11,11 +12,14 @@
         '30d' => 'the last 30 days',
         'custom' => $customLabel,
     ][$range];
-    $kpis = $metrics['kpis'];
+    $kpis = $metrics['kpis'] ?? [];
+    $activeUsersKpi = $kpis['active_users'] ?? null;
     $appDownloads = $metrics['app_downloads'] ?? ['available' => false];
     $siteVisits = $metrics['site_visits'] ?? ['available' => false];
     $educationWaitlist = $metrics['education_waitlist'] ?? ['available' => false];
     $paidVsUsers = $metrics['paid_vs_users'] ?? ['available' => false];
+    $jobsPipeline = $metrics['jobs_pipeline'] ?? ['available' => false];
+    $funnel = $metrics['funnel'] ?? [];
     $ai = $metrics['ai'];
     $queue = $metrics['queue'];
     $pipeline = $metrics['pipeline'];
@@ -25,6 +29,27 @@
     $refreshParams = $range === 'custom'
         ? ['range' => 'custom', 'from' => $from, 'to' => $to, 'refresh' => 1]
         : ['range' => $range, 'refresh' => 1];
+    $liveMetricsUrl = Route::has('admin.metrics.json')
+        ? route('admin.metrics.json', $range === 'custom' ? ['range' => 'custom', 'from' => $from, 'to' => $to] : ['range' => $range])
+        : null;
+    $sparkColor = static function (?float $delta): string {
+        if ($delta !== null && $delta > 0) {
+            return 'var(--ok-fill)';
+        }
+        if ($delta !== null && $delta < 0) {
+            return 'var(--danger-fill)';
+        }
+
+        return 'var(--teal)';
+    };
+    $secondaryKpiLinks = [
+        'new_users' => Route::has('admin.users.index') ? route('admin.users.index') : null,
+        'cv_analyses' => Route::has('admin.analyses.index') ? route('admin.analyses.index') : null,
+        'generated_cvs' => Route::has('admin.generated-cvs.index') ? route('admin.generated-cvs.index') : null,
+        'job_matches' => null,
+        'premium_users' => Route::has('admin.users.index') ? route('admin.users.index', ['premium' => 'yes']) : null,
+    ];
+    $secondaryOrder = ['new_users', 'cv_analyses', 'generated_cvs', 'job_matches', 'premium_users'];
 @endphp
 
 @section('admin_title', 'Overview')
@@ -48,53 +73,98 @@
         <input id="range-to" type="date" name="to" value="{{ $to }}" aria-label="To date">
         <button class="button button-sm" type="submit">Apply</button>
     </form>
-    <span class="admin-updated">Updated {{ $metrics['generated_at']->locale('en')->diffForHumans(null, true, true) }} ago</span>
+    <span class="admin-updated" data-live-updated @if ($liveMetricsUrl) data-live-metrics-url="{{ $liveMetricsUrl }}" @endif>Updated {{ $metrics['generated_at']->locale('en')->diffForHumans(null, true, true) }} ago</span>
     <a class="button button-secondary" href="{{ route('admin.index', $refreshParams) }}">
         @include('admin.partials.icon', ['name' => 'refresh', 'class' => 'icon-sm']) Refresh
     </a>
 @endsection
 
 @section('admin_content')
-    {{-- KPI tiles --}}
-    <section class="kpi-grid" aria-label="Key metrics for {{ $rangeText }}">
-        @forelse ($kpis as $key => $kpi)
-            <article class="kpi" @if ($kpi['note']) title="{{ $kpi['note'] }}" @endif>
-                <div class="kpi-head">
-                    <span class="kpi-label">{{ $kpi['label'] }}</span>
-                    @if ($kpi['delta'] !== null)
-                        @php $direction = $kpi['delta'] > 0 ? 'up' : ($kpi['delta'] < 0 ? 'down' : 'flat'); @endphp
-                        <span class="delta delta-{{ $direction }}" title="vs previous {{ $range === 'today' ? 'period' : $range }}: {{ number_format($kpi['previous']) }}">
-                            {{ $kpi['delta'] > 0 ? '+' : '' }}{{ number_format($kpi['delta'], 1) }}%
-                            @if ($direction !== 'flat')
-                                @include('admin.partials.icon', ['name' => $direction === 'up' ? 'arrow-up' : 'arrow-down', 'class' => 'icon-sm'])
-                            @endif
-                        </span>
-                    @elseif ($kpi['previous'] === 0 && ($kpi['value'] ?? 0) > 0)
-                        <span class="delta delta-none" title="Nothing in the previous period">new</span>
-                    @elseif ($key === 'premium_users')
-                        <span class="delta delta-none">now</span>
+    {{-- Headline Growth & Health KPIs --}}
+    <section class="hero-kpi-grid" aria-label="Headline growth and health metrics for {{ $rangeText }}">
+        {{-- Active users --}}
+        @php
+            $activeUsersHref = Route::has('admin.users.index') ? route('admin.users.index') : null;
+            $activeDelta = $activeUsersKpi['delta'] ?? null;
+            $activeSpark = $activeUsersKpi ? AdminCharts::sparkline($activeUsersKpi['series'] ?? []) : null;
+            $activeStroke = $sparkColor($activeDelta);
+        @endphp
+        <article @class(['kpi kpi-hero', 'kpi-clickable' => $activeUsersHref !== null]) @if (! empty($activeUsersKpi['note'])) title="{{ $activeUsersKpi['note'] }}" @endif>
+            <div class="kpi-head">
+                <span class="kpi-label">
+                    @include('admin.partials.icon', ['name' => 'users', 'class' => 'icon-sm'])
+                    @if ($activeUsersHref)
+                        <a class="kpi-stretched-link" href="{{ $activeUsersHref }}">{{ $activeUsersKpi['label'] ?? 'Active users' }}</a>
+                    @else
+                        {{ $activeUsersKpi['label'] ?? 'Active users' }}
                     @endif
-                </div>
-                <div class="kpi-value">{{ $kpi['value'] === null ? '–' : number_format($kpi['value']) }}</div>
-                @php $spark = AdminCharts::sparkline($kpi['series']); @endphp
-                @if ($spark)
+                </span>
+                @if ($activeUsersKpi && $activeDelta !== null)
+                    @php $dir = $activeDelta > 0 ? 'up' : ($activeDelta < 0 ? 'down' : 'flat'); @endphp
+                    <span class="delta delta-{{ $dir }}" title="vs previous {{ $range === 'today' ? 'period' : $range }}: {{ number_format($activeUsersKpi['previous'] ?? 0) }}">
+                        {{ $activeDelta > 0 ? '+' : '' }}{{ number_format($activeDelta, 1) }}%
+                        @if ($dir !== 'flat')
+                            @include('admin.partials.icon', ['name' => $dir === 'up' ? 'arrow-up' : 'arrow-down', 'class' => 'icon-sm'])
+                        @endif
+                    </span>
+                @elseif ($activeUsersKpi && ($activeUsersKpi['previous'] ?? null) === 0 && ($activeUsersKpi['value'] ?? 0) > 0)
+                    <span class="delta delta-none" title="Nothing in the previous period">new</span>
+                @endif
+            </div>
+            @if ($activeUsersKpi && $activeUsersKpi['value'] !== null)
+                <div class="kpi-value" data-countup="{{ (int) $activeUsersKpi['value'] }}" data-live-metric="active_users">{{ number_format($activeUsersKpi['value']) }}</div>
+                @if ($activeSpark)
                     <svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
-                        <path d="{{ $spark['area'] }}" fill="#12b3a6" fill-opacity=".12"></path>
-                        <path d="{{ $spark['line'] }}" fill="none" stroke="#12b3a6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                        <path class="spark-area" d="{{ $activeSpark['area'] }}" fill="{{ $activeStroke }}" fill-opacity=".12"></path>
+                        <path class="spark-line" d="{{ $activeSpark['line'] }}" fill="none" stroke="{{ $activeStroke }}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
                     </svg>
                 @else
-                    <div class="spark-empty">{{ $key === 'premium_users' ? 'Snapshot' : ' ' }}</div>
+                    <div class="spark-empty">Distinct active accounts</div>
                 @endif
-            </article>
-        @empty
-            <p class="unavailable">Metrics are unavailable right now.</p>
-        @endforelse
-    </section>
+                <div class="kpi-foot-note">Users with analysis, CV or job match · {{ $rangeText }}</div>
+            @else
+                <div class="kpi-value" data-live-metric="active_users">–</div>
+                <div class="spark-empty">Unavailable</div>
+            @endif
+        </article>
 
-    {{-- Growth, acquisition & conversion KPIs --}}
-    <section class="growth-kpi-grid" aria-label="Downloads, visits, conversion and education waitlist for {{ $rangeText }}">
+        {{-- Paid vs Users conversion --}}
+        @php
+            $paidHref = Route::has('admin.users.index') ? route('admin.users.index', ['premium' => 'yes']) : null;
+        @endphp
+        <article @class(['kpi kpi-hero kpi-hero-accent-ok', 'kpi-clickable' => $paidHref !== null])>
+            <div class="kpi-head">
+                <span class="kpi-label">
+                    @include('admin.partials.icon', ['name' => 'credit-card', 'class' => 'icon-sm'])
+                    @if ($paidHref)
+                        <a class="kpi-stretched-link" href="{{ $paidHref }}">Paid vs users</a>
+                    @else
+                        Paid vs users
+                    @endif
+                </span>
+                @if (($paidVsUsers['available'] ?? false) && $paidVsUsers['conversion_rate'] !== null)
+                    <span class="badge badge-success" data-live-metric="paid_conversion_rate" data-live-format="percent">{{ number_format($paidVsUsers['conversion_rate'], 2) }}%</span>
+                @endif
+            </div>
+            @if ($paidVsUsers['available'] ?? false)
+                <div class="kpi-value"><span data-countup="{{ (int) $paidVsUsers['paid_users'] }}" data-live-metric="paid_users">{{ number_format($paidVsUsers['paid_users']) }}</span> <small class="kpi-denom">/ <span data-live-metric="paid_total_users">{{ number_format($paidVsUsers['total_users']) }}</span></small></div>
+                <div class="bar-track" aria-hidden="true">
+                    <span class="bar-fill ok" data-live-bar="paid_conversion_rate" style="width: {{ min(100, max(0, (float) ($paidVsUsers['conversion_rate'] ?? 0))) }}%"></span>
+                </div>
+                <div class="kpi-foot-note">
+                    In period: {{ number_format($paidVsUsers['payments_in_range']) }} payments ({{ number_format($paidVsUsers['paying_users_in_range']) }} paying / {{ number_format($paidVsUsers['new_users_in_range']) }} new users)
+                    @if ($paidVsUsers['admin_granted_users'] > 0)
+                        · +{{ number_format($paidVsUsers['admin_granted_users']) }} admin-granted
+                    @endif
+                </div>
+            @else
+                <div class="kpi-value" data-live-metric="paid_users">–</div>
+                <div class="spark-empty">Unavailable</div>
+            @endif
+        </article>
+
         {{-- App downloads (iOS / Android) --}}
-        <article class="kpi">
+        <article class="kpi kpi-hero kpi-hero-accent-navy">
             <div class="kpi-head">
                 <span class="kpi-label">@include('admin.partials.icon', ['name' => 'download', 'class' => 'icon-sm']) App downloads</span>
                 @if (($appDownloads['available'] ?? false) && $appDownloads['delta'] !== null)
@@ -105,27 +175,30 @@
                 @endif
             </div>
             @if ($appDownloads['available'] ?? false)
-                <div class="kpi-value">{{ number_format($appDownloads['total']) }}</div>
+                @php
+                    $dlSpark = AdminCharts::sparkline($appDownloads['series'] ?? []);
+                    $dlStroke = $sparkColor($appDownloads['delta'] ?? null);
+                @endphp
+                <div class="kpi-value" data-countup="{{ (int) $appDownloads['total'] }}" data-live-metric="app_downloads">{{ number_format($appDownloads['total']) }}</div>
                 <div class="kpi-sub-pills">
                     <span class="badge badge-neutral">iOS: {{ number_format($appDownloads['ios']) }}</span>
                     <span class="badge badge-success">Android: {{ number_format($appDownloads['android']) }}</span>
                 </div>
-                @php $dlSpark = AdminCharts::sparkline($appDownloads['series'] ?? []); @endphp
                 @if ($dlSpark)
                     <svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
-                        <path d="{{ $dlSpark['area'] }}" fill="#12b3a6" fill-opacity=".12"></path>
-                        <path d="{{ $dlSpark['line'] }}" fill="none" stroke="#12b3a6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                        <path class="spark-area" d="{{ $dlSpark['area'] }}" fill="{{ $dlStroke }}" fill-opacity=".12"></path>
+                        <path class="spark-line" d="{{ $dlSpark['line'] }}" fill="none" stroke="{{ $dlStroke }}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
                     </svg>
                 @endif
                 <div class="kpi-foot-note">All-time: {{ number_format($appDownloads['all_time_total']) }} (iOS {{ number_format($appDownloads['all_time_ios']) }} · Android {{ number_format($appDownloads['all_time_android']) }})</div>
             @else
-                <div class="kpi-value">–</div>
+                <div class="kpi-value" data-live-metric="app_downloads">–</div>
                 <div class="spark-empty">Unavailable</div>
             @endif
         </article>
 
         {{-- Website visits --}}
-        <article class="kpi">
+        <article class="kpi kpi-hero kpi-hero-accent-info">
             <div class="kpi-head">
                 <span class="kpi-label">@include('admin.partials.icon', ['name' => 'globe', 'class' => 'icon-sm']) Website visits</span>
                 @if (($siteVisits['available'] ?? false) && $siteVisits['delta'] !== null)
@@ -136,53 +209,91 @@
                 @endif
             </div>
             @if ($siteVisits['available'] ?? false)
-                <div class="kpi-value">{{ number_format($siteVisits['total']) }}</div>
+                @php
+                    $visitSpark = AdminCharts::sparkline($siteVisits['series'] ?? []);
+                    $visitStroke = $sparkColor($siteVisits['delta'] ?? null);
+                @endphp
+                <div class="kpi-value" data-countup="{{ (int) $siteVisits['total'] }}" data-live-metric="site_visits">{{ number_format($siteVisits['total']) }}</div>
                 <div class="kpi-sub-pills">
                     <span class="badge badge-info">Unique: {{ number_format($siteVisits['unique']) }}</span>
                 </div>
-                @php $visitSpark = AdminCharts::sparkline($siteVisits['series'] ?? []); @endphp
                 @if ($visitSpark)
                     <svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
-                        <path d="{{ $visitSpark['area'] }}" fill="#12b3a6" fill-opacity=".12"></path>
-                        <path d="{{ $visitSpark['line'] }}" fill="none" stroke="#12b3a6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                        <path class="spark-area" d="{{ $visitSpark['area'] }}" fill="{{ $visitStroke }}" fill-opacity=".12"></path>
+                        <path class="spark-line" d="{{ $visitSpark['line'] }}" fill="none" stroke="{{ $visitStroke }}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
                     </svg>
                 @endif
                 <div class="kpi-foot-note">Public pages · bots excluded</div>
             @else
-                <div class="kpi-value">–</div>
+                <div class="kpi-value" data-live-metric="site_visits">–</div>
                 <div class="spark-empty">Unavailable</div>
             @endif
         </article>
+    </section>
 
-        {{-- Paid vs Users conversion --}}
-        <article class="kpi">
-            <div class="kpi-head">
-                <span class="kpi-label">@include('admin.partials.icon', ['name' => 'credit-card', 'class' => 'icon-sm']) Paid vs users</span>
-                @if (($paidVsUsers['available'] ?? false) && $paidVsUsers['conversion_rate'] !== null)
-                    <span class="badge badge-success">{{ number_format($paidVsUsers['conversion_rate'], 2) }}%</span>
+    {{-- Secondary operational KPI tiles --}}
+    <section class="kpi-grid" aria-label="Operational metrics for {{ $rangeText }}">
+        @if ($kpis === [])
+            <p class="unavailable">Metrics are unavailable right now.</p>
+        @else
+            @foreach ($secondaryOrder as $key)
+                @if (isset($kpis[$key]))
+                    @php
+                        $kpi = $kpis[$key];
+                        $kpiHref = $secondaryKpiLinks[$key] ?? null;
+                        $kpiStroke = $sparkColor($kpi['delta'] ?? null);
+                    @endphp
+                    <article @class(['kpi', 'kpi-clickable' => $kpiHref !== null]) @if ($kpi['note']) title="{{ $kpi['note'] }}" @endif>
+                        <div class="kpi-head">
+                            <span class="kpi-label">
+                                @if ($kpiHref)
+                                    <a class="kpi-stretched-link" href="{{ $kpiHref }}">{{ $kpi['label'] }}</a>
+                                @else
+                                    {{ $kpi['label'] }}
+                                @endif
+                            </span>
+                            @if ($kpi['delta'] !== null)
+                                @php $direction = $kpi['delta'] > 0 ? 'up' : ($kpi['delta'] < 0 ? 'down' : 'flat'); @endphp
+                                <span class="delta delta-{{ $direction }}" title="vs previous {{ $range === 'today' ? 'period' : $range }}: {{ number_format($kpi['previous']) }}">
+                                    {{ $kpi['delta'] > 0 ? '+' : '' }}{{ number_format($kpi['delta'], 1) }}%
+                                    @if ($direction !== 'flat')
+                                        @include('admin.partials.icon', ['name' => $direction === 'up' ? 'arrow-up' : 'arrow-down', 'class' => 'icon-sm'])
+                                    @endif
+                                </span>
+                            @elseif ($kpi['previous'] === 0 && ($kpi['value'] ?? 0) > 0)
+                                <span class="delta delta-none" title="Nothing in the previous period">new</span>
+                            @elseif ($key === 'premium_users')
+                                <span class="delta delta-none">now</span>
+                            @endif
+                        </div>
+                        <div class="kpi-value" @if ($kpi['value'] !== null) data-countup="{{ (int) $kpi['value'] }}" @endif data-live-metric="{{ $key }}">{{ $kpi['value'] === null ? '–' : number_format($kpi['value']) }}</div>
+                        @php $spark = AdminCharts::sparkline($kpi['series']); @endphp
+                        @if ($spark)
+                            <svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+                                <path class="spark-area" d="{{ $spark['area'] }}" fill="{{ $kpiStroke }}" fill-opacity=".12"></path>
+                                <path class="spark-line" d="{{ $spark['line'] }}" fill="none" stroke="{{ $kpiStroke }}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                            </svg>
+                        @else
+                            <div class="spark-empty">{{ $key === 'premium_users' ? 'Snapshot' : ' ' }}</div>
+                        @endif
+                    </article>
                 @endif
-            </div>
-            @if ($paidVsUsers['available'] ?? false)
-                <div class="kpi-value">{{ number_format($paidVsUsers['paid_users']) }} <small class="kpi-denom">/ {{ number_format($paidVsUsers['total_users']) }}</small></div>
-                <div class="bar-track" aria-hidden="true">
-                    <span class="bar-fill" style="width: {{ min(100, max(0, (float) ($paidVsUsers['conversion_rate'] ?? 0))) }}%"></span>
-                </div>
-                <div class="kpi-foot-note">
-                    In period: {{ number_format($paidVsUsers['payments_in_range']) }} payments ({{ number_format($paidVsUsers['paying_users_in_range']) }} paying / {{ number_format($paidVsUsers['new_users_in_range']) }} new users)
-                    @if ($paidVsUsers['admin_granted_users'] > 0)
-                        · +{{ number_format($paidVsUsers['admin_granted_users']) }} admin-granted
-                    @endif
-                </div>
-            @else
-                <div class="kpi-value">–</div>
-                <div class="spark-empty">Unavailable</div>
-            @endif
-        </article>
+            @endforeach
+        @endif
 
         {{-- Education "Notify Me" waitlist --}}
-        <article class="kpi">
+        @php
+            $waitlistHref = Route::has('admin.education-waitlist.index') ? route('admin.education-waitlist.index') : null;
+        @endphp
+        <article @class(['kpi', 'kpi-clickable' => $waitlistHref !== null])>
             <div class="kpi-head">
-                <span class="kpi-label">@include('admin.partials.icon', ['name' => 'clipboard', 'class' => 'icon-sm']) Education waitlist</span>
+                <span class="kpi-label">
+                    @if ($waitlistHref)
+                        <a class="kpi-stretched-link" href="{{ $waitlistHref }}">Education waitlist</a>
+                    @else
+                        Education waitlist
+                    @endif
+                </span>
                 @if (($educationWaitlist['available'] ?? false) && $educationWaitlist['delta'] !== null)
                     @php $dir = $educationWaitlist['delta'] > 0 ? 'up' : ($educationWaitlist['delta'] < 0 ? 'down' : 'flat'); @endphp
                     <span class="delta delta-{{ $dir }}" title="Previous period: {{ number_format($educationWaitlist['previous']) }}">
@@ -191,17 +302,12 @@
                 @endif
             </div>
             @if ($educationWaitlist['available'] ?? false)
-                <div class="kpi-value">{{ number_format($educationWaitlist['in_range']) }}</div>
-                <div class="kpi-sub-pills">
-                    <span class="badge badge-neutral">iOS: {{ number_format($educationWaitlist['ios']) }}</span>
-                    <span class="badge badge-success">Android: {{ number_format($educationWaitlist['android']) }}</span>
-                </div>
+                <div class="kpi-value" data-countup="{{ (int) $educationWaitlist['in_range'] }}" data-live-metric="education_waitlist">{{ number_format($educationWaitlist['in_range']) }}</div>
                 <div class="kpi-foot-note">
-                    All-time: {{ number_format($educationWaitlist['total']) }} ·
-                    <a class="button-link" href="{{ route('admin.education-waitlist.index') }}">View list ›</a>
+                    All-time: {{ number_format($educationWaitlist['total']) }} (iOS {{ number_format($educationWaitlist['ios']) }} · Android {{ number_format($educationWaitlist['android']) }})
                 </div>
             @else
-                <div class="kpi-value">–</div>
+                <div class="kpi-value" data-live-metric="education_waitlist">–</div>
                 <div class="spark-empty">Unavailable</div>
             @endif
         </article>
@@ -217,10 +323,10 @@
                         <p>CV analyses, generated CVs and job matches created {{ $rangeText }}, per {{ $metrics['window']['unit'] }}.</p>
                     </div>
                 </div>
-                <div class="legend" aria-hidden="true">
-                    <span class="chip chip-active"><span class="legend-swatch" style="background:#12b3a6"></span>CV analyses</span>
-                    <span class="chip"><span class="legend-swatch" style="background:#101b33"></span>Generated CVs</span>
-                    <span class="chip"><span class="legend-swatch" style="background:#5b6b82"></span>Job matches</span>
+                <div class="legend" role="group" aria-label="Toggle chart series">
+                    <button type="button" class="chip chip-active" data-series-toggle="cv_analyses" aria-pressed="true"><span class="legend-swatch" style="background:var(--teal)"></span>CV analyses</button>
+                    <button type="button" class="chip chip-active" data-series-toggle="generated_cvs" aria-pressed="true"><span class="legend-swatch" style="background:var(--navy)"></span>Generated CVs</button>
+                    <button type="button" class="chip chip-active" data-series-toggle="job_matches" aria-pressed="true"><span class="legend-swatch" style="background:var(--slate)"></span>Job matches</button>
                 </div>
                 @php
                     $chartW = 680; $chartH = 300;
@@ -233,24 +339,24 @@
                             'x' => round($x, 2),
                             'label' => $labels[$i] ?? '',
                             'rows' => [
-                                ['CV analyses', number_format($activity['series']['cv_analyses'][$i] ?? 0)],
-                                ['Generated CVs', number_format($activity['series']['generated_cvs'][$i] ?? 0)],
-                                ['Job matches', number_format($activity['series']['job_matches'][$i] ?? 0)],
+                                ['CV analyses', number_format($activity['series']['cv_analyses'][$i] ?? 0), 'cv_analyses'],
+                                ['Generated CVs', number_format($activity['series']['generated_cvs'][$i] ?? 0), 'generated_cvs'],
+                                ['Job matches', number_format($activity['series']['job_matches'][$i] ?? 0), 'job_matches'],
                             ],
                         ];
                     }
                     $seriesTotal = array_sum(array_map('array_sum', $activity['series'] ?: [[]]));
                 @endphp
-                <div class="chart-wrap" data-chart='@json($chartPoints)'>
+                <div class="chart-wrap" tabindex="0" role="region" aria-label="Activity trends chart. Use left and right arrow keys to inspect data points." data-chart='@json($chartPoints)'>
                     <svg class="chart" viewBox="0 0 {{ $chartW }} {{ $chartH }}" role="img" aria-label="Activity chart: {{ number_format($seriesTotal) }} items {{ $rangeText }}">
                         <defs>
                             <linearGradient id="area-teal" x1="0" x2="0" y1="0" y2="1">
-                                <stop offset="0%" stop-color="#12b3a6" stop-opacity=".28"></stop>
-                                <stop offset="100%" stop-color="#12b3a6" stop-opacity="0"></stop>
+                                <stop offset="0%" stop-color="var(--teal)" stop-opacity=".28"></stop>
+                                <stop offset="100%" stop-color="var(--teal)" stop-opacity="0"></stop>
                             </linearGradient>
                             <linearGradient id="area-navy" x1="0" x2="0" y1="0" y2="1">
-                                <stop offset="0%" stop-color="#101b33" stop-opacity=".12"></stop>
-                                <stop offset="100%" stop-color="#101b33" stop-opacity="0"></stop>
+                                <stop offset="0%" stop-color="var(--navy)" stop-opacity=".12"></stop>
+                                <stop offset="100%" stop-color="var(--navy)" stop-opacity="0"></stop>
                             </linearGradient>
                         </defs>
                         @foreach ($chart['ticks'] as $tick)
@@ -263,23 +369,23 @@
                             @endif
                         @endforeach
                         @isset($chart['areas']['cv_analyses'])
-                            <path d="{{ $chart['areas']['cv_analyses'] }}" fill="url(#area-teal)"></path>
+                            <path class="chart-area" data-series="cv_analyses" d="{{ $chart['areas']['cv_analyses'] }}" fill="url(#area-teal)"></path>
                         @endisset
                         @isset($chart['areas']['generated_cvs'])
-                            <path d="{{ $chart['areas']['generated_cvs'] }}" fill="url(#area-navy)"></path>
+                            <path class="chart-area" data-series="generated_cvs" d="{{ $chart['areas']['generated_cvs'] }}" fill="url(#area-navy)"></path>
                         @endisset
                         @isset($chart['lines']['job_matches'])
-                            <path d="{{ $chart['lines']['job_matches'] }}" fill="none" stroke="#5b6b82" stroke-width="2" stroke-dasharray="4 4" stroke-linejoin="round"></path>
+                            <path class="chart-line chart-line-dashed" data-series="job_matches" d="{{ $chart['lines']['job_matches'] }}" fill="none" stroke="var(--slate)" stroke-width="2" stroke-dasharray="4 4" stroke-linejoin="round"></path>
                         @endisset
                         @isset($chart['lines']['generated_cvs'])
-                            <path d="{{ $chart['lines']['generated_cvs'] }}" fill="none" stroke="#101b33" stroke-width="2.25" stroke-linejoin="round"></path>
+                            <path class="chart-line" data-series="generated_cvs" d="{{ $chart['lines']['generated_cvs'] }}" fill="none" stroke="var(--navy)" stroke-width="2.25" stroke-linejoin="round"></path>
                         @endisset
                         @isset($chart['lines']['cv_analyses'])
-                            <path d="{{ $chart['lines']['cv_analyses'] }}" fill="none" stroke="#12b3a6" stroke-width="2.5" stroke-linejoin="round"></path>
+                            <path class="chart-line" data-series="cv_analyses" d="{{ $chart['lines']['cv_analyses'] }}" fill="none" stroke="var(--teal)" stroke-width="2.5" stroke-linejoin="round"></path>
                         @endisset
                         <line class="hover-line" x1="0" x2="0" y1="{{ $chart['plot']['top'] }}" y2="{{ $chart['plot']['bottom'] }}" visibility="hidden"></line>
                     </svg>
-                    <div class="chart-tooltip" hidden></div>
+                    <div class="chart-tooltip" role="status" aria-live="polite" hidden></div>
                     @if ($seriesTotal === 0)
                         <p class="card-note" style="margin: 0;">No activity {{ $rangeText }} yet.</p>
                     @endif
@@ -302,6 +408,42 @@
                     </div>
                 </div>
             </section>
+
+            {{-- Acquisition → Paid Funnel --}}
+            @if ($funnel !== [])
+                <section class="card card-flush" aria-labelledby="funnel-title">
+                    <div class="card-head">
+                        <div>
+                            <h2 id="funnel-title">@include('admin.partials.icon', ['name' => 'funnel'])Acquisition → Paid funnel</h2>
+                            <p>Step-to-step conversion across {{ $rangeText }}.</p>
+                        </div>
+                        <span class="card-meta">{{ $rangeLabels[$range] }}</span>
+                    </div>
+                    <div class="funnel-list">
+                        @foreach ($funnel as $i => $step)
+                            @php
+                                $stepValue = (int) ($step['value'] ?? 0);
+                                $stepWidth = $stepValue > 0 ? max(2, min(100, (float) ($step['width_pct'] ?? 0))) : 0;
+                                $stepRate = $step['step_rate'] ?? null;
+                            @endphp
+                            <div class="funnel-row">
+                                <div class="funnel-row-head">
+                                    <span class="funnel-step-label">{{ $step['label'] ?? '' }}</span>
+                                    <span class="funnel-step-meta">
+                                        <span class="funnel-step-value">{{ number_format($stepValue) }}</span>
+                                        @if ($stepRate !== null)
+                                            <span @class(['badge', 'badge-success' => $stepRate >= 25, 'badge-info' => $stepRate >= 10 && $stepRate < 25, 'badge-neutral' => $stepRate < 10])>{{ number_format((float) $stepRate, 1) }}%</span>
+                                        @endif
+                                    </span>
+                                </div>
+                                <div class="bar-track" aria-hidden="true">
+                                    <span @class(['bar-fill', 'navy' => $i === 1, 'slate' => $i === 2, 'ok' => $i >= 3]) style="width: {{ $stepWidth }}%"></span>
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+                </section>
+            @endif
 
             {{-- Recent failures --}}
             <section class="card card-flush" aria-labelledby="failures-title">
@@ -351,6 +493,12 @@
                 @if (! ($ai['available'] ?? false))
                     <p class="card-note unavailable">AI call logs are unavailable.</p>
                 @else
+                    @php
+                        $cacheHits = (int) ($ai['cache_hits'] ?? 0);
+                        $cacheRate = ($ai['calls'] ?? 0) > 0 ? round($cacheHits / $ai['calls'] * 100, 1) : null;
+                        $inputTokens = (int) ($ai['input_tokens'] ?? 0);
+                        $outputTokens = (int) ($ai['output_tokens'] ?? 0);
+                    @endphp
                     <div class="stat-grid">
                         <div class="stat"><span>Total calls</span><strong>{{ AdminCharts::compact($ai['calls']) }}</strong></div>
                         <div class="stat" title="Failed analyses, generated CVs and job matches out of all finished ones">
@@ -364,6 +512,16 @@
                         @else
                             <div class="stat"><span>Avg latency</span><strong>{{ AdminCharts::duration($ai['avg_ms']) }}</strong></div>
                         @endif
+                        <div class="stat">
+                            <span>Cache hit rate</span>
+                            <strong @class(['teal' => $cacheRate !== null && $cacheRate >= 20])>{{ $cacheRate === null ? '–' : number_format($cacheRate, 1).'%' }}</strong>
+                            <small>{{ AdminCharts::compact($cacheHits) }} hits</small>
+                        </div>
+                        <div class="stat" title="Input / Output tokens in {{ $rangeText }}">
+                            <span>Tokens (in / out)</span>
+                            <strong>{{ AdminCharts::compact($inputTokens) }}</strong>
+                            <small>out {{ AdminCharts::compact($outputTokens) }}</small>
+                        </div>
                     </div>
                     @if ($ai['providers'] !== [])
                         <div class="providers">
@@ -371,7 +529,10 @@
                                 <div>
                                     <div class="provider-row-head"><span>{{ ucfirst($provider['provider']) }}{{ $provider['models'] !== '' ? ' ('.$provider['models'].')' : '' }}</span><span class="num">{{ number_format($provider['share'], 0) }}%</span></div>
                                     <div class="bar-track"><span @class(['bar-fill', 'navy' => $i === 1, 'slate' => $i === 2, 'amber' => $i > 2]) style="width: {{ max(1, $provider['share']) }}%"></span></div>
-                                    <div class="provider-row-meta"><span>{{ AdminCharts::compact($provider['calls']) }} calls</span><span>avg {{ AdminCharts::duration($provider['avg_ms']) }}</span></div>
+                                    <div class="provider-row-meta">
+                                        <span>{{ AdminCharts::compact($provider['calls']) }} calls</span>
+                                        <span>avg {{ AdminCharts::duration($provider['avg_ms']) }} · p95 {{ AdminCharts::duration($provider['p95_ms'] ?? null) }}</span>
+                                    </div>
                                 </div>
                             @endforeach
                         </div>
@@ -379,6 +540,76 @@
                         <p class="card-note" style="margin-top: 14px;">No AI calls {{ $rangeText }}.</p>
                     @endif
                     <p class="card-note">Failure rate counts failed analyses, CVs and job matches; ai_call_logs records successful calls only{{ $ai['cost'] === null ? ' and has no cost column' : '' }}.</p>
+                @endif
+            </section>
+
+            {{-- Jobs & Gemini Pipeline --}}
+            <section class="card card-flush" aria-labelledby="jobs-pipeline-title">
+                <div class="card-head">
+                    <h2 id="jobs-pipeline-title">@include('admin.partials.icon', ['name' => 'briefcase'])Jobs &amp; Gemini pipeline</h2>
+                    @if (Route::has('admin.jobs.index'))
+                        <a class="card-meta button-link" href="{{ route('admin.jobs.index') }}">Jobs ›</a>
+                    @endif
+                </div>
+                @if ($jobsPipeline['available'] ?? false)
+                    @php
+                        $budgetUsed = (int) ($jobsPipeline['daily_budget_used'] ?? 0);
+                        $budgetLimit = max(0, (int) ($jobsPipeline['daily_budget_limit'] ?? 0));
+                        $budgetPct = $budgetLimit > 0 ? min(100, round($budgetUsed / $budgetLimit * 100, 1)) : 0;
+                        $generalShare = $jobsPipeline['general_share'] ?? null;
+                    @endphp
+                    <div class="stat-grid">
+                        <div class="stat">
+                            <span>Active jobs</span>
+                            <strong>{{ number_format((int) ($jobsPipeline['active_published'] ?? 0)) }}</strong>
+                        </div>
+                        <div class="stat">
+                            <span>Imported ({{ $rangeLabels[$range] }})</span>
+                            <strong>{{ number_format((int) ($jobsPipeline['imported_in_range'] ?? 0)) }}</strong>
+                        </div>
+                        <div class="stat">
+                            <span>Gemini enriched</span>
+                            <strong data-live-metric="jobs_enriched_in_range">{{ number_format((int) ($jobsPipeline['gemini_enriched_in_range'] ?? 0)) }}</strong>
+                            <small>{{ number_format((int) ($jobsPipeline['gemini_enriched_total'] ?? 0)) }} all-time</small>
+                        </div>
+                        <div class="stat">
+                            <span>Rejected non-jobs</span>
+                            <strong>{{ number_format((int) ($jobsPipeline['gemini_rejected_total'] ?? 0)) }}</strong>
+                        </div>
+                    </div>
+
+                    <div class="jobs-budget">
+                        @if ($generalShare !== null)
+                            <div class="jobs-share-row">
+                                <span>General / uncategorized</span>
+                                <span @class(['badge', 'badge-warning' => $generalShare >= 25, 'badge-success' => $generalShare < 25])>{{ number_format((float) $generalShare, 1) }}%</span>
+                            </div>
+                        @endif
+                        <div>
+                            <div class="provider-row-head">
+                                <span>Daily Gemini budget</span>
+                                <span class="num mono">{{ number_format($budgetUsed) }} / {{ number_format($budgetLimit) }}</span>
+                            </div>
+                            <div class="bar-track" aria-hidden="true">
+                                <span @class(['bar-fill', 'danger' => $budgetPct >= 95, 'amber' => $budgetPct >= 80 && $budgetPct < 95]) style="width: {{ $budgetUsed > 0 ? max(2, $budgetPct) : 0 }}%"></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="jobs-pipeline-foot">
+                        <span>{{ $budgetLimit > 0 ? number_format($budgetPct, 0).'% of daily budget used' : 'No daily cap configured' }}</span>
+                        @if (Route::has('admin.jobs.enrich-gemini'))
+                            <form method="POST" action="{{ route('admin.jobs.enrich-gemini') }}" data-loading-form>
+                                @csrf
+                                <button class="button button-teal button-sm" type="submit" data-loading-button>
+                                    @include('admin.partials.icon', ['name' => 'sparkles', 'class' => 'icon-sm'])
+                                    <span data-loading-label>Enrich jobs now</span>
+                                </button>
+                            </form>
+                        @endif
+                    </div>
+                @else
+                    <p class="card-note unavailable">Jobs pipeline metrics are unavailable.</p>
                 @endif
             </section>
 
@@ -393,9 +624,9 @@
                     @endif
                 </div>
                 <div class="queue-stats">
-                    <div @class(['stat stat-center', 'stat-warn' => ($queue['pending'] ?? 0) > 0])><span>Pending</span><strong>{{ $queue['available'] ? number_format($queue['pending']) : '–' }}</strong></div>
+                    <div @class(['stat stat-center', 'stat-warn' => ($queue['pending'] ?? 0) > 0])><span>Pending</span><strong data-live-metric="queue_pending">{{ $queue['available'] ? number_format($queue['pending']) : '–' }}</strong></div>
                     <div class="stat stat-center"><span>Oldest job</span><strong>{{ $queue['available'] ? AdminCharts::age($queue['oldest_age_seconds']) : '–' }}</strong><small>max {{ (int) config('health.queue.max_age_seconds', 120) }}s</small></div>
-                    <div @class(['stat stat-center', 'stat-bad' => ($queue['failed'] ?? 0) > 0])><span>Failed</span><strong>{{ $queue['failed'] === null ? '–' : number_format($queue['failed']) }}</strong></div>
+                    <div @class(['stat stat-center', 'stat-bad' => ($queue['failed'] ?? 0) > 0])><span>Failed</span><strong data-live-metric="queue_failed">{{ $queue['failed'] === null ? '–' : number_format($queue['failed']) }}</strong></div>
                 </div>
                 <div class="queue-foot">
                     <span>

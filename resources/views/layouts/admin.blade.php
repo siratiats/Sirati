@@ -18,6 +18,10 @@
     <script>
         (() => {
             const body = document.body;
+            const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const numFmt = new Intl.NumberFormat('en-US');
+
+            // Mobile sidebar drawer toggle
             const toggle = document.querySelector('[data-admin-menu-toggle]');
             const setMenu = (open) => {
                 body.classList.toggle('admin-menu-open', open);
@@ -26,6 +30,40 @@
             toggle?.addEventListener('click', () => setMenu(!body.classList.contains('admin-menu-open')));
             document.querySelectorAll('[data-admin-menu-close], .admin-nav a').forEach((el) => el.addEventListener('click', () => setMenu(false)));
             document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setMenu(false); });
+
+            // Toast choreography with pause-on-hover/focus and smooth exit
+            const scheduleToastDismiss = (toast, duration = 6000) => {
+                let remaining = duration;
+                let startedAt = Date.now();
+                let timer = null;
+                let hovered = false;
+                let focused = false;
+                const dismiss = () => {
+                    if (!toast.isConnected) return;
+                    if (reducedMotion) {
+                        toast.remove();
+                        return;
+                    }
+                    toast.classList.add('toast-leaving');
+                    setTimeout(() => toast.remove(), 230);
+                };
+                const start = () => {
+                    if (timer || hovered || focused) return;
+                    startedAt = Date.now();
+                    timer = setTimeout(dismiss, Math.max(250, remaining));
+                };
+                const pause = () => {
+                    if (!timer) return;
+                    clearTimeout(timer);
+                    timer = null;
+                    remaining -= Date.now() - startedAt;
+                };
+                toast.addEventListener('mouseenter', () => { hovered = true; pause(); });
+                toast.addEventListener('mouseleave', () => { hovered = false; start(); });
+                toast.addEventListener('focusin', () => { focused = true; pause(); });
+                toast.addEventListener('focusout', () => { focused = false; start(); });
+                start();
+            };
 
             window.adminToast = (message, type = 'success') => {
                 let stack = document.querySelector('.toast-stack');
@@ -41,10 +79,11 @@
                 text.textContent = message;
                 toast.appendChild(text);
                 stack.appendChild(toast);
-                setTimeout(() => toast.remove(), 6000);
+                scheduleToastDismiss(toast, 6000);
             };
-            document.querySelectorAll('[data-toast]').forEach((toast) => setTimeout(() => toast.remove(), 6000));
+            document.querySelectorAll('[data-toast]').forEach((toast) => scheduleToastDismiss(toast, 6000));
 
+            // Loading forms
             document.querySelectorAll('[data-loading-form]').forEach((form) => {
                 form.addEventListener('submit', () => {
                     const button = form.querySelector('[data-loading-button]');
@@ -62,6 +101,7 @@
                 });
             });
 
+            // AJAX drawer forms
             document.querySelectorAll('[data-ajax-form]').forEach((form) => form.addEventListener('submit', async (event) => {
                 event.preventDefault();
                 const button = form.querySelector('button[type="submit"]');
@@ -90,43 +130,201 @@
                 }
             }));
 
+            // Bulk check-all
             document.querySelectorAll('[data-check-all]').forEach((checkbox) => {
                 checkbox.addEventListener('change', () => {
                     document.querySelectorAll(checkbox.dataset.checkAll).forEach((item) => { item.checked = checkbox.checked; });
                 });
             });
 
-            document.querySelectorAll('[data-confirm]').forEach((form) => {
-                form.addEventListener('submit', (event) => {
-                    if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+            // Custom confirmation dialog replacing native window.confirm()
+            const confirmDialog = document.getElementById('admin-confirm-dialog');
+            const confirmMessage = document.getElementById('admin-confirm-message');
+            const confirmAccept = confirmDialog?.querySelector('[data-confirm-accept]');
+            const confirmCancel = confirmDialog?.querySelector('.confirm-dialog-actions [data-confirm-cancel]');
+            let pendingConfirmForm = null;
+            let pendingConfirmSubmitter = null;
+
+            const closeConfirmDialog = () => {
+                pendingConfirmForm = null;
+                pendingConfirmSubmitter = null;
+                if (confirmDialog?.open) confirmDialog.close();
+            };
+
+            confirmDialog?.querySelectorAll('[data-confirm-cancel]').forEach((btn) => {
+                btn.addEventListener('click', closeConfirmDialog);
+            });
+            confirmDialog?.addEventListener('click', (event) => {
+                if (event.target === confirmDialog) closeConfirmDialog();
+            });
+            confirmDialog?.addEventListener('cancel', () => {
+                pendingConfirmForm = null;
+                pendingConfirmSubmitter = null;
+            });
+            confirmAccept?.addEventListener('click', () => {
+                const form = pendingConfirmForm;
+                const submitter = pendingConfirmSubmitter;
+                closeConfirmDialog();
+                if (!form) return;
+                form.dataset.confirmBypass = '1';
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit(submitter instanceof HTMLElement ? submitter : undefined);
+                } else {
+                    form.submit();
+                }
+            });
+
+            document.addEventListener('submit', (event) => {
+                const form = event.target;
+                if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+                if (form.dataset.confirmBypass === '1') {
+                    delete form.dataset.confirmBypass;
+                    return;
+                }
+                if (confirmDialog && typeof confirmDialog.showModal === 'function' && confirmMessage) {
+                    event.preventDefault();
+                    pendingConfirmForm = form;
+                    pendingConfirmSubmitter = event.submitter || null;
+                    confirmMessage.textContent = form.dataset.confirm;
+                    confirmDialog.showModal();
+                    // Focus Cancel by default so an accidental Enter never triggers a destructive action.
+                    confirmCancel?.focus();
+                    return;
+                }
+                if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+            });
+
+            // Segmented control sliding pill
+            document.querySelectorAll('.segmented').forEach((nav) => {
+                const items = Array.from(nav.querySelectorAll('a, button'));
+                if (!items.length) return;
+                const indicator = document.createElement('span');
+                indicator.className = 'segmented-indicator';
+                indicator.setAttribute('aria-hidden', 'true');
+                nav.prepend(indicator);
+
+                const moveTo = (el, instant = false) => {
+                    if (!el || el.offsetWidth === 0) return;
+                    if (instant || reducedMotion) indicator.style.transition = 'none';
+                    indicator.style.width = `${el.offsetWidth}px`;
+                    indicator.style.transform = `translateX(${el.offsetLeft}px)`;
+                    if (instant && !reducedMotion) {
+                        indicator.getBoundingClientRect();
+                        indicator.style.transition = '';
+                    }
+                };
+                const activeEl = () => nav.querySelector('[aria-current="true"], [aria-pressed="true"]') || items[0];
+                const syncIndicator = () => {
+                    const current = activeEl();
+                    if (!current || current.offsetWidth === 0) return;
+                    nav.classList.add('segmented-ready');
+                    moveTo(current, true);
+                };
+                syncIndicator();
+                document.fonts?.ready?.then(syncIndicator);
+                if (typeof ResizeObserver === 'function') {
+                    new ResizeObserver(syncIndicator).observe(nav);
+                } else {
+                    window.addEventListener('resize', syncIndicator);
+                }
+
+                items.forEach((item) => {
+                    item.addEventListener('click', () => moveTo(item));
                 });
             });
 
-            // Activity chart hover: reads the per-bucket values from data attributes.
+            // Main chart line draw-in (uniform viewBox; sparklines use CSS clip-path reveal)
+            if (!reducedMotion) {
+                document.querySelectorAll('.chart-line:not(.chart-line-dashed)').forEach((path) => {
+                    if (typeof path.getTotalLength !== 'function') return;
+                    const length = Math.ceil(path.getTotalLength());
+                    if (length > 0) {
+                        path.style.setProperty('--path-length', String(length));
+                        path.classList.add('is-drawn');
+                    }
+                });
+            }
+
+            // KPI count-up (400ms ease-out cubic, skipped when reduced-motion)
+            if (!reducedMotion) {
+                document.querySelectorAll('[data-countup]').forEach((el) => {
+                    const target = Number.parseInt(el.dataset.countup || '', 10);
+                    if (!Number.isFinite(target) || target <= 0) return;
+                    const duration = 400;
+                    const startTime = performance.now();
+                    const step = (now) => {
+                        const t = Math.min(1, (now - startTime) / duration);
+                        const eased = 1 - Math.pow(1 - t, 3);
+                        el.textContent = numFmt.format(Math.round(target * eased));
+                        if (t < 1) requestAnimationFrame(step);
+                    };
+                    requestAnimationFrame(step);
+                });
+            }
+
+            // Activity chart: interactive legend toggles + mouse & keyboard tooltip
             document.querySelectorAll('[data-chart]').forEach((wrap) => {
                 const svg = wrap.querySelector('svg');
                 const tip = wrap.querySelector('.chart-tooltip');
                 const line = wrap.querySelector('.hover-line');
                 const points = JSON.parse(wrap.dataset.chart || '[]');
                 if (!svg || !tip || !points.length) return;
-                const hide = () => { tip.hidden = true; line?.setAttribute('visibility', 'hidden'); };
-                svg.addEventListener('mouseleave', hide);
-                svg.addEventListener('mousemove', (event) => {
+
+                const card = wrap.closest('.card') || wrap.parentElement;
+                const hiddenSeries = new Set();
+
+                const toggleButtons = Array.from(card?.querySelectorAll('[data-series-toggle]') || []);
+                toggleButtons.forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        const key = btn.dataset.seriesToggle;
+                        if (!key) return;
+                        const nextVisible = btn.getAttribute('aria-pressed') !== 'true';
+                        // Keep at least one series visible so the chart is never left blank.
+                        if (!nextVisible && hiddenSeries.size >= toggleButtons.length - 1) return;
+                        btn.setAttribute('aria-pressed', nextVisible ? 'true' : 'false');
+                        btn.classList.toggle('chip-active', nextVisible);
+                        if (nextVisible) {
+                            hiddenSeries.delete(key);
+                        } else {
+                            hiddenSeries.add(key);
+                        }
+                        svg.querySelectorAll(`[data-series="${CSS.escape(key)}"]`).forEach((path) => {
+                            path.classList.toggle('is-series-hidden', !nextVisible);
+                        });
+                    });
+                });
+
+                let activeIndex = -1;
+                const hide = () => {
+                    activeIndex = -1;
+                    tip.hidden = true;
+                    line?.setAttribute('visibility', 'hidden');
+                };
+
+                const showAt = (index) => {
+                    const clamped = Math.max(0, Math.min(points.length - 1, index));
+                    activeIndex = clamped;
+                    const nearest = points[clamped];
                     const box = svg.getBoundingClientRect();
-                    const viewWidth = svg.viewBox.baseVal.width;
-                    const x = (event.clientX - box.left) / box.width * viewWidth;
-                    let nearest = points[0];
-                    points.forEach((p) => { if (Math.abs(p.x - x) < Math.abs(nearest.x - x)) nearest = p; });
-                    line?.setAttribute('x1', nearest.x);
-                    line?.setAttribute('x2', nearest.x);
-                    line?.setAttribute('visibility', 'visible');
+                    const viewWidth = svg.viewBox.baseVal.width || 680;
+
+                    if (line) {
+                        line.style.transform = `translateX(${nearest.x}px)`;
+                        line.setAttribute('visibility', 'visible');
+                    }
+
                     tip.replaceChildren();
                     const title = document.createElement('strong');
                     title.textContent = nearest.label;
                     tip.appendChild(title);
-                    nearest.rows.forEach(([name, value], index) => {
+
+                    nearest.rows.forEach((entry, idx) => {
+                        const name = entry[0];
+                        const value = entry[1];
+                        const key = entry[2] || null;
+                        if (key && hiddenSeries.has(key)) return;
                         const row = document.createElement('div');
-                        if (index === 0) row.className = 't-teal';
+                        if (idx === 0) row.className = 't-teal';
                         const a = document.createElement('span');
                         a.textContent = name;
                         const b = document.createElement('span');
@@ -134,12 +332,123 @@
                         row.append(a, b);
                         tip.appendChild(row);
                     });
+
                     tip.hidden = false;
                     const left = (nearest.x / viewWidth) * box.width + (wrap.clientWidth - box.width) / 2;
                     tip.style.left = Math.min(Math.max(8, left - tip.offsetWidth - 12), wrap.clientWidth - tip.offsetWidth - 8) + 'px';
                     tip.style.top = '24px';
+                };
+
+                svg.addEventListener('mouseleave', hide);
+                svg.addEventListener('mousemove', (event) => {
+                    const box = svg.getBoundingClientRect();
+                    if (!box.width) return;
+                    const viewWidth = svg.viewBox.baseVal.width || 680;
+                    const x = (event.clientX - box.left) / box.width * viewWidth;
+                    let nearestIdx = 0;
+                    points.forEach((p, idx) => {
+                        if (Math.abs(p.x - x) < Math.abs(points[nearestIdx].x - x)) nearestIdx = idx;
+                    });
+                    showAt(nearestIdx);
                 });
+
+                wrap.addEventListener('keydown', (event) => {
+                    if (event.key === 'ArrowRight') {
+                        event.preventDefault();
+                        showAt(activeIndex < 0 ? 0 : activeIndex + 1);
+                    } else if (event.key === 'ArrowLeft') {
+                        event.preventDefault();
+                        showAt(activeIndex < 0 ? points.length - 1 : activeIndex - 1);
+                    } else if (event.key === 'Home') {
+                        event.preventDefault();
+                        showAt(0);
+                    } else if (event.key === 'End') {
+                        event.preventDefault();
+                        showAt(points.length - 1);
+                    } else if (event.key === 'Escape') {
+                        hide();
+                    }
+                });
+                wrap.addEventListener('blur', hide);
             });
+
+            // Live 60s JSON metrics poll on Overview (paused when tab is hidden)
+            const liveUpdatedEl = document.querySelector('[data-live-metrics-url]');
+            if (liveUpdatedEl) {
+                const liveUrl = liveUpdatedEl.dataset.liveMetricsUrl;
+                let inFlight = false;
+                let pollTimer = null;
+
+                const formatMetric = (el, rawValue) => {
+                    if (rawValue === null || rawValue === undefined) return '–';
+                    if (el.dataset.liveFormat === 'percent' && typeof rawValue === 'number') {
+                        return `${rawValue.toFixed(2)}%`;
+                    }
+                    return typeof rawValue === 'number' ? numFmt.format(rawValue) : String(rawValue);
+                };
+
+                const pollMetrics = async () => {
+                    if (!liveUrl || document.hidden || inFlight) return;
+                    inFlight = true;
+                    try {
+                        const response = await fetch(liveUrl, {
+                            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                        });
+                        const contentType = response.headers.get('content-type') || '';
+                        if (response.redirected || response.status === 401 || response.status === 403 || !contentType.includes('application/json')) {
+                            liveUpdatedEl.textContent = 'Live updates paused';
+                            if (pollTimer) clearInterval(pollTimer);
+                            return;
+                        }
+                        if (!response.ok) return;
+                        const payload = await response.json();
+                        if (payload.updated_ago) {
+                            liveUpdatedEl.textContent = `Updated ${payload.updated_ago} ago`;
+                        }
+                        const metrics = payload.metrics || {};
+                        Object.entries(metrics).forEach(([key, rawValue]) => {
+                            document.querySelectorAll(`[data-live-metric="${CSS.escape(key)}"]`).forEach((el) => {
+                                const formatted = formatMetric(el, rawValue);
+                                const changed = el.textContent.trim() !== formatted;
+                                if (changed) {
+                                    el.textContent = formatted;
+                                    if (!reducedMotion) {
+                                        const container = el.closest('.kpi, .stat');
+                                        if (container) {
+                                            container.classList.remove('kpi-flash');
+                                            container.getBoundingClientRect();
+                                            container.classList.add('kpi-flash');
+                                            setTimeout(() => container.classList.remove('kpi-flash'), 900);
+                                        }
+                                    }
+                                }
+                                // Keep queue severity styles in sync with live counts
+                                const stat = el.closest('.stat');
+                                if (stat && key === 'queue_pending') {
+                                    stat.classList.toggle('stat-warn', Number(rawValue || 0) > 0);
+                                }
+                                if (stat && key === 'queue_failed') {
+                                    stat.classList.toggle('stat-bad', Number(rawValue || 0) > 0);
+                                }
+                            });
+                            if (key === 'paid_conversion_rate' && typeof rawValue === 'number') {
+                                const clamped = Math.min(100, Math.max(0, rawValue));
+                                document.querySelectorAll('[data-live-bar="paid_conversion_rate"]').forEach((bar) => {
+                                    bar.style.width = `${clamped}%`;
+                                });
+                            }
+                        });
+                    } catch (_) {
+                        // Silent fail on transient network error; next tick retries.
+                    } finally {
+                        inFlight = false;
+                    }
+                };
+                pollTimer = setInterval(pollMetrics, 60000);
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden) pollMetrics();
+                });
+            }
         })();
     </script>
     @stack('admin_scripts')

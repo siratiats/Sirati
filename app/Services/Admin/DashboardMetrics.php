@@ -185,14 +185,21 @@ class DashboardMetrics
     {
         $window = $this->window($range, $now, $customFrom, $customTo);
 
+        $kpis = $this->attempt(fn () => $this->kpis($window), []);
+        $appDownloads = $this->attempt(fn () => $this->appDownloads($window), ['available' => false]);
+        $siteVisits = $this->attempt(fn () => $this->siteVisits($window), ['available' => false]);
+        $paidVsUsers = $this->attempt(fn () => $this->paidVsUsers($window), ['available' => false]);
+
         return [
             'window' => $window,
             'generated_at' => $window['end']->copy(),
-            'kpis' => $this->attempt(fn () => $this->kpis($window), []),
-            'app_downloads' => $this->attempt(fn () => $this->appDownloads($window), ['available' => false]),
-            'site_visits' => $this->attempt(fn () => $this->siteVisits($window), ['available' => false]),
+            'kpis' => $kpis,
+            'app_downloads' => $appDownloads,
+            'site_visits' => $siteVisits,
             'education_waitlist' => $this->attempt(fn () => $this->educationWaitlist($window), ['available' => false]),
-            'paid_vs_users' => $this->attempt(fn () => $this->paidVsUsers($window), ['available' => false]),
+            'paid_vs_users' => $paidVsUsers,
+            'jobs_pipeline' => $this->attempt(fn () => $this->jobsPipeline($window), ['available' => false]),
+            'funnel' => $this->attempt(fn () => $this->conversionFunnel($kpis, $siteVisits, $appDownloads, $paidVsUsers), []),
             'activity' => $this->attempt(fn () => $this->activity($window), ['labels' => [], 'series' => []]),
             'pipeline' => $this->attempt(fn () => $this->pipelineSummary($window['start'], $window['end']), ['completed' => 0, 'failed' => 0, 'failure_rate' => null, 'available' => false]),
             'landing_leads' => $this->attempt(fn () => $this->countBetween('landing_leads', $window['start'], $window['end']), null),
@@ -445,6 +452,117 @@ class DashboardMetrics
             'new_users_in_range' => $newUsersInRange,
             'range_conversion_rate' => $newUsersInRange > 0 ? round($payingUsersInRange / $newUsersInRange * 100, 2) : null,
         ];
+    }
+
+    /**
+     * Jobs aggregation & Gemini enrichment pipeline health metrics.
+     */
+    public function jobsPipeline(array $window): array
+    {
+        if (! $this->tableExists('job_news')) {
+            return ['available' => false];
+        }
+
+        $today = now()->toDateString();
+
+        $importedInRange = (int) DB::table('job_news')
+            ->where('created_at', '>=', $window['start'])
+            ->where('created_at', '<=', $window['end'])
+            ->count();
+
+        $activePublishedQuery = fn () => DB::table('job_news')
+            ->where('is_published', true)
+            ->where(fn (Builder $q) => $q->whereNull('valid_until')->orWhereDate('valid_until', '>=', $today));
+
+        $activePublished = (int) $activePublishedQuery()->count();
+
+        $hasEnrichedCol = Schema::hasColumn('job_news', 'ai_enriched_at');
+
+        $geminiEnrichedInRange = $hasEnrichedCol
+            ? (int) DB::table('job_news')
+                ->whereNotNull('ai_enriched_at')
+                ->where('ai_enriched_at', '>=', $window['start'])
+                ->where('ai_enriched_at', '<=', $window['end'])
+                ->count()
+            : 0;
+
+        $geminiEnrichedTotal = $hasEnrichedCol
+            ? (int) DB::table('job_news')
+                ->whereNotNull('ai_enriched_at')
+                ->count()
+            : 0;
+
+        $geminiRejectedTotal = $hasEnrichedCol
+            ? (int) DB::table('job_news')
+                ->whereNotNull('ai_enriched_at')
+                ->where('is_published', false)
+                ->count()
+            : 0;
+
+        $activeGeneral = $activePublished > 0
+            ? (int) $activePublishedQuery()
+                ->where(fn (Builder $q) => $q->whereNull('category')->orWhere('category', 'general'))
+                ->count()
+            : 0;
+
+        $generalShare = $activePublished > 0
+            ? round($activeGeneral / $activePublished * 100, 1)
+            : null;
+
+        return [
+            'available' => true,
+            'imported_in_range' => $importedInRange,
+            'active_published' => $activePublished,
+            'gemini_enriched_in_range' => $geminiEnrichedInRange,
+            'gemini_enriched_total' => $geminiEnrichedTotal,
+            'gemini_rejected_total' => $geminiRejectedTotal,
+            'general_share' => $generalShare,
+            'daily_budget_used' => (int) Cache::get('gemini_jobs:daily:'.$today, 0),
+            'daily_budget_limit' => (int) config('gemini_jobs.daily_limit', 250),
+        ];
+    }
+
+    /**
+     * Ordered acquisition-to-paid conversion funnel derived from already-computed sections.
+     *
+     * @return list<array{key: string, label: string, value: int, step_rate: ?float, width_pct: float}>
+     */
+    public function conversionFunnel(array $kpis, array $siteVisits, array $appDownloads, array $paidVsUsers): array
+    {
+        $rawSteps = [
+            ['key' => 'visits', 'label' => 'Website visits', 'value' => (int) ($siteVisits['total'] ?? 0)],
+            ['key' => 'downloads', 'label' => 'App downloads', 'value' => (int) ($appDownloads['total'] ?? 0)],
+            ['key' => 'new_users', 'label' => 'New users', 'value' => (int) ($kpis['new_users']['value'] ?? 0)],
+            ['key' => 'active_users', 'label' => 'Active users', 'value' => (int) ($kpis['active_users']['value'] ?? 0)],
+            ['key' => 'paying_users', 'label' => 'Paying users', 'value' => (int) ($paidVsUsers['paying_users_in_range'] ?? 0)],
+        ];
+
+        $maxValue = max(array_column($rawSteps, 'value'));
+
+        $steps = [];
+        $previousValue = null;
+
+        foreach ($rawSteps as $index => $step) {
+            $value = $step['value'];
+            $stepRate = ($index > 0 && $previousValue !== null && $previousValue > 0)
+                ? min(100.0, round($value / $previousValue * 100, 1))
+                : null;
+            $widthPct = $maxValue > 0
+                ? round($value / $maxValue * 100, 1)
+                : 0.0;
+
+            $steps[] = [
+                'key' => $step['key'],
+                'label' => $step['label'],
+                'value' => $value,
+                'step_rate' => $stepRate,
+                'width_pct' => $widthPct,
+            ];
+
+            $previousValue = $value;
+        }
+
+        return $steps;
     }
 
     public function premiumUsers(Carbon $at): ?int

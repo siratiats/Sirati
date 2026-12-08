@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\AuthorizesAdmin;
+use App\Jobs\EnrichJobNewsWithGeminiJob;
 use App\Jobs\SendBulkNotificationJob;
 use App\Models\CvAnalysis;
 use App\Models\CvTemplate;
@@ -19,6 +20,7 @@ use App\Models\User;
 use App\Models\UserFcmToken;
 use App\Services\Admin\DashboardMetrics;
 use App\Services\AtsScoringService;
+use App\Services\Jobs\GeminiJobEnricherService;
 use App\Services\JobsGoogleSheetSyncService;
 use App\Services\JobsImportService;
 use Illuminate\Http\JsonResponse;
@@ -26,6 +28,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -61,6 +64,98 @@ class AdminController extends Controller
         ]);
     }
 
+    public function metricsJson(Request $request, DashboardMetrics $metrics): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+
+        $rawRange = $request->query('range');
+        $rawFrom = $request->query('from');
+        $rawTo = $request->query('to');
+        $range = DashboardMetrics::normalizeRange(is_string($rawRange) ? $rawRange : null);
+        $from = DashboardMetrics::normalizeDate(is_string($rawFrom) ? $rawFrom : null);
+        $to = DashboardMetrics::normalizeDate(is_string($rawTo) ? $rawTo : null);
+
+        if ($request->boolean('refresh')) {
+            Cache::forget(DashboardMetrics::cacheKey($range, $from, $to));
+        }
+
+        $overview = $metrics->overview($range, $from, $to);
+
+        return response()->json([
+            'range' => $range,
+            'generated_at' => $overview['generated_at']->toISOString(),
+            'updated_ago' => $overview['generated_at']->locale('en')->diffForHumans(null, true, true),
+            'metrics' => [
+                'active_users' => $overview['kpis']['active_users']['value'] ?? null,
+                'new_users' => $overview['kpis']['new_users']['value'] ?? null,
+                'cv_analyses' => $overview['kpis']['cv_analyses']['value'] ?? null,
+                'generated_cvs' => $overview['kpis']['generated_cvs']['value'] ?? null,
+                'job_matches' => $overview['kpis']['job_matches']['value'] ?? null,
+                'premium_users' => $overview['kpis']['premium_users']['value'] ?? null,
+                'app_downloads' => $overview['app_downloads']['total'] ?? null,
+                'site_visits' => $overview['site_visits']['total'] ?? null,
+                'paid_users' => $overview['paid_vs_users']['paid_users'] ?? null,
+                'paid_total_users' => $overview['paid_vs_users']['total_users'] ?? null,
+                'paid_conversion_rate' => $overview['paid_vs_users']['conversion_rate'] ?? null,
+                'education_waitlist' => $overview['education_waitlist']['in_range'] ?? null,
+                'jobs_enriched_in_range' => $overview['jobs_pipeline']['gemini_enriched_in_range'] ?? null,
+                'queue_pending' => $overview['queue']['pending'] ?? null,
+                'queue_failed' => $overview['queue']['failed'] ?? null,
+            ],
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function enrichJobsWithGemini(Request $request)
+    {
+        $this->authorizeAdmin($request);
+
+        if (! Schema::hasColumn('job_news', 'ai_enriched_at')) {
+            return redirect()->back()->with('error', 'Gemini enrichment schema is not ready yet.');
+        }
+
+        $enricher = app(GeminiJobEnricherService::class);
+        if (! $enricher->isConfigured()) {
+            return redirect()->back()->with('error', 'Gemini job enrichment is not configured.');
+        }
+
+        $batchCap = min(15, $enricher->remainingDailyBudget());
+        if ($batchCap === 0) {
+            return redirect()->back()->with('error', 'Gemini daily enrichment budget has been reached.');
+        }
+
+        // Stream newest-first up to 500 unenriched rows so clean ATS feeds
+        // (which shouldEnrich() skips) cannot starve older messy/Telegram rows.
+        $jobs = JobNews::query()
+            ->where('is_published', true)
+            ->whereNull('ai_enriched_at')
+            ->latest('published_at')
+            ->latest('id')
+            ->limit(500)
+            ->cursor();
+
+        $count = 0;
+        foreach ($jobs as $job) {
+            if ($count >= $batchCap) {
+                break;
+            }
+            if (! $enricher->shouldEnrich($job)) {
+                continue;
+            }
+            // Fast-path dedup alongside ShouldBeUnique on the job itself.
+            if (! Cache::add("gemini_jobs:queued:{$job->id}", 1, 300)) {
+                continue;
+            }
+            EnrichJobNewsWithGeminiJob::dispatch($job->id);
+            $count++;
+        }
+
+        foreach (['today', '7d', '30d'] as $range) {
+            Cache::forget(DashboardMetrics::cacheKey($range));
+        }
+
+        return redirect()->back()->with('status', "Queued {$count} job(s) for Gemini enrichment.");
+    }
+
     public function educationWaitlist(Request $request)
     {
         $this->authorizeAdmin($request);
@@ -81,9 +176,22 @@ class AdminController extends Controller
             ->groupBy('platform')
             ->pluck('aggregate', 'platform');
 
+        $topRegions = EducationWaitlistEntry::query()
+            ->selectRaw('region, count(*) as total')
+            ->whereNotNull('region')
+            ->where('region', '!=', '')
+            ->groupBy('region')
+            ->orderByDesc('total')
+            ->limit(6)
+            ->get()
+            ->each(function ($row): void {
+                $row->total = (int) $row->total;
+            });
+
         return view('admin.education-waitlist', [
             'entries' => $entries,
             'filters' => $filters,
+            'topRegions' => $topRegions,
             'summary' => [
                 'total' => (int) $platformTotals->sum(),
                 'ios' => (int) ($platformTotals['ios'] ?? 0),

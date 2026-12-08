@@ -41,6 +41,44 @@
         </article>
     </section>
 
+    @php
+        $topRegionsList = collect($topRegions ?? [])->map(function ($row) {
+            return [
+                'region' => is_array($row) ? ($row['region'] ?? '') : ($row->region ?? ''),
+                'total' => (int) (is_array($row) ? ($row['total'] ?? 0) : ($row->total ?? 0)),
+            ];
+        })->filter(fn (array $row) => $row['total'] > 0)->values();
+        $maxRegionTotal = max(1, (int) ($topRegionsList->max('total') ?? 1));
+    @endphp
+    @if ($topRegionsList->isNotEmpty())
+        <section class="card card-flush" aria-labelledby="top-regions-title">
+            <div class="card-head">
+                <h2 id="top-regions-title">@include('admin.partials.icon', ['name' => 'globe'])Top regions</h2>
+                <span class="card-meta">{{ $topRegionsList->count() }} {{ $topRegionsList->count() === 1 ? 'region' : 'regions' }}</span>
+            </div>
+            <div class="region-bars">
+                @foreach ($topRegionsList as $i => $row)
+                    @php
+                        $pctOfTotal = ($summary['total'] ?? 0) > 0 ? round($row['total'] / $summary['total'] * 100, 1) : 0;
+                        $barWidth = max(2, min(100, round($row['total'] / $maxRegionTotal * 100, 1)));
+                    @endphp
+                    <div>
+                        <div class="funnel-row-head">
+                            <span class="funnel-step-label">{{ $row['region'] !== '' ? $row['region'] : 'Unspecified' }}</span>
+                            <span class="funnel-step-meta">
+                                <span class="funnel-step-value">{{ number_format($row['total']) }}</span>
+                                <span class="badge badge-neutral">{{ number_format($pctOfTotal, 1) }}%</span>
+                            </span>
+                        </div>
+                        <div class="bar-track" aria-hidden="true">
+                            <span @class(['bar-fill', 'navy' => $i === 1, 'slate' => $i >= 2]) style="width: {{ $barWidth }}%"></span>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </section>
+    @endif
+
     <section class="card">
         <div class="admin-section-header">
             <div>

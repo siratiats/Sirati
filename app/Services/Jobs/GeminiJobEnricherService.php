@@ -94,14 +94,21 @@ class GeminiJobEnricherService
         return $hasNoise;
     }
 
-    public function hasDailyBudget(): bool
+    public function remainingDailyBudget(): int
     {
         $limit = (int) config('gemini_jobs.daily_limit', 250);
         if ($limit <= 0) {
-            return false;
+            return 0;
         }
 
-        return (int) Cache::get($this->dailyCounterKey(), 0) < $limit;
+        $used = (int) Cache::get($this->dailyCounterKey(), 0);
+
+        return max(0, $limit - $used);
+    }
+
+    public function hasDailyBudget(): bool
+    {
+        return $this->remainingDailyBudget() > 0;
     }
 
     /**

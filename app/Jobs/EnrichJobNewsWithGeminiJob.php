@@ -6,13 +6,14 @@ use App\Models\JobNews;
 use App\Services\Jobs\GeminiJobEnricherService;
 use App\Services\Notifications\SmartJobAlertService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Throwable;
 
-class EnrichJobNewsWithGeminiJob implements ShouldQueue
+class EnrichJobNewsWithGeminiJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -20,12 +21,19 @@ class EnrichJobNewsWithGeminiJob implements ShouldQueue
 
     public int $timeout = 45;
 
+    public int $uniqueFor = 300;
+
     /** @var list<int> */
     public array $backoff = [15, 60];
 
     public function __construct(public readonly int $jobNewsId)
     {
         $this->onQueue((string) config('gemini_jobs.queue', 'default'));
+    }
+
+    public function uniqueId(): string
+    {
+        return 'enrich-job-news-'.$this->jobNewsId;
     }
 
     public function handle(GeminiJobEnricherService $enricher, SmartJobAlertService $alerts): void

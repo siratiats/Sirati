@@ -146,4 +146,20 @@
             </main>
         </div>
     </div>
+
+    <dialog class="admin-drawer admin-confirm-dialog" id="admin-confirm-dialog" aria-labelledby="admin-confirm-title" aria-describedby="admin-confirm-message">
+        <div class="drawer-body">
+            <div class="drawer-header">
+                <div>
+                    <h2 id="admin-confirm-title">Confirm action</h2>
+                    <p class="muted" id="admin-confirm-message"></p>
+                </div>
+                <button class="drawer-close" type="button" data-confirm-cancel aria-label="Close confirmation">Close</button>
+            </div>
+            <div class="confirm-dialog-actions">
+                <button class="button button-secondary" type="button" data-confirm-cancel>Cancel</button>
+                <button class="button button-danger" type="button" data-confirm-accept>Confirm</button>
+            </div>
+        </div>
+    </dialog>
 @endsection
