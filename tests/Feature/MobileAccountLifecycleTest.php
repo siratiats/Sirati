@@ -6,8 +6,10 @@ use App\Models\CvAnalysis;
 use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Models\UserFcmToken;
+use App\Notifications\PasswordResetCode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -243,6 +245,65 @@ class MobileAccountLifecycleTest extends TestCase
             'phone' => '0500000000',
             'location' => 'Riyadh',
         ]);
+    }
+
+    public function test_auth_and_telemetry_endpoints_use_isolated_rate_limit_buckets(): void
+    {
+        cache()->flush();
+        Notification::fake();
+
+        $user = $this->makeUser(['email' => 'isolated@example.com']);
+
+        // Simulate realistic app startup + failed login attempts before tapping "Forgot password":
+        // public endpoints + 5 failed logins (exhausting /api/auth/login to HTTP 429).
+        $this->getJson('/api/i18n/languages')->assertOk();
+        $this->getJson('/api/i18n/languages/ar/strings')->assertOk();
+        $this->postJson('/api/mobile/app-installs', [
+            'install_id' => '11111111-2222-3333-4444-555555555555',
+            'platform' => 'ios',
+        ])->assertCreated();
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/auth/login', [
+                'email' => 'isolated@example.com',
+                'password' => 'wrong-password',
+            ])->assertUnprocessable();
+        }
+        $this->postJson('/api/auth/login', [
+            'email' => 'isolated@example.com',
+            'password' => 'wrong-password',
+        ])->assertStatus(429);
+
+        // First /api/auth/forgot-password call must still succeed (not share the exhausted bucket).
+        $this->postJson('/api/auth/forgot-password', [
+            'email' => 'isolated@example.com',
+        ])->assertOk();
+        Notification::assertSentTo($user, PasswordResetCode::class);
+
+        // /api/auth/forgot-password still enforces its own independent 3/minute limit.
+        $this->postJson('/api/auth/forgot-password', ['email' => 'other1@example.com'])->assertOk();
+        $this->postJson('/api/auth/forgot-password', ['email' => 'other2@example.com'])->assertOk();
+        $this->postJson('/api/auth/forgot-password', ['email' => 'other3@example.com'])->assertStatus(429);
+
+        // Invariant: every numeric throttle middleware on api/* routes must specify a unique prefix.
+        $prefixes = [];
+        foreach (app('router')->getRoutes()->getRoutes() as $route) {
+            if (! str_starts_with($route->uri(), 'api/')) {
+                continue;
+            }
+            foreach ($route->gatherMiddleware() as $middleware) {
+                if (preg_match('/^throttle:\d+,\d+(.*)$/', $middleware, $matches)) {
+                    $rest = ltrim($matches[1], ',');
+                    $this->assertNotSame(
+                        '',
+                        $rest,
+                        "Route {$route->uri()} uses unprefixed throttle middleware '{$middleware}', which shares cache keys across endpoints."
+                    );
+                    $prefixes[$rest][$route->uri()] = true;
+                }
+            }
+        }
+        $this->assertArrayHasKey('auth-forgot-password', $prefixes);
     }
 
     /**

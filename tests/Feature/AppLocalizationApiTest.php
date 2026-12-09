@@ -160,7 +160,7 @@ class AppLocalizationApiTest extends TestCase
 
     public function test_public_endpoints_are_throttled(): void
     {
-        $this->assertContains('throttle:60,1', app('router')->getRoutes()->getByName('api.i18n.strings')->gatherMiddleware());
-        $this->assertContains('throttle:60,1', app('router')->getRoutes()->getByName('api.i18n.languages')->gatherMiddleware());
+        $this->assertContains('throttle:60,1,api-i18n', app('router')->getRoutes()->getByName('api.i18n.strings')->gatherMiddleware());
+        $this->assertContains('throttle:60,1,api-i18n', app('router')->getRoutes()->getByName('api.i18n.languages')->gatherMiddleware());
     }
 }

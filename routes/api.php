@@ -19,32 +19,32 @@ use App\Services\SocialAuth\SocialAuthProviders;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/webhooks/revenuecat', [SubscriptionWebhookController::class, 'handleRevenueCat'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,webhook-revenuecat');
 
 Route::post('/auth/register', [MobileAuthController::class, 'register'])
-    ->middleware('throttle:5,1');
+    ->middleware('throttle:5,1,auth-register');
 Route::post('/auth/login', [MobileAuthController::class, 'login'])
-    ->middleware('throttle:5,1');
+    ->middleware('throttle:5,1,auth-login');
 Route::post('/auth/social/{provider}', [SocialAuthController::class, 'signIn'])
     ->whereIn('provider', SocialAuthProviders::names())
-    ->middleware('throttle:10,1');
+    ->middleware('throttle:10,1,auth-social');
 Route::post('/auth/apple/callback', [SocialAuthController::class, 'appleCallback'])
-    ->middleware('throttle:30,1');
+    ->middleware('throttle:30,1,auth-apple-callback');
 Route::post('/auth/forgot-password', [MobileAuthController::class, 'forgotPassword'])
-    ->middleware('throttle:3,1');
+    ->middleware('throttle:3,1,auth-forgot-password');
 Route::post('/auth/reset-password', [MobileAuthController::class, 'resetPassword'])
-    ->middleware('throttle:5,1');
+    ->middleware('throttle:5,1,auth-reset-password');
 
 // Remote app labels (public, read-only, published values only).
-Route::middleware('throttle:60,1')->group(function () {
+Route::middleware('throttle:60,1,api-i18n')->group(function () {
     Route::get('/i18n/languages', [I18nController::class, 'languages'])->name('api.i18n.languages');
     Route::get('/i18n/languages/{code}/strings', [I18nController::class, 'strings'])->name('api.i18n.strings');
 });
 
 Route::post('/site-visits', [TelemetryController::class, 'recordSiteVisit'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,telemetry-site-visits');
 Route::post('/mobile/app-installs', [TelemetryController::class, 'recordAppInstall'])
-    ->middleware('throttle:30,1');
+    ->middleware('throttle:30,1,telemetry-app-installs');
 
 Route::get('/mobile/subscription-plans', [SubscriptionPlanController::class, 'index']);
 Route::get('/mobile/education', [MobileContentController::class, 'education']);
@@ -61,24 +61,24 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/auth/me', [MobileAuthController::class, 'me']);
     Route::get('/mobile/education-interest/status', [EducationWaitlistController::class, 'status']);
     Route::post('/mobile/education-interest', [EducationWaitlistController::class, 'store'])
-        ->middleware('throttle:10,1');
+        ->middleware('throttle:10,1,education-interest');
     Route::post('/subscriptions/restore', [SubscriptionWebhookController::class, 'restore'])
-        ->middleware('throttle:6,1');
+        ->middleware('throttle:6,1,subscriptions-restore');
     Route::post('/auth/logout', [MobileAuthController::class, 'logout']);
     Route::post('/auth/email/verify', [MobileAuthController::class, 'verifyEmail'])
-        ->middleware('throttle:10,1');
+        ->middleware('throttle:10,1,auth-email-verify');
     Route::post('/auth/email/resend', [MobileAuthController::class, 'resendVerification'])
-        ->middleware('throttle:3,1');
+        ->middleware('throttle:3,1,auth-email-resend');
     Route::delete('/auth/account', [MobileAuthController::class, 'deleteAccount'])
-        ->middleware('throttle:5,1');
+        ->middleware('throttle:5,1,auth-delete-account');
 
     // Everything else requires a verified email.
     Route::middleware(EnsureEmailIsVerified::class)->group(function () {
         Route::post('/auth/change-password', [MobileAuthController::class, 'changePassword'])
-            ->middleware('throttle:5,1');
+            ->middleware('throttle:5,1,auth-change-password');
         Route::put('/auth/profile', [MobileAuthController::class, 'updateProfile']);
         Route::post('/auth/avatar', [MobileAuthController::class, 'uploadAvatar'])
-            ->middleware('throttle:10,1');
+            ->middleware('throttle:10,1,auth-avatar');
         Route::delete('/auth/avatar', [MobileAuthController::class, 'deleteAvatar']);
         Route::post('/fcm-tokens', [FcmTokenController::class, 'store']);
         Route::delete('/fcm-tokens', [FcmTokenController::class, 'destroy']);
@@ -86,9 +86,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/mobile/notification-preferences', [NotificationPreferenceController::class, 'show']);
         Route::put('/mobile/notification-preferences', [NotificationPreferenceController::class, 'update']);
         Route::post('/mobile/activity', [NotificationEngagementController::class, 'reportActivity'])
-            ->middleware('throttle:30,1');
+            ->middleware('throttle:30,1,mobile-activity');
         Route::post('/mobile/conversions', [NotificationEngagementController::class, 'reportConversion'])
-            ->middleware('throttle:30,1');
+            ->middleware('throttle:30,1,mobile-conversions');
 
         Route::get('/mobile/dashboard', [MobileContentController::class, 'dashboard']);
         Route::get('/mobile/my-cvs', [MobileContentController::class, 'myCvs']);

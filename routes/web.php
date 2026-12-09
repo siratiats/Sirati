@@ -12,7 +12,7 @@ use App\Http\Controllers\LandingLeadController;
 use App\Support\LandingContent;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware('throttle:60,1')->group(function () {
+Route::middleware('throttle:60,1,web-public')->group(function () {
     Route::get('/', function () {
         $staticHome = public_path('index.html');
         if (file_exists($staticHome)) {
@@ -78,10 +78,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/admin/logout', [AdminAuthController::class, 'destroy'])->name('admin.logout');
     Route::get('/admin', [AdminController::class, 'index'])->name('admin.index');
     Route::get('/admin/metrics.json', [AdminController::class, 'metricsJson'])
-        ->middleware('throttle:30,1')
+        ->middleware('throttle:30,1,admin-metrics')
         ->name('admin.metrics.json');
     Route::post('/admin/jobs/enrich-gemini', [AdminController::class, 'enrichJobsWithGemini'])
-        ->middleware('throttle:6,1')
+        ->middleware('throttle:6,1,admin-enrich-gemini')
         ->name('admin.jobs.enrich-gemini');
     Route::get('/admin/templates', [AdminController::class, 'cvTemplates'])->name('admin.cv-templates.index');
     Route::get('/admin/education', [AdminController::class, 'education'])->name('admin.education.index');
