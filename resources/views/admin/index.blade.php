@@ -26,6 +26,7 @@
     $activity = $metrics['activity'];
     $failures = $metrics['failures'];
     $localization = $metrics['localization'];
+    $usersByCity = $metrics['users_by_city'] ?? [];
     $refreshParams = $range === 'custom'
         ? ['range' => 'custom', 'from' => $from, 'to' => $to, 'refresh' => 1]
         : ['range' => $range, 'refresh' => 1];
@@ -751,6 +752,35 @@
                     @endif
                 </section>
             @endif
+
+            {{-- Users by city --}}
+            <section class="card card-flush" aria-labelledby="cities-title">
+                <div class="card-head">
+                    <h2 id="cities-title">@include('admin.partials.icon', ['name' => 'globe'])Users by city</h2>
+                    <span class="card-meta">Top {{ count($usersByCity) }}</span>
+                </div>
+                <div class="lang-list">
+                    @php $maxCityUsers = collect($usersByCity)->max('count') ?: 1; @endphp
+                    @forelse ($usersByCity as $cityRow)
+                        @php $cityShare = min(100, max(4, round(($cityRow['count'] / $maxCityUsers) * 100, 1))); @endphp
+                        <div>
+                            <div class="lang-row-head">
+                                <span>
+                                    <span class="lang-code">{{ strtoupper((string) ($cityRow['region'] ?? 'ksa')) }}</span>
+                                    <b>{{ $cityRow['name_en'] ?: ($cityRow['name_ar'] ?: $cityRow['city_code']) }}</b>
+                                    @if (! empty($cityRow['name_ar']) && $cityRow['name_ar'] !== $cityRow['name_en'])
+                                        <span class="muted">· {{ $cityRow['name_ar'] }}</span>
+                                    @endif
+                                </span>
+                                <span class="num">{{ number_format($cityRow['count']) }}</span>
+                            </div>
+                            <div class="bar-track"><span class="bar-fill" style="width: {{ $cityShare }}%"></span></div>
+                        </div>
+                    @empty
+                        <p class="muted">No user city data recorded yet.</p>
+                    @endforelse
+                </div>
+            </section>
         </div>
     </div>
 

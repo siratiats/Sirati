@@ -19,7 +19,13 @@ class BackfillUserCitiesCommand extends Command
         $dryRun = (bool) $this->option('dry-run');
         $overwrite = (bool) $this->option('overwrite');
 
-        if (City::query()->active()->count() === 0) {
+        $cities = City::query()
+            ->active()
+            ->where('code', '!=', 'other')
+            ->ordered()
+            ->get();
+
+        if ($cities->isEmpty()) {
             $this->warn('No active cities found. Run SaudiCitySeeder first.');
 
             return self::SUCCESS;
@@ -37,10 +43,10 @@ class BackfillUserCitiesCommand extends Command
         $matched = 0;
         $unmatched = 0;
 
-        $query->orderBy('id')->chunkById(500, function ($users) use ($dryRun, &$scanned, &$matched, &$unmatched): void {
+        $query->orderBy('id')->chunkById(500, function ($users) use ($cities, $dryRun, &$scanned, &$matched, &$unmatched): void {
             foreach ($users as $user) {
                 $scanned++;
-                $city = City::resolveFromFreeText($user->location);
+                $city = City::resolveFromFreeText($user->location, $cities);
                 if ($city === null) {
                     $unmatched++;
 

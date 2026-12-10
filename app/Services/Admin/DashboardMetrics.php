@@ -208,6 +208,7 @@ class DashboardMetrics
             'queue' => $this->queue->summary(),
             'failures' => $this->attempt(fn () => $this->recentFailures(6), null),
             'localization' => $this->localization(),
+            'users_by_city' => $this->attempt(fn () => $this->usersByCity(10), []),
         ];
     }
 

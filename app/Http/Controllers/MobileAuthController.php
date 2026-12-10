@@ -39,7 +39,12 @@ class MobileAuthController extends Controller
                 'email' => ['required', 'email', 'max:255', 'unique:users,email'],
                 'phone' => ['nullable', 'string', 'max:30'],
                 'city_code' => ['nullable', 'string', 'max:64', Rule::exists('cities', 'code')->where('is_active', true)],
-                'location' => ['nullable', 'string', 'max:120'],
+                'location' => [
+                    'nullable',
+                    'string',
+                    'max:120',
+                    Rule::requiredIf(fn (): bool => trim((string) $request->input('city_code')) === 'other'),
+                ],
                 'password' => ['required', 'string', 'min:8', 'confirmed'],
                 'device_name' => ['nullable', 'string', 'max:120'],
             ],
@@ -240,7 +245,12 @@ class MobileAuthController extends Controller
             $this->jobTitleRules($request) + [
                 'name' => ['required', 'string', 'max:255'],
                 'city_code' => ['sometimes', 'nullable', 'string', 'max:64', Rule::exists('cities', 'code')->where('is_active', true)],
-                'location' => ['sometimes', 'nullable', 'string', 'max:120'],
+                'location' => [
+                    Rule::requiredIf(fn (): bool => trim((string) $request->input('city_code')) === 'other'),
+                    'nullable',
+                    'string',
+                    'max:120',
+                ],
             ],
             $this->jobTitleMessages(),
         );
@@ -483,7 +493,9 @@ class MobileAuthController extends Controller
                 return ['other', $rawLocation !== '' ? $rawLocation : null];
             }
 
-            return [$cityCode, $rawLocation !== '' ? $rawLocation : $city?->name_ar];
+            // Canonical Saudi cities persist a single consistent Arabic label
+            // regardless of the client's current UI locale so analytics/CV prefill stay uniform.
+            return [$cityCode, $city?->name_ar ?? ($rawLocation !== '' ? $rawLocation : null)];
         }
 
         if ($hasLocation) {

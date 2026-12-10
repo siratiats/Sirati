@@ -3,11 +3,33 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class City extends Model
 {
+    /**
+     * Short/common Arabic city names that must match the whole location field
+     * (Pass 1 exact match) rather than substring/token containment inside
+     * longer phrases (e.g. "جامعة أم القرى", "بدر العتيبي", "الدرب الأحمر").
+     *
+     * @var list<string>
+     */
+    public const EXACT_ONLY_CODES = [
+        'qura',
+        'badr',
+        'thar',
+        'darb',
+        'baish',
+        'lith',
+        'ais',
+        'haql',
+        'aqiq',
+        'qilwah',
+        'bariq',
+        'damad',
+    ];
     protected $fillable = [
         'code',
         'name_ar',
@@ -80,15 +102,20 @@ class City extends Model
     /**
      * Resolves free-text user locations (e.g. "الرياض، السعودية", "جده",
      * "Riyadh, KSA") to an active canonical Saudi city row, or null.
+     *
+     * Pass a preloaded active city collection when resolving in loops
+     * (such as users:backfill-cities) to avoid repeated table queries.
+     *
+     * @param  Collection<int, self>|null  $cities
      */
-    public static function resolveFromFreeText(?string $raw): ?self
+    public static function resolveFromFreeText(?string $raw, ?Collection $cities = null): ?self
     {
         $normalized = self::normalizeText((string) $raw);
         if ($normalized === '') {
             return null;
         }
 
-        $cities = self::query()
+        $cities ??= self::query()
             ->active()
             ->where('code', '!=', 'other')
             ->ordered()
@@ -100,12 +127,16 @@ class City extends Model
 
         $candidates = [];
 
-        // Pass 1: exact match against code, names, or synonyms.
+        // Pass 1: exact match against code, names, or synonyms (all cities).
         foreach ($cities as $city) {
+            if ($city->code === 'other') {
+                continue;
+            }
             if ($normalized === strtolower($city->code)) {
                 return $city;
             }
 
+            $allowContainment = ! in_array($city->code, self::EXACT_ONLY_CODES, true);
             $names = array_merge(
                 [$city->name_ar, $city->name_en],
                 is_array($city->synonyms) ? $city->synonyms : [],
@@ -119,7 +150,7 @@ class City extends Model
                 if ($normalized === $needle) {
                     return $city;
                 }
-                if (mb_strlen($needle, 'UTF-8') >= 3) {
+                if ($allowContainment && mb_strlen($needle, 'UTF-8') >= 3) {
                     $candidates[] = ['city' => $city, 'needle' => $needle];
                 }
             }
@@ -135,10 +166,20 @@ class City extends Model
 
         foreach ($candidates as $candidate) {
             $needle = $candidate['needle'];
-            $quoted = preg_quote($needle, '/');
             $isArabic = preg_match('/\p{Arabic}/u', $needle) === 1;
-            $prefix = $isArabic ? '(?:[وبفكل])?' : '';
-            $pattern = '/(?:^|\s)'.$prefix.$quoted.'(?:\s|$)/u';
+            $quoted = preg_quote($needle, '/');
+
+            if ($isArabic && str_starts_with($needle, 'ال') && mb_strlen($needle, 'UTF-8') > 4) {
+                // Allow prefix+ال (e.g. "بالرياض", "والدمام") and contracted "لل" + stem (e.g. "للرياض").
+                $stem = preg_quote(mb_substr($needle, 2, null, 'UTF-8'), '/');
+                $body = '(?:(?:[وبفكل])?'.$quoted.'|لل'.$stem.')';
+            } elseif ($isArabic) {
+                $body = '(?:[وبفكل])?'.$quoted;
+            } else {
+                $body = $quoted;
+            }
+
+            $pattern = '/(?:^|\s)'.$body.'(?:\s|$)/u';
             if (preg_match($pattern, $normalized) === 1) {
                 return $candidate['city'];
             }

@@ -38,11 +38,12 @@ class JobProfileMatcherService
             return $query->whereRaw('1 = 0');
         }
 
-        $user->loadMissing('jobTitle');
+        $user->loadMissing(['jobTitle', 'city']);
         $jobTitleId = $user->job_title_id;
         $category = trim((string) $user->jobTitle?->category);
         $targetTitle = $jobTitleId === null ? $this->targetTitleFor($user) : '';
         $city = $this->cityCodeFor($user);
+        $regionCodes = $city === null ? $this->regionCityCodesFor($user) : [];
 
         if (! $this->hasRole($user)) {
             return $query->whereRaw('1 = 0');
@@ -83,6 +84,10 @@ class JobProfileMatcherService
         if ($city !== null) {
             $place .= ' WHEN city = ? THEN 0';
             $placeBindings[] = $city;
+        } elseif ($regionCodes !== []) {
+            $placeholders = implode(', ', array_fill(0, count($regionCodes), '?'));
+            $place .= " WHEN city IN ({$placeholders}) THEN 0";
+            array_push($placeBindings, ...$regionCodes);
         }
         $place .= ' WHEN is_remote = 1 THEN 1 ELSE 2 END';
 
@@ -220,6 +225,23 @@ class JobProfileMatcherService
         $city = app(JobTaxonomyMatcher::class)->detectCity($location)['city'] ?? null;
 
         return is_string($city) && $city !== 'remote' ? $city : null;
+    }
+
+    /**
+     * For Saudi governorates without an exact hub entry in SaudiCities::CITIES
+     * (e.g. baljurashi, sabya, sharurah, alula), fall back to their region's
+     * job city codes so regional matches still rank ahead of out-of-region jobs.
+     *
+     * @return list<string>
+     */
+    private function regionCityCodesFor(User $user): array
+    {
+        $region = trim((string) ($user->city?->region ?? ''));
+        if (! SaudiCities::isRegion($region)) {
+            return [];
+        }
+
+        return SaudiCities::codesInRegion($region);
     }
 
     /**

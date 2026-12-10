@@ -117,7 +117,18 @@ class SaudiCitiesAndUserCityTest extends TestCase
                 ->assertJsonValidationErrors('city_code');
         }
 
-        // 3. 'other' preserves custom foreign location.
+        // 3. 'other' requires a non-empty location (422 when missing), and preserves custom foreign location.
+        $this->postJson('/api/auth/register', [
+            'name' => 'No Location Other',
+            'email' => 'other-empty@example.com',
+            'password' => 'password123',
+            'password_confirmation' => 'password123',
+            'city_code' => 'other',
+            'location' => '',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('location');
+
         $this->postJson('/api/auth/register', [
             'name' => 'Global User',
             'email' => 'global@example.com',
@@ -130,6 +141,20 @@ class SaudiCitiesAndUserCityTest extends TestCase
             ->assertJsonPath('data.user.city_code', 'other')
             ->assertJsonPath('data.user.location', 'Dubai, UAE')
             ->assertJsonPath('data.user.city.region', 'other');
+
+        // Canonical Saudi city_code persists consistent canonical Arabic label even if UI passes English.
+        $this->withServerVariables(['REMOTE_ADDR' => '10.10.0.5'])
+            ->postJson('/api/auth/register', [
+                'name' => 'English UI User',
+                'email' => 'en-riyadh@example.com',
+                'password' => 'password123',
+                'password_confirmation' => 'password123',
+                'city_code' => 'riyadh',
+                'location' => 'Riyadh',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.user.city_code', 'riyadh')
+            ->assertJsonPath('data.user.location', 'الرياض');
 
         // 4. Legacy clients sending only free-text location still resolve city_code cleanly.
         $legacyCases = [
@@ -171,14 +196,24 @@ class SaudiCitiesAndUserCityTest extends TestCase
             ->assertJsonPath('data.city_code', 'dammam')
             ->assertJsonPath('data.location', 'الدمام');
 
-        // Selecting a new canonical city updates both city_code and location.
+        // Selecting a new canonical city updates both city_code and canonical Arabic location.
         $this->putJson('/api/auth/profile', [
             'name' => 'Sara Updated',
             'city_code' => 'khobar',
+            'location' => 'Khobar',
         ])
             ->assertOk()
             ->assertJsonPath('data.city_code', 'khobar')
             ->assertJsonPath('data.location', 'الخبر');
+
+        // 'other' requires a non-empty location on profile update too.
+        $this->putJson('/api/auth/profile', [
+            'name' => 'Sara Updated',
+            'city_code' => 'other',
+            'location' => '   ',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('location');
 
         // Clearing sets both to null.
         $this->putJson('/api/auth/profile', [
@@ -198,6 +233,33 @@ class SaudiCitiesAndUserCityTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.city_code', 'medina')
             ->assertJsonPath('data.location', 'المدينة المنورة');
+    }
+
+    public function test_resolver_avoids_false_positives_on_ambiguous_short_names_and_supports_arabic_prefixes(): void
+    {
+        $this->seed(SaudiCitySeeder::class);
+
+        // Ambiguous short names must NOT trigger Pass-2 containment inside unrelated phrases.
+        $falsePositives = [
+            'جامعة أم القرى',
+            'بدر العتيبي - الرياض', // Note: contains Riyadh too, test isolated phrase next
+            'أحمد بدر',
+            'حي الدرب الأحمر',
+            'عمل ميداني ثار',
+        ];
+        $this->assertNull(City::resolveFromFreeText('جامعة أم القرى'));
+        $this->assertNull(City::resolveFromFreeText('أحمد بدر'));
+        $this->assertNull(City::resolveFromFreeText('حي الدرب الأحمر'));
+        $this->assertNull(City::resolveFromFreeText('مشروع ثار التجاري'));
+        $this->assertSame('riyadh', City::resolveFromFreeText('بدر العتيبي - الرياض')?->code);
+
+        // Exact location strings for those cities STILL resolve via Pass 1.
+        $this->assertSame('badr', City::resolveFromFreeText('بدر')?->code);
+        $this->assertSame('qura', City::resolveFromFreeText('القرى')?->code);
+
+        // Arabic preposition prefixes including contracted للـ match reliably.
+        $this->assertSame('riyadh', City::resolveFromFreeText('متاح للرياض الآن')?->code);
+        $this->assertSame('dammam', City::resolveFromFreeText('وظيفة بالدمام')?->code);
     }
 
     public function test_backfill_command_dry_run_and_apply(): void
@@ -221,7 +283,7 @@ class SaudiCitiesAndUserCityTest extends TestCase
         $this->assertSame('taif', $alreadySet->fresh()->city_code);
     }
 
-    public function test_matched_jobs_prioritize_users_canonical_city_code_and_admin_metrics_count_cities(): void
+    public function test_matched_jobs_prioritize_city_and_regional_governorates_and_admin_dashboard_renders_city_report(): void
     {
         $this->seed(SaudiCitySeeder::class);
 
@@ -235,13 +297,13 @@ class SaudiCitiesAndUserCityTest extends TestCase
             'sort_order' => 1,
         ]);
 
-        // User is in Buraidah (Qassim hub), with NO location text fallback.
-        $user = User::factory()->create([
+        // Non-hub governorate in Southern region (Baljurashi) must prioritize Southern region jobs!
+        $southernUser = User::factory()->create([
             'job_title_id' => $title->id,
-            'city_code' => 'buraidah',
-            'location' => null,
+            'city_code' => 'baljurashi',
+            'location' => 'بلجرشي',
         ]);
-        User::factory()->create(['city_code' => 'buraidah', 'location' => 'بريدة']);
+        User::factory()->create(['city_code' => 'baljurashi', 'location' => 'بلجرشي']);
         User::factory()->create(['city_code' => 'jeddah', 'location' => 'جدة']);
 
         JobNews::query()->create([
@@ -254,27 +316,40 @@ class SaudiCitiesAndUserCityTest extends TestCase
             'is_published' => true,
             'published_at' => now(),
         ]);
-        $qassimJob = JobNews::query()->create([
+        $southernJob = JobNews::query()->create([
             'language' => 'ar',
-            'title' => 'مهندس برمجيات في القصيم',
-            'body' => 'فرصة في بريدة',
+            'title' => 'مهندس برمجيات في الباحة',
+            'body' => 'فرصة في المنطقة الجنوبية',
             'job_title_id' => $title->id,
             'category' => 'software',
-            'city' => 'qassim',
+            'city' => 'baha',
             'is_published' => true,
             'published_at' => now()->subDay(),
         ]);
 
-        Sanctum::actingAs($user);
+        Sanctum::actingAs($southernUser);
         $items = $this->getJson('/api/mobile/job-news?preset=matched')
             ->assertOk()
             ->json('data.items');
 
         $this->assertCount(2, $items);
-        $this->assertSame($qassimJob->id, $items[0]['id']);
+        $this->assertSame($southernJob->id, $items[0]['id']);
 
         $byCity = app(DashboardMetrics::class)->usersByCity();
-        $this->assertSame('buraidah', $byCity[0]['city_code']);
+        $this->assertSame('baljurashi', $byCity[0]['city_code']);
         $this->assertSame(2, $byCity[0]['count']);
+
+        $overview = app(DashboardMetrics::class)->compute('7d');
+        $this->assertArrayHasKey('users_by_city', $overview);
+        $this->assertSame('baljurashi', $overview['users_by_city'][0]['city_code']);
+
+        // Admin overview page renders the city distribution report.
+        config(['services.admin.emails' => ['admin@sirati.test']]);
+        $admin = User::factory()->create(['email' => 'admin@sirati.test']);
+        $this->actingAs($admin)
+            ->get('/admin')
+            ->assertOk()
+            ->assertSee('Users by city')
+            ->assertSee('Baljurashi');
     }
 }
