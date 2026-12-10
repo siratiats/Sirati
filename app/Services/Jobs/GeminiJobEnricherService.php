@@ -80,7 +80,19 @@ class GeminiJobEnricherService
             return true;
         }
 
-        // Structured ATS APIs with clean titles skip AI completely (zero cost).
+        // Any listing still containing raw or encoded HTML needs enrichment/cleanup.
+        if (preg_match('/<[a-z][^>]*>/i', $body) === 1 || preg_match('/&lt;[a-z]/i', $body) === 1) {
+            return true;
+        }
+
+        // Long unstructured wall of text (>= 280 chars without Markdown headings or bullets) needs structuring.
+        if (mb_strlen($body) >= 280
+            && preg_match('/^#{1,4}\s+/m', $body) !== 1
+            && preg_match('/^[-*•]\s+/mu', $body) !== 1) {
+            return true;
+        }
+
+        // Structured ATS APIs with clean titles and structured/concise bodies skip AI completely (zero cost).
         foreach (self::STRUCTURED_SOURCES as $prefix) {
             if ($externalSource === $prefix || str_starts_with($externalSource, $prefix.'_')) {
                 return false;
@@ -192,7 +204,7 @@ class GeminiJobEnricherService
                     ],
                     'generationConfig' => [
                         'temperature' => 0.1,
-                        'maxOutputTokens' => 700,
+                        'maxOutputTokens' => 1100,
                         'responseMimeType' => 'application/json',
                         'responseSchema' => $this->responseSchema(),
                     ],
@@ -442,7 +454,7 @@ class GeminiJobEnricherService
             'Given a raw job post (Arabic or English), return ONLY valid JSON matching the schema:',
             '- is_job: true ONLY if this is an actual job vacancy/internship/Tamheer/GDP. Return false for courses, workshops, diplomas without employment, bare URLs, ads, news, or spam.',
             '- title: a clean, specific job title (e.g. "مهندس برمجيات أول", "مدير متجر", "Senior Accountant"). NEVER a date, weekday, Hijri/Gregorian number, emoji, hashtag, or vague placeholder like "وظيفة شاغرة" or "وظائف متنوعة". If multiple roles are listed, use the primary specific role or combine the top 2 roles concisely; if roles are unnamed for a known employer, include the employer (e.g. "وظائف في سدايا"). Keep the original language.',
-            '- description: a clean, well-structured, concise summary of the vacancy (role, key requirements, location/type) in the original language. Remove Telegram channel footers, hashtags, spam, and excessive emojis. Never invent facts, salaries, or URLs not in the post.',
+            '- description: clean, structured Markdown in the post\'s original language (Arabic or English) summarizing the vacancy. Use concise "## " headings ONLY for sections supported by actual facts in the post (e.g. "## نبذة عن الوظيفة" / "## About the Role", "## المتطلبات" / "## Requirements", "## المزايا" / "## Benefits"), "- " bullet points for lists, and occasional **bold** emphasis for key labels. Strictly zero HTML tags, zero URLs, emails, Telegram @handles, hashtags, or heavy emojis. Never invent facts, salaries, benefits, or URLs not present in the post.',
             '- company: SHORT brand/employer name ONLY (e.g. "بنده للتجزئة", "سابك", "طيران الرياض", "مستشفى الملك خالد التخصصي للعيون"). Strip verbs like "تعلن/توفر/تطلب", job counts, cities, and brackets. Return null if no employer is explicitly named.',
             '- city: the WORKPLACE Saudi city name (e.g. "الرياض", "جدة", "الدمام", "الخبر") or "عن بعد" if remote — NOT the HQ or channel name. Return null if not stated.',
             '- category: classify using the exact enum value matching the job\'s primary field (e.g. "healthcare" for medical/nursing/doctors/clinical roles, "pharmacy" for pharmacists, "engineering" for civil/mechanical/electrical/safety/aircraft engineers, "software" for developers/IT, "data" for data/BI/AI analysts, "finance" for accounting/finance, "hr" for human resources, "sales" for sales/BD, "marketing" for marketing and digital/e-marketing ("التسويق الإلكتروني/الرقمي" is ALWAYS "marketing", NOT "ecommerce"), "legal" for legal/compliance, "supply_chain" for logistics/procurement, "hospitality" for hotel/tourism/events, "administration" for admin/customer service/government relations, "education" for teaching/training/translation, "creative" for design/media, "ecommerce" for e-commerce store operations/retail store management, "management" for executive/project management). Use "general" ONLY when the field is truly ambiguous.',

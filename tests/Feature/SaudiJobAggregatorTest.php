@@ -476,4 +476,93 @@ XML;
         app(SaudiJobAggregatorService::class)->notifyInterestedCandidates($fresh);
         \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\SendPushNotificationJob::class, 1);
     }
+
+    public function test_remotive_rss_careerjet_and_jooble_convert_html_descriptions_to_markdown_and_expose_clean_api_output(): void
+    {
+        config([
+            'services.careerjet.affid' => 'test-affid',
+            'services.jooble.api_key' => 'test-jooble-key',
+        ]);
+
+        $remotiveHtml = '<h2>About the Role</h2><p><strong>Stack: </strong>Laravel &amp; Flutter</p><ul><li>Work remotely from Saudi Arabia</li></ul><p>Apply at https://remotive.com/job/9999</p>';
+        $rssHtml = '&lt;h3&gt;المهام الوظيفية&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;تطوير واجهات برمجية في الرياض&lt;/li&gt;&lt;/ul&gt;';
+        $careerjetHtml = '<p><strong>المتطلبات: </strong>خبرة في المحاسبة</p><ul><li>بكالوريوس مالية</li></ul>';
+        $joobleHtml = '<p><strong>Role:</strong> Cloud Architect</p><ul><li>AWS &amp; Kubernetes</li></ul>';
+
+        Http::fake([
+            'https://remotive.com/*' => Http::response([
+                'jobs' => [[
+                    'id' => 9999,
+                    'title' => 'Remote Laravel Engineer',
+                    'company_name' => 'Cloud Co',
+                    'url' => 'https://remotive.com/job/9999',
+                    'description' => $remotiveHtml,
+                    'publication_date' => now()->toIso8601String(),
+                    'candidate_required_location' => 'Worldwide',
+                ]],
+            ], 200),
+            'https://wazaif.net/rss.xml' => Http::response(
+                '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Jobs</title><item>'
+                .'<title>مهندس برمجيات - شركة الرياض</title>'
+                .'<link>https://careers.riyadh.example/jobs/501</link>'
+                .'<description>'.htmlspecialchars($rssHtml, ENT_XML1, 'UTF-8').'</description>'
+                .'<pubDate>'.now()->toRfc2822String().'</pubDate>'
+                .'<guid>rss-md-501</guid>'
+                .'</item></channel></rss>',
+                200,
+            ),
+            'https://public.api.careerjet.net/*' => Http::response([
+                'jobs' => [[
+                    'title' => 'محاسب مالي',
+                    'company' => 'شركة أ',
+                    'locations' => 'الرياض',
+                    'url' => 'https://careers.cj.example/jobs/1',
+                    'description' => $careerjetHtml,
+                    'date' => now()->toIso8601String(),
+                ]],
+            ], 200),
+            'https://jooble.org/api/*' => Http::response([
+                'jobs' => [[
+                    'id' => 'jb-1',
+                    'title' => 'Cloud Architect',
+                    'company' => 'Cloud SA',
+                    'location' => 'Riyadh, Saudi Arabia',
+                    'link' => 'https://careers.jooble-co.example/jobs/1',
+                    'snippet' => $joobleHtml,
+                    'updated' => now()->toIso8601String(),
+                ]],
+            ], 200),
+        ]);
+
+        $service = app(SaudiJobAggregatorService::class);
+        $service->aggregateRemotiveApi(['source' => 'remotive_remote', 'type' => 'remotive_api', 'url' => 'https://remotive.com/api/remote-jobs?limit=25']);
+        $service->aggregateRssFeed(['source' => 'rss_wazaif', 'type' => 'rss', 'url' => 'https://wazaif.net/rss.xml']);
+        $service->aggregateCareerjetApi(['source' => 'careerjet_sa', 'type' => 'careerjet_api']);
+        $service->aggregateJoobleApi(['source' => 'jooble_sa', 'type' => 'jooble_api']);
+
+        $remotiveJob = JobNews::where('external_id', '9999')->firstOrFail();
+        $rssJob = JobNews::where('external_id', 'rss-md-501')->firstOrFail();
+        $cjJob = JobNews::where('external_source', 'careerjet_sa')->firstOrFail();
+        $joobleJob = JobNews::where('external_source', 'jooble_sa')->firstOrFail();
+
+        foreach ([$remotiveJob, $rssJob, $cjJob, $joobleJob] as $job) {
+            $this->assertDoesNotMatchRegularExpression('/<[a-z\/][^>]*>/i', $job->body);
+            $this->assertStringNotContainsString('&lt;', $job->body);
+            $this->assertStringNotContainsString('https://', $job->body);
+        }
+
+        $this->assertStringContainsString('## About the Role', $remotiveJob->body);
+        $this->assertStringContainsString('**Stack:** Laravel & Flutter', $remotiveJob->body);
+        $this->assertStringContainsString('- Work remotely from Saudi Arabia', $remotiveJob->body);
+        $this->assertStringContainsString('## المهام الوظيفية', $rssJob->body);
+        $this->assertStringContainsString('- تطوير واجهات برمجية في الرياض', $rssJob->body);
+        $this->assertStringContainsString('**المتطلبات:** خبرة في المحاسبة', $cjJob->body);
+        $this->assertStringContainsString('**Role:** Cloud Architect', $joobleJob->body);
+
+        $apiBody = (string) $this->getJson("/api/mobile/job-news/{$remotiveJob->id}")
+            ->assertOk()
+            ->json('data.body');
+        $this->assertDoesNotMatchRegularExpression('/<[a-z\/][^>]*>/i', $apiBody);
+        $this->assertStringContainsString('## About the Role', $apiBody);
+    }
 }

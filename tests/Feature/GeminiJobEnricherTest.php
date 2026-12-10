@@ -584,4 +584,109 @@ class GeminiJobEnricherTest extends TestCase
         $this->assertFalse($enricher->hasDailyBudget());
         Http::assertSentCount(1);
     }
+
+    public function test_hybrid_gate_catches_greenhouse_html_and_long_unstructured_walls_while_skipping_structured_markdown(): void
+    {
+        $enricher = app(GeminiJobEnricherService::class);
+
+        $structuredSources = ['greenhouse', 'greenhouse_tamara', 'workable_qiddiya', 'remotive_remote'];
+
+        foreach ($structuredSources as $source) {
+            // Raw HTML tag -> enrich.
+            $rawHtmlJob = new JobNews([
+                'title' => 'Senior Software Engineer',
+                'body' => '<p>Build resilient APIs for Saudi payments.</p>',
+                'external_source' => $source,
+            ]);
+            $this->assertTrue($enricher->shouldEnrich($rawHtmlJob), "Raw HTML on {$source} must trigger enrichment");
+
+            // Entity-encoded HTML tag -> enrich.
+            $encodedHtmlJob = new JobNews([
+                'title' => 'Senior Software Engineer',
+                'body' => '&lt;p&gt;&lt;strong&gt;About the Role&lt;/strong&gt;&lt;/p&gt;',
+                'external_source' => $source,
+            ]);
+            $this->assertTrue($enricher->shouldEnrich($encodedHtmlJob), "Encoded HTML on {$source} must trigger enrichment");
+
+            // Long unstructured wall of text (>= 280 chars without headings or bullets) -> enrich.
+            $longWall = str_repeat('We are hiring an experienced backend engineer to scale distributed services in Riyadh. ', 5);
+            $this->assertGreaterThanOrEqual(280, mb_strlen($longWall));
+            $wallJob = new JobNews([
+                'title' => 'Senior Software Engineer',
+                'body' => $longWall,
+                'external_source' => $source,
+            ]);
+            $this->assertTrue($enricher->shouldEnrich($wallJob), "Long unstructured wall on {$source} must trigger enrichment");
+
+            // Long ALREADY structured Markdown (headings or bullets) -> skip AI (zero cost).
+            $structuredMarkdown = "## About the Role\n{$longWall}\n- 5+ years PHP & Laravel";
+            $structuredJob = new JobNews([
+                'title' => 'Senior Software Engineer',
+                'body' => $structuredMarkdown,
+                'external_source' => $source,
+            ]);
+            $this->assertFalse($enricher->shouldEnrich($structuredJob), "Already-structured Markdown on {$source} must skip AI");
+
+            // Bullet-only long structured ATS body -> skip AI.
+            $bulletMarkdown = "- Core responsibility: {$longWall}";
+            $bulletJob = new JobNews([
+                'title' => 'Senior Software Engineer',
+                'body' => $bulletMarkdown,
+                'external_source' => $source,
+            ]);
+            $this->assertFalse($enricher->shouldEnrich($bulletJob), "Bullet-structured ATS body on {$source} must skip AI");
+
+            // Short clean ATS body (< 280 chars, no HTML) -> skip AI.
+            $shortCleanJob = new JobNews([
+                'title' => 'Senior Software Engineer',
+                'body' => 'Build scalable APIs for our Riyadh engineering team.',
+                'external_source' => $source,
+            ]);
+            $this->assertFalse($enricher->shouldEnrich($shortCleanJob), "Short clean ATS body on {$source} must skip AI");
+        }
+    }
+
+    public function test_extract_uses_1100_max_output_tokens_and_requests_clean_markdown_without_html_or_urls(): void
+    {
+        $capturedPayload = null;
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => function (Request $request) use (&$capturedPayload) {
+                $capturedPayload = $request->data();
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => json_encode([
+                            'is_job' => true,
+                            'title' => 'مهندس بيانات',
+                            'description' => "## نبذة عن الوظيفة\n- تحليل البيانات وبناء التقارير\n**المقر:** الرياض",
+                            'company' => 'شركة البيانات',
+                            'city' => 'الرياض',
+                            'category' => 'data',
+                        ], JSON_UNESCAPED_UNICODE)]]],
+                    ]],
+                ], 200);
+            },
+        ]);
+
+        $job = JobNews::create([
+            'language' => 'ar',
+            'title' => 'فرصة عمل',
+            'body' => 'شركة البيانات تطلب مهندس بيانات في الرياض لتحليل البيانات وبناء التقارير https://example.com/apply',
+            'is_published' => true,
+            'source' => 'direct',
+            'external_source' => 'telegram_data',
+            'external_id' => 'tg-md-1',
+        ]);
+
+        $this->assertTrue(app(GeminiJobEnricherService::class)->enrichJob($job));
+        $job->refresh();
+
+        $this->assertSame(1100, $capturedPayload['generationConfig']['maxOutputTokens'] ?? null);
+        $sysInstruction = (string) ($capturedPayload['systemInstruction']['parts'][0]['text'] ?? '');
+        $this->assertStringContainsString('Markdown', $sysInstruction);
+        $this->assertStringContainsString('## ', $sysInstruction);
+        $this->assertStringContainsString('zero HTML tags', $sysInstruction);
+        $this->assertStringContainsString("## نبذة عن الوظيفة\n- تحليل البيانات وبناء التقارير\n**المقر:** الرياض", $job->body);
+    }
 }

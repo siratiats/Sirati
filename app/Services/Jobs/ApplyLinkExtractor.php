@@ -112,7 +112,113 @@ class ApplyLinkExtractor
     /** Visible text of an HTML fragment, entities decoded. */
     public function htmlToText(string $html): string
     {
-        return trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $decoded = $this->stripScriptAndStyle($this->decodeEntities($html, 2));
+
+        return trim($this->replaceNbsp(strip_tags($decoded)));
+    }
+
+    /**
+     * Convert raw or entity-encoded HTML into clean, readable Markdown while
+     * preserving headings, bold labels, bullet lists, and paragraph breaks.
+     */
+    public function htmlToMarkdown(string $html): string
+    {
+        $text = $this->stripScriptAndStyle($this->decodeEntities($html, 2));
+
+        // Headings: <h1>..<h4> -> ## Heading (strip inner formatting tags cleanly).
+        $text = (string) preg_replace_callback(
+            '/<h([1-4])\b[^>]*>(.*?)<\/h\1\s*>/is',
+            function (array $m): string {
+                $inner = (string) preg_replace('/<br\s*\/?>/i', ' ', $m[2]);
+                $inner = trim((string) preg_replace('/\s+/u', ' ', strip_tags($inner)));
+
+                return $inner === '' ? "\n" : "\n\n## {$inner}\n";
+            },
+            $text,
+        );
+
+        // Bold: <strong> / <b> -> **text** (skip empty/whitespace-only tags & block wrappers).
+        $text = (string) preg_replace_callback(
+            '/<(strong|b)\b[^>]*>(.*?)<\/\1\s*>/is',
+            function (array $m): string {
+                if (preg_match('/<(?:p|div|ul|ol|li|h[1-6]|table|tr)\b/i', $m[2])) {
+                    return $m[2];
+                }
+                $raw = $m[2];
+                $strippedRaw = strip_tags($raw);
+                $hasLeadingSpace = (bool) preg_match('/^\s/u', $strippedRaw);
+                $hasTrailingSpace = (bool) preg_match('/\s$/u', $strippedRaw);
+                $inner = (string) preg_replace('/<br\s*\/?>/i', "\n", $raw);
+                $inner = str_replace('**', '', strip_tags($inner));
+                $lines = preg_split('/\R/u', $inner) ?: [];
+                $out = [];
+                foreach ($lines as $line) {
+                    $line = trim((string) preg_replace('/[ \t]+/u', ' ', $line));
+                    if ($line !== '') {
+                        $out[] = "**{$line}**";
+                    }
+                }
+                if ($out === []) {
+                    return '';
+                }
+
+                $result = implode("\n", $out);
+                if (count($out) === 1) {
+                    $result = ($hasLeadingSpace ? ' ' : '').$result.($hasTrailingSpace ? ' ' : '');
+                }
+
+                return $result;
+            },
+            $text,
+        );
+
+        // List items and block-level line breaks.
+        $text = (string) preg_replace('/<li\b[^>]*>\s*/i', "\n- ", $text);
+        $text = (string) preg_replace('/<\/li\s*>/i', "\n", $text);
+        $text = (string) preg_replace('/<br\s*\/?>|<\/(?:p|div|ul|ol)\s*>/i', "\n", $text);
+
+        // Strip remaining tags and decode any leftover entities.
+        $text = strip_tags($text);
+        $text = $this->decodeEntities($text, 1);
+        $text = str_replace('****', '', $text);
+
+        // Normalize horizontal whitespace per line, drop empty bullets, collapse 3+ newlines.
+        $lines = preg_split('/\R/u', $text) ?: [];
+        $normalized = [];
+        foreach ($lines as $line) {
+            $line = trim((string) preg_replace('/[ \t]+/u', ' ', $line));
+            if ($line === '-') {
+                continue;
+            }
+            $normalized[] = $line;
+        }
+        $text = implode("\n", $normalized);
+        $text = (string) preg_replace("/\n{3,}/", "\n\n", $text);
+
+        return trim($text);
+    }
+
+    private function stripScriptAndStyle(string $html): string
+    {
+        return (string) preg_replace('/<(script|style)\b[^>]*>.*?<\/\1\s*>/is', '', $html);
+    }
+
+    private function decodeEntities(string $text, int $maxPasses = 2): string
+    {
+        for ($i = 0; $i < $maxPasses; $i++) {
+            $decoded = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if ($decoded === $text) {
+                break;
+            }
+            $text = $decoded;
+        }
+
+        return $this->replaceNbsp($text);
+    }
+
+    private function replaceNbsp(string $text): string
+    {
+        return str_replace("\xC2\xA0", ' ', $text);
     }
 
     /**
@@ -399,6 +505,11 @@ class ApplyLinkExtractor
      */
     public function sanitizeBodyForDisplay(string $body): string
     {
+        if (preg_match('/<[a-z][^>]*>/i', $body) === 1
+            || preg_match('/&(?:lt|gt|nbsp|amp|quot|apos|#\d+|#x[0-9a-f]+);/i', $body) === 1) {
+            $body = $this->htmlToMarkdown($body);
+        }
+
         $stripped = $this->stripPromoFooter($body);
         $lines = preg_split('/\R/u', $stripped) ?: [];
         $clean = [];
@@ -418,8 +529,8 @@ class ApplyLinkExtractor
             }
 
             // Strip any http(s) URL, www.* URL, t.me/* link, or @channel handle.
-            $line = (string) preg_replace('/https?:\/\/\S+/iu', '', $line);
-            $line = (string) preg_replace('/\b(?:www\.|t\.me\/|telegram\.me\/|bit\.ly\/|tinyurl\.com\/|wa\.me\/)\S+/iu', '', $line);
+            $line = (string) preg_replace('/https?:\/\/(?:[^\s*]|\*(?!\*))+/iu', '', $line);
+            $line = (string) preg_replace('/\b(?:www\.|t\.me\/|telegram\.me\/|bit\.ly\/|tinyurl\.com\/|wa\.me\/)(?:[^\s*]|\*(?!\*))+/iu', '', $line);
             $line = (string) preg_replace('/(?<![A-Za-z0-9._%+\-])@[A-Za-z0-9_]{3,}/u', '', $line);
 
             // Collapse stray punctuation left behind when a link was on a label line

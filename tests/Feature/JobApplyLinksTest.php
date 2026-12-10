@@ -582,4 +582,100 @@ HTML;
 
         $this->getJson('/api/mobile/job-news?region=unknown')->assertOk()->assertJsonCount(7, 'data.items');
     }
+
+    public function test_html_to_text_and_html_to_markdown_decode_double_encoded_html_and_preserve_markdown_invariants(): void
+    {
+        $headingPool = ['About the Role', 'Requirements', 'نبذة عن الوظيفة', 'المتطلبات الأساسية'];
+        $boldPool = ['Location:', 'Experience:', 'المقر:', 'الخبرة:'];
+        $bulletPool = [
+            'Build scalable backend APIs',
+            'تطوير واجهات البرمجة والخدمات الخلفية',
+            'Collaborate with product & design teams',
+            'خبرة في قواعد البيانات العلائقية',
+        ];
+
+        for ($i = 0; $i < 40; $i++) {
+            $heading = $headingPool[$i % count($headingPool)];
+            $bold = $boldPool[$i % count($boldPool)];
+            $b1 = $bulletPool[$i % count($bulletPool)];
+            $b2 = $bulletPool[($i + 1) % count($bulletPool)];
+            $tagLevel = ($i % 4) + 1;
+
+            $rawHtml = "<script>window.evil=1;</script><style>.x{display:none}</style>"
+                ."<h{$tagLevel}><strong>{$heading}</strong></h{$tagLevel}>"
+                ."<p><strong>{$bold} </strong>Riyadh&nbsp;&amp;&nbsp;Remote<strong>   </strong></p>"
+                ."<ul><li>{$b1}</li><li><strong>{$b2}</strong></li><li>   </li></ul>"
+                .'<p>Apply here: <a href="https://careers.example.com/apply/'.$i.'">https://careers.example.com/apply/'.$i.'</a></p>'
+                .'<p>تابعونا على تيليجرام @channel_'.$i.'</p>';
+
+            // Alternate single-encoded and double-encoded (Greenhouse-style) payloads.
+            $payload = $i % 2 === 0
+                ? htmlspecialchars($rawHtml, ENT_QUOTES | ENT_HTML5, 'UTF-8')
+                : htmlspecialchars(htmlspecialchars($rawHtml, ENT_QUOTES | ENT_HTML5, 'UTF-8'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+            // htmlToText strips all tags/entities and normalizes NBSP.
+            $plain = $this->links->htmlToText($payload);
+            $this->assertDoesNotMatchRegularExpression('/<[a-z\/]/i', $plain);
+            $this->assertStringNotContainsString('&lt;', $plain);
+            $this->assertStringNotContainsString("\xC2\xA0", $plain);
+            $this->assertStringNotContainsString('evil=1', $plain);
+            $this->assertStringContainsString($heading, $plain);
+
+            // htmlToMarkdown preserves headings, bullets, and non-empty bold.
+            $md = $this->links->htmlToMarkdown($payload);
+            $this->assertDoesNotMatchRegularExpression('/<[a-z\/][^>]*>/i', $md);
+            $this->assertStringNotContainsString('&lt;', $md);
+            $this->assertStringNotContainsString("\xC2\xA0", $md);
+            $this->assertStringNotContainsString('****', $md);
+            $this->assertStringNotContainsString('evil=1', $md);
+            $this->assertStringNotContainsString('display:none', $md);
+            $this->assertStringContainsString("## {$heading}", $md);
+            $this->assertStringContainsString("**{$bold}** Riyadh & Remote", $md);
+            $this->assertStringContainsString("- {$b1}", $md);
+            $this->assertStringContainsString("- **{$b2}**", $md);
+
+            // sanitizeBodyForDisplay preserves Markdown structure, strips URLs/@handles/promo, and is idempotent.
+            $sanitized = $this->links->sanitizeBodyForDisplay($payload);
+            $this->assertSame($sanitized, $this->links->sanitizeBodyForDisplay($sanitized), 'sanitizeBodyForDisplay not idempotent');
+            $this->assertStringContainsString("## {$heading}", $sanitized);
+            $this->assertStringContainsString("- {$b1}", $sanitized);
+            $this->assertStringContainsString("**{$bold}** Riyadh & Remote", $sanitized);
+            $this->assertStringNotContainsString('https://', $sanitized);
+            $this->assertStringNotContainsString('@channel_'.$i, $sanitized);
+            $this->assertStringNotContainsString('Apply here', $sanitized);
+        }
+    }
+
+    public function test_mobile_api_sanitizes_legacy_double_encoded_greenhouse_html_to_markdown(): void
+    {
+        $doubleEncoded = htmlspecialchars(
+            '<p><strong>About the Role</strong></p><p>Build reliable payment services.</p><ul><li>3+ years PHP/Laravel</li><li>Apply at https://boards.greenhouse.io/acme/jobs/1</li></ul>',
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8',
+        );
+
+        $job = JobNews::create([
+            'language' => 'en',
+            'title' => 'Backend Engineer',
+            'body' => $doubleEncoded,
+            'apply_url' => 'https://boards.greenhouse.io/acme/jobs/1',
+            'is_published' => true,
+            'published_at' => now(),
+            'valid_until' => now()->addDays(10)->toDateString(),
+            'source' => 'direct',
+            'external_source' => 'greenhouse_acme',
+            'external_id' => 'gh-legacy-1',
+        ]);
+
+        $body = (string) $this->getJson("/api/mobile/job-news/{$job->id}")
+            ->assertOk()
+            ->json('data.body');
+
+        $this->assertStringNotContainsString('<p>', $body);
+        $this->assertStringNotContainsString('<strong>', $body);
+        $this->assertStringNotContainsString('&lt;', $body);
+        $this->assertStringNotContainsString('https://', $body);
+        $this->assertStringContainsString('**About the Role**', $body);
+        $this->assertStringContainsString('- 3+ years PHP/Laravel', $body);
+    }
 }

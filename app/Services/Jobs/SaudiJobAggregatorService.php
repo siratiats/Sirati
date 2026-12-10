@@ -543,8 +543,8 @@ class SaudiJobAggregatorService
                 continue;
             }
 
-            $rawBody = html_entity_decode(strip_tags((string) ($item['content'] ?? '')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $cleanBody = $this->applyLinks->sanitizeBodyForDisplay(Str::limit($rawBody, 2500, ''));
+            $markdown = $this->applyLinks->htmlToMarkdown((string) ($item['content'] ?? ''));
+            $cleanBody = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
             $pubDate = $this->parsePublishedAt($item['updated_at'] ?? null);
             if ($this->isTooOld($pubDate)) {
                 $rejected['expired'] = ($rejected['expired'] ?? 0) + 1;
@@ -727,8 +727,8 @@ class SaudiJobAggregatorService
             $fetched++;
             $company = trim((string) ($item['company'] ?? ''));
             $location = trim((string) ($item['locations'] ?? 'المملكة العربية السعودية'));
-            $desc = html_entity_decode(strip_tags((string) ($item['description'] ?? '')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $cleanBody = $this->applyLinks->sanitizeBodyForDisplay($desc);
+            $markdown = $this->applyLinks->htmlToMarkdown((string) ($item['description'] ?? ''));
+            $cleanBody = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
             $pubDate = $this->parsePublishedAt($item['date'] ?? null);
             if ($this->isTooOld($pubDate)) {
                 $rejected['expired'] = ($rejected['expired'] ?? 0) + 1;
@@ -816,8 +816,8 @@ class SaudiJobAggregatorService
                 $fetched++;
                 $company = trim((string) ($item['company'] ?? ''));
                 $location = trim((string) ($item['location'] ?? $cityQuery));
-                $snippet = html_entity_decode(strip_tags((string) ($item['snippet'] ?? '')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $cleanBody = $this->applyLinks->sanitizeBodyForDisplay($snippet);
+                $markdown = $this->applyLinks->htmlToMarkdown((string) ($item['snippet'] ?? ''));
+                $cleanBody = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
                 $pubDate = $this->parsePublishedAt($item['updated'] ?? null);
                 if ($this->isTooOld($pubDate)) {
                     $rejected['expired'] = ($rejected['expired'] ?? 0) + 1;
@@ -936,12 +936,12 @@ class SaudiJobAggregatorService
             }
 
             $company = trim((string) ($item['company_name'] ?? ''));
-            $description = trim(strip_tags((string) ($item['description'] ?? '')));
+            $markdown = $this->applyLinks->htmlToMarkdown((string) ($item['description'] ?? ''));
+            $cleanDesc = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
             $urlLink = trim((string) ($item['url'] ?? ''));
             $pubDate = ! empty($item['publication_date']) ? Carbon::parse((string) $item['publication_date']) : now();
 
-            $match = $this->matcher->match($title, $description, 'remote');
-            $cleanDesc = $this->applyLinks->sanitizeBodyForDisplay($description);
+            $match = $this->matcher->match($title, $cleanDesc !== '' ? $cleanDesc : $markdown, 'remote');
             $directUrl = $this->applyLinks->isAllowedApplyUrl($urlLink) ? $urlLink : null;
 
             $jobData = [
@@ -1027,18 +1027,17 @@ class SaudiJobAggregatorService
             $fetched++;
             $title = trim((string) $item->title);
             $link = trim((string) $item->link);
-            $description = trim(strip_tags((string) $item->description));
+            $markdown = $this->applyLinks->htmlToMarkdown((string) $item->description);
+            $cleanDesc = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
             $pubDate = ! empty($item->pubDate) ? Carbon::parse((string) $item->pubDate) : now();
             $guid = ! empty($item->guid) ? trim((string) $item->guid) : md5($link ?: $title);
 
             if ($title === '') continue;
 
             $company = $this->extractCompany($title);
-            $location = $this->extractLocation($title.' '.$description);
+            $location = $this->extractLocation($title.' '.$cleanDesc);
 
-            $match = $this->matcher->match($title, $description, $location);
-
-            $cleanDesc = $this->applyLinks->sanitizeBodyForDisplay($description);
+            $match = $this->matcher->match($title, $cleanDesc !== '' ? $cleanDesc : $markdown, $location);
             $directUrl = $this->applyLinks->isAllowedApplyUrl($link) ? $link : null;
 
             $jobData = [
