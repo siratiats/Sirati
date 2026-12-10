@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\BuildsMobileAuthPayload;
+use App\Models\City;
 use App\Models\JobTitle;
 use App\Models\User;
 use App\Services\CvTemplateRenderer;
@@ -37,6 +38,7 @@ class MobileAuthController extends Controller
                 'name' => ['required', 'string', 'max:255'],
                 'email' => ['required', 'email', 'max:255', 'unique:users,email'],
                 'phone' => ['nullable', 'string', 'max:30'],
+                'city_code' => ['nullable', 'string', 'max:64', Rule::exists('cities', 'code')->where('is_active', true)],
                 'location' => ['nullable', 'string', 'max:120'],
                 'password' => ['required', 'string', 'min:8', 'confirmed'],
                 'device_name' => ['nullable', 'string', 'max:120'],
@@ -45,12 +47,14 @@ class MobileAuthController extends Controller
         );
 
         [$jobTitleId, $jobTitleOther] = $this->normalizedJobTitleFields($validated);
+        [$cityCode, $location] = $this->normalizedLocationFields($validated);
 
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'phone' => $validated['phone'] ?? null,
-            'location' => $validated['location'] ?? null,
+            'city_code' => $cityCode,
+            'location' => $location,
             'job_title_id' => $jobTitleId,
             'job_title_other' => $jobTitleOther,
             'password' => $validated['password'],
@@ -65,7 +69,7 @@ class MobileAuthController extends Controller
             report($e);
         }
 
-        return response()->json($this->tokenPayload($user->loadMissing('jobTitle'), $validated['device_name'] ?? null), 201);
+        return response()->json($this->tokenPayload($user->loadMissing(['jobTitle', 'city']), $validated['device_name'] ?? null), 201);
     }
 
     public function login(Request $request): JsonResponse
@@ -94,7 +98,7 @@ class MobileAuthController extends Controller
             }
         }
 
-        return response()->json($this->tokenPayload($user->loadMissing('jobTitle'), $validated['device_name'] ?? null));
+        return response()->json($this->tokenPayload($user->loadMissing(['jobTitle', 'city']), $validated['device_name'] ?? null));
     }
 
     public function verifyEmail(Request $request): JsonResponse
@@ -110,7 +114,7 @@ class MobileAuthController extends Controller
 
         return response()->json([
             'message' => ServerText::t('serverAuthEmailVerified'),
-            'data' => $this->userPayload($user->fresh()->loadMissing('jobTitle')),
+            'data' => $this->userPayload($user->fresh()->loadMissing(['jobTitle', 'city'])),
         ]);
     }
 
@@ -122,7 +126,7 @@ class MobileAuthController extends Controller
         if ($user->hasVerifiedEmail()) {
             return response()->json([
                 'message' => ServerText::t('serverAuthEmailAlreadyVerified'),
-                'data' => $this->userPayload($user->loadMissing('jobTitle')),
+                'data' => $this->userPayload($user->loadMissing(['jobTitle', 'city'])),
             ]);
         }
 
@@ -188,7 +192,7 @@ class MobileAuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => $this->userPayload($request->user()->loadMissing('jobTitle')),
+            'data' => $this->userPayload($request->user()->loadMissing(['jobTitle', 'city'])),
         ]);
     }
 
@@ -235,6 +239,7 @@ class MobileAuthController extends Controller
         $validated = $request->validate(
             $this->jobTitleRules($request) + [
                 'name' => ['required', 'string', 'max:255'],
+                'city_code' => ['sometimes', 'nullable', 'string', 'max:64', Rule::exists('cities', 'code')->where('is_active', true)],
                 'location' => ['sometimes', 'nullable', 'string', 'max:120'],
             ],
             $this->jobTitleMessages(),
@@ -244,11 +249,12 @@ class MobileAuthController extends Controller
         $user = $request->user();
         $user->name = $validated['name'];
 
-        // Email and phone stay read-only here; location is editable but, like
-        // the job title, only changes when the client sends it.
-        if (array_key_exists('location', $validated)) {
-            $location = trim((string) $validated['location']);
-            $user->location = $location === '' ? null : $location;
+        // Email and phone stay read-only here; location/city_code only change
+        // when the client sends at least one of them.
+        if (array_key_exists('city_code', $validated) || array_key_exists('location', $validated)) {
+            [$cityCode, $location] = $this->normalizedLocationFields($validated);
+            $user->city_code = $cityCode;
+            $user->location = $location;
         }
 
         // Only touch job title fields when the client sends them — older app
@@ -262,7 +268,7 @@ class MobileAuthController extends Controller
         $user->save();
 
         return response()->json([
-            'data' => $this->userPayload($user->fresh()->loadMissing('jobTitle')),
+            'data' => $this->userPayload($user->fresh()->loadMissing(['jobTitle', 'city'])),
         ]);
     }
 
@@ -296,7 +302,7 @@ class MobileAuthController extends Controller
         }
 
         return response()->json([
-            'data' => $this->userPayload($user->fresh()->loadMissing('jobTitle')),
+            'data' => $this->userPayload($user->fresh()->loadMissing(['jobTitle', 'city'])),
         ]);
     }
 
@@ -310,7 +316,7 @@ class MobileAuthController extends Controller
         }
 
         return response()->json([
-            'data' => $this->userPayload($user->fresh()->loadMissing('jobTitle')),
+            'data' => $this->userPayload($user->fresh()->loadMissing(['jobTitle', 'city'])),
         ]);
     }
 
@@ -445,5 +451,51 @@ class MobileAuthController extends Controller
         }
 
         return [$jobTitleId, $jobTitleOther];
+    }
+
+    /**
+     * Resolves canonical city_code and human-readable location while keeping
+     * full backward compatibility with older app builds that send only location.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array{0: string|null, 1: string|null}
+     */
+    private function normalizedLocationFields(array $validated): array
+    {
+        $hasCityCode = array_key_exists('city_code', $validated);
+        $hasLocation = array_key_exists('location', $validated);
+
+        if ($hasCityCode) {
+            $cityCode = is_string($validated['city_code']) ? trim($validated['city_code']) : '';
+            $rawLocation = $hasLocation ? trim((string) $validated['location']) : '';
+
+            if ($cityCode === '') {
+                if ($rawLocation === '') {
+                    return [null, null];
+                }
+                $resolved = City::resolveFromFreeText($rawLocation);
+
+                return [$resolved?->code, $rawLocation];
+            }
+
+            $city = City::query()->where('code', $cityCode)->first();
+            if ($city !== null && $city->isOther()) {
+                return ['other', $rawLocation !== '' ? $rawLocation : null];
+            }
+
+            return [$cityCode, $rawLocation !== '' ? $rawLocation : $city?->name_ar];
+        }
+
+        if ($hasLocation) {
+            $rawLocation = trim((string) $validated['location']);
+            if ($rawLocation === '') {
+                return [null, null];
+            }
+            $resolved = City::resolveFromFreeText($rawLocation);
+
+            return [$resolved?->code, $rawLocation];
+        }
+
+        return [null, null];
     }
 }

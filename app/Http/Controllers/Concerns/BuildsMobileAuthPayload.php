@@ -24,6 +24,9 @@ trait BuildsMobileAuthPayload
     protected function userPayload(User $user): array
     {
         $jobTitle = $user->relationLoaded('jobTitle') ? $user->jobTitle : $user->jobTitle()->first();
+        $city = $user->relationLoaded('city')
+            ? $user->city
+            : ($user->city_code ? $user->city()->first() : null);
 
         return [
             'id' => $user->id,
@@ -31,6 +34,15 @@ trait BuildsMobileAuthPayload
             'email' => $user->email,
             'phone' => $user->phone,
             'location' => $user->location,
+            'city_code' => $user->city_code,
+            'city' => $city ? [
+                'code' => $city->code,
+                'name_ar' => $city->name_ar,
+                'name_en' => $city->name_en,
+                'region' => $city->region,
+                'province_ar' => $city->province_ar,
+                'province_en' => $city->province_en,
+            ] : null,
             'avatar_url' => $user->avatar_path ? asset('storage/'.$user->avatar_path) : null,
             'job_title_id' => $user->job_title_id,
             'job_title_other' => $user->job_title_other,

@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Cv\CvExportGuard;
+use App\Http\Resources\CityResource;
 use App\Http\Resources\JobTitleResource;
+use App\Models\City;
 use App\Models\CvTemplate;
 use App\Models\EducationContent;
 use App\Models\GeneratedCv;
@@ -174,6 +176,18 @@ class MobileContentController extends Controller
         });
 
         return JobTitleResource::collection($titles);
+    }
+
+    public function cities(): AnonymousResourceCollection
+    {
+        $cities = Cache::remember('mobile.cities.active.v1', now()->addDay(), function () {
+            return City::query()
+                ->active()
+                ->ordered()
+                ->get();
+        });
+
+        return CityResource::collection($cities);
     }
 
     public function cvTemplates(Request $request): array
@@ -413,6 +427,7 @@ class MobileContentController extends Controller
                     'job_title_id' => $user?->job_title_id,
                     'job_title_name' => $matcher->roleNameFor($user, $language),
                     'location' => $user?->location,
+                    'city_code' => $user?->city_code,
                 ],
                 'items' => $items,
             ],

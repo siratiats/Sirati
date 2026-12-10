@@ -29,6 +29,7 @@ class User extends Authenticatable implements MustVerifyEmail
         'email',
         'phone',
         'location',
+        'city_code',
         'job_title_id',
         'job_title_other',
         'password',
@@ -215,6 +216,11 @@ class User extends Authenticatable implements MustVerifyEmail
     public function jobTitle(): BelongsTo
     {
         return $this->belongsTo(JobTitle::class);
+    }
+
+    public function city(): BelongsTo
+    {
+        return $this->belongsTo(City::class, 'city_code', 'code');
     }
 
     public function cvAnalyses(): HasMany

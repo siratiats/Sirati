@@ -51,6 +51,7 @@ Route::get('/mobile/education', [MobileContentController::class, 'education']);
 Route::get('/mobile/education/{educationContent}', [MobileContentController::class, 'educationShow']);
 Route::get('/mobile/cv-templates', [MobileContentController::class, 'cvTemplates']);
 Route::get('/mobile/job-titles', [MobileContentController::class, 'jobTitles']);
+Route::get('/mobile/cities', [MobileContentController::class, 'cities']);
 Route::get('/mobile/job-news', [MobileContentController::class, 'jobNews']);
 Route::get('/mobile/job-news/{jobNews}', [MobileContentController::class, 'jobNewsShow']);
 Route::get('/generated-cvs/{generatedCv}/pdf', [GeneratedCvController::class, 'downloadPdf'])

@@ -176,6 +176,42 @@ class JobProfileMatcherService
     /** The user's location as a stored city code (e.g. "riyadh"), if recognised. */
     private function cityCodeFor(User $user): ?string
     {
+        $code = trim((string) ($user->city_code ?? ''));
+        if ($code !== '' && $code !== 'other') {
+            if (isset(SaudiCities::CITIES[$code])) {
+                return $code;
+            }
+
+            $hubMap = [
+                'buraidah' => 'qassim',
+                'unaizah' => 'qassim',
+                'rass' => 'qassim',
+                'mithnab' => 'qassim',
+                'bukayriyah' => 'qassim',
+                'badaya' => 'qassim',
+                'asyah' => 'qassim',
+                'uyun_aljawa' => 'qassim',
+                'riyadh_alkhabra' => 'qassim',
+                'nabhaniyah' => 'qassim',
+                'shamasiah' => 'qassim',
+                'uqlat_alsuqur' => 'qassim',
+                'sakaka' => 'jouf',
+                'dumat_aljandal' => 'jouf',
+                'tabarjal' => 'jouf',
+                'diriyah' => 'riyadh',
+                'muzahmiyah' => 'riyadh',
+                'dilam' => 'riyadh',
+                'saihat' => 'qatif',
+                'safwa' => 'qatif',
+                'tarout' => 'qatif',
+                'kaec' => 'rabigh',
+            ];
+
+            if (isset($hubMap[$code])) {
+                return $hubMap[$code];
+            }
+        }
+
         $location = trim((string) ($user->location ?? ''));
         if ($location === '') {
             return null;

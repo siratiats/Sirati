@@ -984,6 +984,41 @@ class DashboardMetrics
     }
 
     /**
+     * Structured user distribution by canonical city_code for admin reports.
+     *
+     * @return list<array{city_code: ?string, name_ar: ?string, name_en: ?string, region: ?string, count: int}>
+     */
+    public function usersByCity(int $limit = 15): array
+    {
+        if (! $this->tableExists('users')) {
+            return [];
+        }
+
+        $hasCities = $this->tableExists('cities') && Schema::hasColumn('users', 'city_code');
+        if (! $hasCities) {
+            return [];
+        }
+
+        return DB::table('users')
+            ->leftJoin('cities', 'cities.code', '=', 'users.city_code')
+            ->selectRaw('users.city_code, cities.name_ar, cities.name_en, cities.region, COUNT(*) as users_count')
+            ->whereNotNull('users.city_code')
+            ->where('users.city_code', '!=', '')
+            ->groupBy('users.city_code', 'cities.name_ar', 'cities.name_en', 'cities.region')
+            ->orderByDesc('users_count')
+            ->limit($limit)
+            ->get()
+            ->map(static fn (object $row): array => [
+                'city_code' => $row->city_code,
+                'name_ar' => $row->name_ar,
+                'name_en' => $row->name_en,
+                'region' => $row->region,
+                'count' => (int) $row->users_count,
+            ])
+            ->all();
+    }
+
+    /**
      * Only when ai_call_logs records failures (a status column); it does not today.
      */
     private function logErrorRate(callable $base, int $calls): ?float
