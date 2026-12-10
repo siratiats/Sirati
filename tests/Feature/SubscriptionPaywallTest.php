@@ -74,8 +74,8 @@ class SubscriptionPaywallTest extends TestCase
             ->assertJsonPath('paywall.trial_days', 3)
             ->assertJsonCount(3, 'paywall.plans')
             ->assertJsonPath('paywall.plans.0.product_id', 'com.sirati.pro.monthly')
-            ->assertJsonPath('paywall.plans.0.trial_days', 0)
-            ->assertJsonPath('paywall.plans.1.trial_days', 0)
+            ->assertJsonPath('paywall.plans.0.trial_days', 3)
+            ->assertJsonPath('paywall.plans.1.trial_days', 3)
             ->assertJsonPath('paywall.plans.2.trial_days', 3);
     }
 
@@ -423,7 +423,7 @@ class SubscriptionPaywallTest extends TestCase
         }
     }
 
-    public function test_only_annual_plan_carries_free_trial_and_other_plan_attributes_are_preserved(): void
+    public function test_all_subscription_plans_carry_three_day_free_trial_and_preserve_attributes(): void
     {
         $response = $this->getJson('/api/mobile/subscription-plans')
             ->assertOk()
@@ -441,12 +441,12 @@ class SubscriptionPaywallTest extends TestCase
         $this->assertSame('P1M', $byKey['monthly']['period']);
         $this->assertEquals(19.99, $byKey['monthly']['price']);
         $this->assertFalse($byKey['monthly']['is_default']);
-        $this->assertSame(0, $byKey['monthly']['trial_days']);
+        $this->assertSame(3, $byKey['monthly']['trial_days']);
 
         $this->assertSame('P6M', $byKey['semiannual']['period']);
         $this->assertEquals(99.00, $byKey['semiannual']['price']);
         $this->assertTrue($byKey['semiannual']['is_default']);
-        $this->assertSame(0, $byKey['semiannual']['trial_days']);
+        $this->assertSame(3, $byKey['semiannual']['trial_days']);
 
         $this->assertSame('P1Y', $byKey['annual']['period']);
         $this->assertEquals(179.99, $byKey['annual']['price']);
@@ -457,7 +457,7 @@ class SubscriptionPaywallTest extends TestCase
             static fn (array $p): string => $p['key'],
             array_filter($plans, static fn (array $p): bool => ($p['trial_days'] ?? 0) > 0),
         ));
-        $this->assertSame(['annual'], $trialPlanKeys);
+        $this->assertSame(['monthly', 'semiannual', 'annual'], $trialPlanKeys);
     }
 
     public function test_plan_trial_days_clamps_negative_and_omitted_values_to_zero(): void
