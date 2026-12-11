@@ -7,6 +7,7 @@ use App\Cv\CvDocument;
 use App\Cv\CvExportGuard;
 use App\Cv\TemplateSwitch;
 use App\Enums\AiStatus;
+use App\Http\Requests\Cv\StoreGeneratedCvRequest;
 use App\Http\Resources\GeneratedCvResource;
 use App\Jobs\GenerateCvContentJob;
 use App\Models\CvAnalysis;
@@ -46,12 +47,12 @@ class GeneratedCvController extends Controller
         return view('generated-cvs.create');
     }
 
-    public function store(Request $request, CvAiProvider $openAi, AtsScoringService $scorer)
+    public function store(StoreGeneratedCvRequest $request, CvAiProvider $openAi, AtsScoringService $scorer)
     {
         $isGuest = $request->user() === null;
         $queueAi = ! $isGuest;
         $generatedCv = $this->createGeneratedCv(
-            $this->validatedPayload($request),
+            $request->validatedPayload(),
             $openAi,
             $scorer,
             $request->user()?->id,
@@ -69,7 +70,7 @@ class GeneratedCvController extends Controller
         ]));
     }
 
-    public function storeApi(Request $request, CvAiProvider $openAi, AtsScoringService $scorer)
+    public function storeApi(StoreGeneratedCvRequest $request, CvAiProvider $openAi, AtsScoringService $scorer)
     {
         $existing = Idempotency::find($request, GeneratedCv::query());
         if ($existing instanceof GeneratedCv) {
@@ -81,7 +82,7 @@ class GeneratedCvController extends Controller
 
         $queueAi = $request->header('X-Sirati-Async') === '1';
         $generatedCv = $this->createGeneratedCv(
-            $this->validatedPayload($request),
+            $request->validatedPayload(),
             $openAi,
             $scorer,
             $request->user()->id,
@@ -101,12 +102,12 @@ class GeneratedCvController extends Controller
             ->setStatusCode(201);
     }
 
-    public function updateApi(GeneratedCv $generatedCv, Request $request, CvAiProvider $openAi, AtsScoringService $scorer)
+    public function updateApi(GeneratedCv $generatedCv, StoreGeneratedCvRequest $request, CvAiProvider $openAi, AtsScoringService $scorer)
     {
         $this->authorizeApiAccess($request, $generatedCv);
 
         $queueAi = $request->header('X-Sirati-Async') === '1';
-        $this->updateGeneratedCv($generatedCv, $this->validatedPayload($request), $openAi, $scorer, $queueAi);
+        $this->updateGeneratedCv($generatedCv, $request->validatedPayload(), $openAi, $scorer, $queueAi);
 
         if ($queueAi && $generatedCv->ai_status === AiStatus::Queued) {
             GenerateCvContentJob::dispatch($generatedCv->id);
@@ -162,7 +163,7 @@ class GeneratedCvController extends Controller
             'full_name' => ['nullable', 'string', 'max:160'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:40'],
-            'linkedin' => ['nullable', 'string', 'max:255'],
+            'linkedin' => ['nullable', 'string', 'max:255', 'not_regex:/^\s*(javascript|data|vbscript|file):/i'],
             'location' => ['nullable', 'string', 'max:160'],
             'language' => ['nullable', 'in:ar,en'],
         ]);
@@ -402,34 +403,6 @@ class GeneratedCvController extends Controller
                 ],
             ],
         ]);
-    }
-
-    private function validatedPayload(Request $request): array
-    {
-        return array_merge([
-            'email' => null,
-            'phone' => null,
-            'linkedin' => null,
-            'location' => null,
-            'job_description_input' => null,
-            'summary_input' => null,
-            'certifications_input' => null,
-        ], $request->validate([
-            'full_name' => ['required', 'string', 'max:160'],
-            'email' => ['required', 'email', 'max:255'],
-            'phone' => ['required', 'string', 'max:40'],
-            'linkedin' => ['nullable', 'string', 'max:255'],
-            'location' => ['nullable', 'string', 'max:160'],
-            'target_job_title' => ['required', 'string', 'max:160'],
-            'job_description_input' => ['nullable', 'string', 'max:4000'],
-            'language' => ['required', 'in:ar,en'],
-            'summary_input' => ['nullable', 'string', 'max:2000'],
-            'skills_input' => ['required', 'string', 'max:3000'],
-            'experience_input' => ['required', 'string', 'min:80', 'max:12000'],
-            'education_input' => ['required', 'string', 'max:3000'],
-            'certifications_input' => ['nullable', 'string', 'max:3000'],
-            'document' => ['nullable', 'array'],
-        ]));
     }
 
     private function createGeneratedCv(

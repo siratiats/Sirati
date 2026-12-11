@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Http\Requests\Cv;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreGeneratedCvRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+
+        if ($this->has('email')) {
+            $merge['email'] = strtolower(trim((string) $this->input('email')));
+        }
+        if ($this->has('full_name')) {
+            $merge['full_name'] = trim((string) $this->input('full_name'));
+        }
+        if ($this->has('linkedin')) {
+            $raw = $this->input('linkedin');
+            $merge['linkedin'] = is_string($raw) && trim($raw) !== '' ? trim($raw) : null;
+        }
+
+        if ($merge !== []) {
+            $this->merge($merge);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function rules(): array
+    {
+        return [
+            'full_name' => ['required', 'string', 'max:160'],
+            'email' => ['required', 'email', 'max:255'],
+            'phone' => ['required', 'string', 'max:40'],
+            'linkedin' => [
+                'nullable',
+                'string',
+                'max:255',
+                'not_regex:/^\s*(javascript|data|vbscript|file):/i',
+            ],
+            'location' => ['nullable', 'string', 'max:160'],
+            'target_job_title' => ['required', 'string', 'max:160'],
+            'job_description_input' => ['nullable', 'string', 'max:4000'],
+            'language' => ['required', 'in:ar,en'],
+            'summary_input' => ['nullable', 'string', 'max:2000'],
+            'skills_input' => ['required', 'string', 'max:3000'],
+            'experience_input' => ['required', 'string', 'min:80', 'max:12000'],
+            'education_input' => ['required', 'string', 'max:3000'],
+            'certifications_input' => ['nullable', 'string', 'max:3000'],
+            'document' => ['nullable', 'array', 'max:30'],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function validatedPayload(): array
+    {
+        return array_merge([
+            'email' => null,
+            'phone' => null,
+            'linkedin' => null,
+            'location' => null,
+            'job_description_input' => null,
+            'summary_input' => null,
+            'certifications_input' => null,
+        ], $this->validated());
+    }
+}

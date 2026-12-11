@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use App\Http\Controllers\Admin\LabelController;
 use App\Http\Controllers\Admin\LanguageController;
@@ -51,7 +51,7 @@ Route::middleware('throttle:60,1,web-public')->group(function () {
         }
     }
 
-    Route::post('/landing-leads', [LandingLeadController::class, 'store'])->name('landing-leads.store');
+    Route::post('/landing-leads', [LandingLeadController::class, 'store'])->middleware('throttle:landing-leads')->name('landing-leads.store');
 
     Route::redirect('/login', '/admin/login')->name('login');
 
@@ -71,7 +71,7 @@ Route::middleware('throttle:60,1,web-public')->group(function () {
 
 Route::middleware('guest')->group(function () {
     Route::get('/admin/login', [AdminAuthController::class, 'create'])->name('admin.login');
-    Route::post('/admin/login', [AdminAuthController::class, 'store'])->name('admin.login.store');
+    Route::post('/admin/login', [AdminAuthController::class, 'store'])->middleware('throttle:admin-login')->name('admin.login.store');
 });
 
 Route::middleware('auth')->group(function () {
@@ -135,3 +135,4 @@ Route::middleware('auth')->group(function () {
     Route::get('/admin/users', [AdminUserController::class, 'index'])->name('admin.users.index');
     Route::get('/admin/users/{user}', [AdminUserController::class, 'show'])->name('admin.users.show');
 });
+

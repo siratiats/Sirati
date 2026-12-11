@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\BuildsMobileAuthPayload;
+use App\Http\Requests\Auth\RegisterRequest;
+use App\Http\Requests\Auth\UpdateProfileRequest;
 use App\Models\City;
 use App\Models\JobTitle;
 use App\Models\User;
@@ -20,6 +22,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
 class MobileAuthController extends Controller
@@ -31,25 +34,9 @@ class MobileAuthController extends Controller
         private readonly PasswordResetService $passwordReset,
     ) {}
 
-    public function register(Request $request): JsonResponse
+    public function register(RegisterRequest $request): JsonResponse
     {
-        $validated = $request->validate(
-            $this->jobTitleRules($request) + [
-                'name' => ['required', 'string', 'max:255'],
-                'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-                'phone' => ['nullable', 'string', 'max:30'],
-                'city_code' => ['nullable', 'string', 'max:64', Rule::exists('cities', 'code')->where('is_active', true)],
-                'location' => [
-                    'nullable',
-                    'string',
-                    'max:120',
-                    Rule::requiredIf(fn (): bool => trim((string) $request->input('city_code')) === 'other'),
-                ],
-                'password' => ['required', 'string', 'min:8', 'confirmed'],
-                'device_name' => ['nullable', 'string', 'max:120'],
-            ],
-            $this->jobTitleMessages(),
-        );
+        $validated = $request->validated();
 
         [$jobTitleId, $jobTitleOther] = $this->normalizedJobTitleFields($validated);
         [$cityCode, $location] = $this->normalizedLocationFields($validated);
@@ -172,7 +159,7 @@ class MobileAuthController extends Controller
         $validated = $request->validate([
             'email' => ['required', 'email'],
             'code' => ['required', 'string', 'size:6'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', Password::defaults(), 'confirmed'],
         ]);
 
         $user = User::where('email', $validated['email'])->first();
@@ -214,7 +201,7 @@ class MobileAuthController extends Controller
     {
         $validated = $request->validate([
             'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password' => ['required', 'string', Password::defaults(), 'confirmed'],
         ]);
 
         /** @var User $user */
@@ -239,21 +226,9 @@ class MobileAuthController extends Controller
         ]);
     }
 
-    public function updateProfile(Request $request): JsonResponse
+    public function updateProfile(UpdateProfileRequest $request): JsonResponse
     {
-        $validated = $request->validate(
-            $this->jobTitleRules($request) + [
-                'name' => ['required', 'string', 'max:255'],
-                'city_code' => ['sometimes', 'nullable', 'string', 'max:64', Rule::exists('cities', 'code')->where('is_active', true)],
-                'location' => [
-                    Rule::requiredIf(fn (): bool => trim((string) $request->input('city_code')) === 'other'),
-                    'nullable',
-                    'string',
-                    'max:120',
-                ],
-            ],
-            $this->jobTitleMessages(),
-        );
+        $validated = $request->validated();
 
         /** @var User $user */
         $user = $request->user();
@@ -396,44 +371,6 @@ class MobileAuthController extends Controller
         return response()->json([
             'message' => ServerText::t('serverAuthAccountDeleted'),
         ]);
-    }
-
-    /**
-     * @return array<string, list<ValidationRule|string>>
-     */
-    private function jobTitleRules(Request $request): array
-    {
-        return [
-            'job_title_id' => ['nullable', 'integer', 'exists:job_titles,id'],
-            'job_title_other' => [
-                'nullable',
-                'string',
-                'max:120',
-                Rule::requiredIf(fn (): bool => $this->selectedJobTitleIsOther($request->input('job_title_id'))),
-            ],
-        ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function jobTitleMessages(): array
-    {
-        return [
-            'job_title_other.required' => ServerText::t('serverAuthJobTitleOtherRequired'),
-        ];
-    }
-
-    private function selectedJobTitleIsOther(mixed $jobTitleId): bool
-    {
-        if ($jobTitleId === null || $jobTitleId === '') {
-            return false;
-        }
-
-        return JobTitle::query()
-            ->whereKey($jobTitleId)
-            ->where('slug', 'other')
-            ->exists();
     }
 
     /**

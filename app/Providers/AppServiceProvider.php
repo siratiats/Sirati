@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
 use InvalidArgumentException;
 
 class AppServiceProvider extends ServiceProvider
@@ -104,7 +105,13 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        $this->configurePasswordDefaults();
         $this->configureRateLimiting();
+    }
+
+    protected function configurePasswordDefaults(): void
+    {
+        Password::defaults(static fn (): Password => Password::min(8));
     }
 
     /**
@@ -167,6 +174,16 @@ class AppServiceProvider extends ServiceProvider
                     ->by('day:'.$key)
                     ->response($dailyResponse),
             ];
+        });
+
+        RateLimiter::for('admin-login', static function (Request $request): Limit {
+            $email = strtolower(trim((string) $request->input('email')));
+
+            return Limit::perMinute(5)->by('admin-login:'.$email.'|'.$request->ip());
+        });
+
+        RateLimiter::for('landing-leads', static function (Request $request): Limit {
+            return Limit::perMinute(5)->by('landing-leads:'.$request->ip());
         });
     }
 }

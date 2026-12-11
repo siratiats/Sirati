@@ -38,20 +38,23 @@
             </div>
             <form method="POST" action="{{ route('admin.job-news.store') }}" data-ajax-form data-ajax-target="#job-news-tbody" data-ajax-dialog-target="#job-dialogs" data-ajax-empty-target="#job-news-empty" data-ajax-prepend="true">
                 @csrf
+                @if ($errors->any())
+                    <div class="alert alert-danger" role="alert">{{ $errors->first() }}</div>
+                @endif
                 <div class="grid grid-3">
-                    <label>Language<select name="language" required><option value="ar">Arabic</option><option value="en">English</option></select></label>
-                    <label>Company<input name="company" placeholder="Company name"></label>
-                    <label>Location<input name="location" placeholder="Riyadh or Remote"></label>
-                    <label>Published at<input name="published_at" type="datetime-local"></label>
-                    <label>Valid from<input name="valid_from" type="date"></label>
-                    <label>Valid until<input name="valid_until" type="date"></label>
-                    <label>Sort order<input name="sort_order" type="number" value="0" min="0"></label>
-                    <label>Source URL<input name="url" type="url" placeholder="https://..."></label>
-                    <label>Apply URL<input name="apply_url" type="url" placeholder="https://..."></label>
+                    <label>Language<select name="language" required><option value="ar" @selected(old('language', 'ar') === 'ar')>Arabic</option><option value="en" @selected(old('language') === 'en')>English</option></select></label>
+                    <label>Company<input name="company" value="{{ old('company') }}" maxlength="160" placeholder="Company name"></label>
+                    <label>Location<input name="location" value="{{ old('location') }}" maxlength="160" placeholder="Riyadh or Remote"></label>
+                    <label>Published at<input name="published_at" value="{{ old('published_at') }}" type="datetime-local"></label>
+                    <label>Valid from<input name="valid_from" value="{{ old('valid_from') }}" type="date"></label>
+                    <label>Valid until<input name="valid_until" value="{{ old('valid_until') }}" type="date"></label>
+                    <label>Sort order<input name="sort_order" type="number" value="{{ old('sort_order', 0) }}" min="0" max="10000"></label>
+                    <label>Source URL<input name="url" value="{{ old('url') }}" type="url" maxlength="255" placeholder="https://...">@error('url') <span class="error">{{ $message }}</span> @enderror</label>
+                    <label>Apply URL<input name="apply_url" value="{{ old('apply_url') }}" type="url" maxlength="500" placeholder="https://...">@error('apply_url') <span class="error">{{ $message }}</span> @enderror</label>
                 </div>
-                <label>Title<input name="title" required></label>
-                <label>Description<textarea name="body" required placeholder="Write the job description, requirements, and application details."></textarea></label>
-                <label style="display: flex; gap: 8px; align-items: center;"><input type="checkbox" name="is_published" value="1" checked style="width: auto;"> Published in app</label>
+                <label>Title<input name="title" value="{{ old('title') }}" maxlength="180" required>@error('title') <span class="error">{{ $message }}</span> @enderror</label>
+                <label>Description<textarea name="body" maxlength="3000" required placeholder="Write the job description, requirements, and application details.">{{ old('body') }}</textarea>@error('body') <span class="error">{{ $message }}</span> @enderror</label>
+                <label style="display: flex; gap: 8px; align-items: center;"><input type="checkbox" name="is_published" value="1" @checked(old('is_published', true)) style="width: auto;"> Published in app</label>
                 <div class="filter-actions"><button class="button" type="submit" data-loading-button><span data-loading-label>Save job</span></button><button class="button button-secondary" type="button" onclick="document.getElementById('job-create-dialog').close()">Cancel</button></div>
             </form>
         </div>
@@ -70,7 +73,7 @@
             <form method="POST" action="{{ route('admin.job-news.import') }}" enctype="multipart/form-data" data-loading-form>
                 @csrf
                 <label>Jobs file
-                    <input type="file" name="jobs_file" accept=".xlsx,.xls,.csv,.ods" required>
+                    <input type="file" name="jobs_file" accept=".xlsx,.xls,.csv,.txt,.ods" required>
                 </label>
                 <button class="button" type="submit" data-loading-button><span data-loading-label>Upload jobs</span></button>
             </form>

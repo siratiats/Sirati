@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Contracts\CvAiProvider;
 use App\Enums\AiStatus;
 use App\Enums\ResumeClassification;
+use App\Http\Requests\Cv\StoreCvAnalysisRequest;
 use App\Http\Resources\CvAnalysisResource;
 use App\Jobs\GenerateCvAdviceJob;
 use App\Models\CvAnalysis;
@@ -39,7 +40,7 @@ class CvAnalysisController extends Controller
         ]);
     }
 
-    public function store(Request $request, CvTextExtractor $extractor, AtsScoringService $scorer, CvAiProvider $openAi)
+    public function store(StoreCvAnalysisRequest $request, CvTextExtractor $extractor, AtsScoringService $scorer, CvAiProvider $openAi)
     {
         $isGuest = $request->user() === null;
         $queueAi = ! $isGuest;
@@ -61,7 +62,7 @@ class CvAnalysisController extends Controller
         ]));
     }
 
-    public function storeApi(Request $request, CvTextExtractor $extractor, AtsScoringService $scorer, CvAiProvider $openAi)
+    public function storeApi(StoreCvAnalysisRequest $request, CvTextExtractor $extractor, AtsScoringService $scorer, CvAiProvider $openAi)
     {
         $existing = Idempotency::find($request, CvAnalysis::query());
         if ($existing instanceof CvAnalysis) {
@@ -101,25 +102,14 @@ class CvAnalysisController extends Controller
     }
 
     private function createAnalysis(
-        Request $request,
+        StoreCvAnalysisRequest $request,
         CvTextExtractor $extractor,
         AtsScoringService $scorer,
         CvAiProvider $openAi,
         bool $queueAi = false,
         bool $skipAi = false,
     ): CvAnalysis {
-        $validated = $request->validate([
-            'target_job_title' => ['required', 'string', 'max:160'],
-            'job_description' => ['nullable', 'string', 'max:4000'],
-            'resume_text' => ['nullable', 'string'],
-            'resume_file' => ['nullable', 'file', 'max:5120', 'mimes:pdf,txt'],
-        ]);
-
-        if (! $request->filled('resume_text') && ! $request->hasFile('resume_file')) {
-            throw ValidationException::withMessages([
-                'resume_text' => ServerText::t('serverAnalysisResumeRequired'),
-            ]);
-        }
+        $validated = $request->validated();
 
         $extracted = $extractor->extract($request);
 

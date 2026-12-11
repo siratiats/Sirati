@@ -3,6 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\AuthorizesAdmin;
+use App\Http\Requests\Admin\BulkUpdateJobNewsRequest;
+use App\Http\Requests\Admin\SendNotificationRequest;
+use App\Http\Requests\Admin\StoreCvTemplateRequest;
+use App\Http\Requests\Admin\StoreEducationContentRequest;
+use App\Http\Requests\Admin\StoreJobNewsRequest;
 use App\Jobs\EnrichJobNewsWithGeminiJob;
 use App\Jobs\SendBulkNotificationJob;
 use App\Models\CvAnalysis;
@@ -408,7 +413,7 @@ class AdminController extends Controller
     {
         $this->authorizeAdmin($request);
 
-        $validated = $request->validate($this->notificationAudienceRules());
+        $validated = $request->validate(SendNotificationRequest::audienceRules());
 
         $count = $this->recipientQuery(
             audience: $validated['audience'],
@@ -420,18 +425,11 @@ class AdminController extends Controller
         return response()->json(['count' => $count]);
     }
 
-    public function sendNotification(Request $request)
+    public function sendNotification(SendNotificationRequest $request)
     {
         $this->authorizeAdmin($request);
 
-        $validated = $request->validate(array_merge([
-            'title' => ['required', 'string', 'max:180'],
-            'body' => ['required', 'string', 'max:1000'],
-            'type' => ['nullable', 'string', 'max:60'],
-            'action_type' => ['nullable', 'in:screen,url,notifications'],
-            'action_url' => ['nullable', 'required_if:action_type,screen', 'required_if:action_type,url', 'string', 'max:255'],
-            'mode' => ['nullable', 'in:send,test'],
-        ], $this->notificationAudienceRules()));
+        $validated = $request->validated();
 
         $isTest = ($validated['mode'] ?? 'send') === 'test';
 
@@ -486,22 +484,6 @@ class AdminController extends Controller
             : "Notification queued for {$campaign->recipients_queued} recipient(s).";
 
         return redirect()->route('admin.notifications.index')->with('status', $message);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function notificationAudienceRules(): array
-    {
-        $categories = array_keys(AtsScoringService::jobKeywords());
-
-        return [
-            'audience' => ['required', 'in:all,emails'],
-            'emails' => ['nullable', 'string', 'max:5000'],
-            'job_title_ids' => ['nullable', 'array'],
-            'job_title_ids.*' => ['integer', 'exists:job_titles,id'],
-            'job_title_category' => ['nullable', 'string', Rule::in($categories)],
-        ];
     }
 
     /**
@@ -610,11 +592,11 @@ class AdminController extends Controller
         ];
     }
 
-    public function storeCvTemplate(Request $request)
+    public function storeCvTemplate(StoreCvTemplateRequest $request)
     {
         $this->authorizeAdmin($request);
 
-        $validated = $this->validatedCvTemplateData($request);
+        $validated = $request->normalizedData();
         $template = null;
 
         DB::transaction(function () use (&$template, $validated, $request): void {
@@ -649,11 +631,11 @@ class AdminController extends Controller
         return redirect()->route('admin.cv-templates.index')->with('status', 'CV template saved.');
     }
 
-    public function updateCvTemplate(Request $request, CvTemplate $cvTemplate)
+    public function updateCvTemplate(StoreCvTemplateRequest $request, CvTemplate $cvTemplate)
     {
         $this->authorizeAdmin($request);
 
-        $validated = $this->validatedCvTemplateData($request, $cvTemplate);
+        $validated = $request->normalizedData($cvTemplate);
 
         DB::transaction(function () use ($cvTemplate, $validated, $request): void {
             if ($validated['is_default']) {
@@ -702,28 +684,11 @@ class AdminController extends Controller
         return redirect()->route('admin.cv-templates.index')->with('status', 'CV template archived.');
     }
 
-    public function storeEducationContent(Request $request)
+    public function storeEducationContent(StoreEducationContentRequest $request)
     {
         $this->authorizeAdmin($request);
 
-        $content = EducationContent::create($request->validate([
-            'language' => ['required', 'in:ar,en'],
-            'type' => ['required', 'in:study,certificate,news'],
-            'title' => ['required', 'string', 'max:180'],
-            'body' => ['required', 'string', 'max:2000'],
-            'duration_label' => ['nullable', 'string', 'max:80'],
-            'target_role' => ['nullable', 'string', 'max:120'],
-            'badge' => ['nullable', 'string', 'max:80'],
-            'button_label' => ['nullable', 'string', 'max:80'],
-            'icon' => ['nullable', 'string', 'max:40'],
-            'sort_order' => ['nullable', 'integer', 'min:0', 'max:10000'],
-            'is_featured' => ['nullable', 'boolean'],
-            'is_published' => ['nullable', 'boolean'],
-        ]) + [
-            'sort_order' => 0,
-            'is_featured' => false,
-            'is_published' => false,
-        ]);
+        $content = EducationContent::create($request->normalizedData());
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -750,13 +715,11 @@ class AdminController extends Controller
         return redirect()->route('admin.education.index')->with('status', 'Education content deleted.');
     }
 
-    public function storeJobNews(Request $request)
+    public function storeJobNews(StoreJobNewsRequest $request)
     {
         $this->authorizeAdmin($request);
 
-        $jobNews = JobNews::create($this->validatedJobNewsData($request) + [
-            'sort_order' => 0,
-            'is_published' => false,
+        $jobNews = JobNews::create($request->normalizedData() + [
             'source' => JobsImportService::SOURCE_MANUAL,
         ]);
 
@@ -779,25 +742,21 @@ class AdminController extends Controller
         return redirect()->route('admin.jobs.index')->with('status', 'Job saved.');
     }
 
-    public function updateJobNews(Request $request, JobNews $jobNews)
+    public function updateJobNews(StoreJobNewsRequest $request, JobNews $jobNews)
     {
         $this->authorizeAdmin($request);
 
-        $jobNews->update($this->validatedJobNewsData($request));
+        $jobNews->update($request->normalizedData());
 
         return redirect()->route('admin.jobs.index', $request->only(['job_q', 'job_source', 'job_status', 'job_language', 'jobs_page']))
             ->with('status', 'Job updated.');
     }
 
-    public function bulkUpdateJobNews(Request $request)
+    public function bulkUpdateJobNews(BulkUpdateJobNewsRequest $request)
     {
         $this->authorizeAdmin($request);
 
-        $validated = $request->validate([
-            'ids' => ['required', 'array', 'min:1'],
-            'ids.*' => ['integer', 'exists:job_news,id'],
-            'action' => ['required', 'in:publish,unpublish,delete'],
-        ]);
+        $validated = $request->validated();
 
         $query = JobNews::query()->whereIn('id', $validated['ids']);
         $count = $query->count();
@@ -906,114 +865,6 @@ class AdminController extends Controller
         );
     }
 
-    private function validatedCvTemplateData(Request $request, ?CvTemplate $template = null): array
-    {
-        $validated = $request->validate([
-            'name_ar' => ['required', 'string', 'max:120'],
-            'name_en' => ['required', 'string', 'max:120'],
-            'slug' => ['nullable', 'alpha_dash', 'max:140', Rule::unique('cv_templates', 'slug')->ignore($template?->id)],
-            'renderer_key' => ['required', Rule::in(array_keys(config('cv_templates.renderers', [])))],
-            'preview_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-            'language_direction' => ['required', 'in:rtl,ltr,both'],
-            'supported_languages' => ['required', 'array', 'min:1'],
-            'supported_languages.*' => ['in:ar,en'],
-            'supported_sections' => ['nullable', 'array'],
-            'supported_sections.*' => ['string', 'max:60'],
-            'primary_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'accent_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'is_active' => ['nullable', 'boolean'],
-            'is_default' => ['nullable', 'boolean'],
-            'sort_order' => ['nullable', 'integer', 'min:0', 'max:10000'],
-            // Layout style (config_json.style / section settings)
-            'style' => ['nullable', 'array'],
-            'style.text_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'style.muted_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'style.divider_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'style.font_size' => ['nullable', 'numeric', 'min:7', 'max:14'],
-            'style.name_size' => ['nullable', 'numeric', 'min:12', 'max:36'],
-            'style.section_title_size' => ['nullable', 'numeric', 'min:8', 'max:18'],
-            'style.uppercase_name' => ['nullable', 'boolean'],
-            'style.uppercase_section_titles' => ['nullable', 'boolean'],
-            'section_order' => ['nullable', 'string', 'max:300'],
-            'hidden_sections' => ['nullable', 'array'],
-            'hidden_sections.*' => ['string', Rule::in(config('cv_templates.section_order', []))],
-            'section_titles' => ['nullable', 'array'],
-            'section_titles.*.ar' => ['nullable', 'string', 'max:80'],
-            'section_titles.*.en' => ['nullable', 'string', 'max:80'],
-        ]);
-
-        $validated['slug'] = $validated['slug'] ?: Str::slug($validated['name_en'] ?: $validated['name_ar']);
-        $validated['supported_sections'] = array_values($validated['supported_sections'] ?? []);
-        $validated['color_tokens'] = array_filter([
-            'primary' => $validated['primary_color'] ?? null,
-            'accent' => $validated['accent_color'] ?? null,
-        ]);
-        $validated['config_json'] = $this->cvTemplateConfig($request, $validated, $template);
-        $validated['is_active'] = (bool) ($validated['is_active'] ?? false);
-        $validated['is_default'] = (bool) ($validated['is_default'] ?? false);
-        $validated['sort_order'] = (int) ($validated['sort_order'] ?? 0);
-
-        unset(
-            $validated['preview_image'], $validated['primary_color'], $validated['accent_color'],
-            $validated['style'], $validated['section_order'], $validated['hidden_sections'], $validated['section_titles'],
-        );
-
-        return $validated;
-    }
-
-    /**
-     * Merge admin layout settings into config_json, keeping unrelated metadata.
-     *
-     * @param  array<string, mixed>  $validated
-     * @return array<string, mixed>
-     */
-    private function cvTemplateConfig(Request $request, array $validated, ?CvTemplate $template): array
-    {
-        $config = $template?->config_json ?: [];
-
-        // Older forms without layout fields must not wipe saved settings.
-        if (! $request->has('style_form')) {
-            return $config;
-        }
-
-        $style = array_filter(
-            (array) ($validated['style'] ?? []),
-            fn (mixed $value): bool => $value !== null && $value !== '',
-        );
-        foreach (['uppercase_name', 'uppercase_section_titles'] as $flag) {
-            $style[$flag] = (bool) ($validated['style'][$flag] ?? false);
-        }
-        foreach (['font_size', 'name_size', 'section_title_size'] as $size) {
-            if (isset($style[$size])) {
-                $style[$size] = (float) $style[$size];
-            }
-        }
-
-        $known = config('cv_templates.section_order', []);
-        $order = array_values(array_unique(array_filter(
-            array_map('trim', explode(',', (string) ($validated['section_order'] ?? ''))),
-            fn (string $key): bool => in_array($key, $known, true),
-        )));
-
-        $titles = [];
-        foreach ((array) ($validated['section_titles'] ?? []) as $key => $labels) {
-            if (! in_array($key, $known, true)) {
-                continue;
-            }
-            $labels = array_filter(array_map(fn ($v) => trim((string) $v), (array) $labels));
-            if ($labels !== []) {
-                $titles[$key] = $labels;
-            }
-        }
-
-        $config['style'] = $style;
-        $config['section_order'] = $order;
-        $config['hidden_sections'] = array_values($validated['hidden_sections'] ?? []);
-        $config['section_titles'] = $titles;
-
-        return $config;
-    }
-
     private function storeCvTemplatePreview(Request $request, CvTemplate $template): void
     {
         if (! $request->hasFile('preview_image')) {
@@ -1026,27 +877,6 @@ class AdminController extends Controller
 
         $path = $request->file('preview_image')->store('cv-template-previews/'.$template->slug, 'public');
         $template->forceFill(['preview_image_path' => $path])->save();
-    }
-
-    private function validatedJobNewsData(Request $request): array
-    {
-        return $request->validate([
-            'language' => ['required', 'in:ar,en'],
-            'title' => ['required', 'string', 'max:180'],
-            'company' => ['nullable', 'string', 'max:160'],
-            'location' => ['nullable', 'string', 'max:160'],
-            'body' => ['required', 'string', 'max:3000'],
-            'url' => ['nullable', 'url', 'max:255'],
-            'apply_url' => ['nullable', 'url', 'max:500'],
-            'published_at' => ['nullable', 'date'],
-            'valid_from' => ['nullable', 'date'],
-            'valid_until' => ['nullable', 'date', 'after_or_equal:valid_from'],
-            'sort_order' => ['nullable', 'integer', 'min:0', 'max:10000'],
-            'is_published' => ['nullable', 'boolean'],
-        ]) + [
-            'sort_order' => 0,
-            'is_published' => false,
-        ];
     }
 
     public function grantUserPremium(Request $request, User $user)

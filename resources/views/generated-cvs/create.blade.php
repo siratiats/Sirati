@@ -15,12 +15,12 @@
             @csrf
 
             <div class="grid grid-2">
-                <label>{{ __('generated_cvs.create.full_name') }}<input name="full_name" value="{{ old('full_name') }}" required>@error('full_name') <span class="error">{{ $message }}</span> @enderror</label>
-                <label>{{ __('generated_cvs.create.target_job_title') }}<input name="target_job_title" value="{{ old('target_job_title') }}" required>@error('target_job_title') <span class="error">{{ $message }}</span> @enderror</label>
-                <label>{{ __('generated_cvs.create.email') }}<input type="email" name="email" value="{{ old('email') }}">@error('email') <span class="error">{{ $message }}</span> @enderror</label>
-                <label>{{ __('generated_cvs.create.phone') }}<input name="phone" value="{{ old('phone') }}">@error('phone') <span class="error">{{ $message }}</span> @enderror</label>
-                <label>{{ __('generated_cvs.create.linkedin') }}<input name="linkedin" value="{{ old('linkedin') }}" placeholder="https://linkedin.com/in/username">@error('linkedin') <span class="error">{{ $message }}</span> @enderror</label>
-                <label>{{ __('generated_cvs.create.location') }}<input name="location" value="{{ old('location') }}">@error('location') <span class="error">{{ $message }}</span> @enderror</label>
+                <label>{{ __('generated_cvs.create.full_name') }}<input name="full_name" value="{{ old('full_name') }}" maxlength="160" required aria-invalid="@error('full_name') true @enderror">@error('full_name') <span class="error">{{ $message }}</span> @enderror</label>
+                <label>{{ __('generated_cvs.create.target_job_title') }}<input name="target_job_title" value="{{ old('target_job_title') }}" maxlength="160" required aria-invalid="@error('target_job_title') true @enderror">@error('target_job_title') <span class="error">{{ $message }}</span> @enderror</label>
+                <label>{{ __('generated_cvs.create.email') }}<input type="email" name="email" value="{{ old('email') }}" maxlength="255" required aria-invalid="@error('email') true @enderror">@error('email') <span class="error">{{ $message }}</span> @enderror</label>
+                <label>{{ __('generated_cvs.create.phone') }}<input name="phone" value="{{ old('phone') }}" maxlength="40" required aria-invalid="@error('phone') true @enderror">@error('phone') <span class="error">{{ $message }}</span> @enderror</label>
+                <label>{{ __('generated_cvs.create.linkedin') }}<input name="linkedin" value="{{ old('linkedin') }}" maxlength="255" placeholder="https://linkedin.com/in/username" aria-invalid="@error('linkedin') true @enderror">@error('linkedin') <span class="error">{{ $message }}</span> @enderror</label>
+                <label>{{ __('generated_cvs.create.location') }}<input name="location" value="{{ old('location') }}" maxlength="160" aria-invalid="@error('location') true @enderror">@error('location') <span class="error">{{ $message }}</span> @enderror</label>
             </div>
 
             <label>
@@ -49,13 +49,13 @@
 
                     <div class="skill-chips" data-skill-list aria-live="polite"></div>
 
-                    <textarea class="skill-store" name="skills_input" required placeholder="{{ __('generated_cvs.create.skills_placeholder') }}">{{ old('skills_input') }}</textarea>
+                    <textarea class="skill-store" name="skills_input" maxlength="3000" required placeholder="{{ __('generated_cvs.create.skills_placeholder') }}">{{ old('skills_input') }}</textarea>
                 </div>
                 @error('skills_input') <span class="error">{{ $message }}</span> @enderror
             </label>
-            <label>{{ __('generated_cvs.create.experience') }}<textarea name="experience_input" required placeholder="{{ __('generated_cvs.create.experience_placeholder') }}">{{ old('experience_input') }}</textarea>@error('experience_input') <span class="error">{{ $message }}</span> @enderror</label>
-            <label>{{ __('generated_cvs.create.education') }}<textarea name="education_input" required>{{ old('education_input') }}</textarea>@error('education_input') <span class="error">{{ $message }}</span> @enderror</label>
-            <label>{{ __('generated_cvs.create.certifications') }}<textarea name="certifications_input">{{ old('certifications_input') }}</textarea>@error('certifications_input') <span class="error">{{ $message }}</span> @enderror</label>
+            <label>{{ __('generated_cvs.create.experience') }}<textarea name="experience_input" minlength="80" maxlength="12000" required placeholder="{{ __('generated_cvs.create.experience_placeholder') }}" aria-invalid="@error('experience_input') true @enderror">{{ old('experience_input') }}</textarea>@error('experience_input') <span class="error">{{ $message }}</span> @enderror</label>
+            <label>{{ __('generated_cvs.create.education') }}<textarea name="education_input" maxlength="3000" required aria-invalid="@error('education_input') true @enderror">{{ old('education_input') }}</textarea>@error('education_input') <span class="error">{{ $message }}</span> @enderror</label>
+            <label>{{ __('generated_cvs.create.certifications') }}<textarea name="certifications_input" maxlength="3000" aria-invalid="@error('certifications_input') true @enderror">{{ old('certifications_input') }}</textarea>@error('certifications_input') <span class="error">{{ $message }}</span> @enderror</label>
 
             <button class="button" type="submit">{{ __('generated_cvs.create.submit') }}</button>
         </form>

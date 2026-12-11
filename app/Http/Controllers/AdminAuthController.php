@@ -22,13 +22,15 @@ class AdminAuthController extends Controller
         $allowList->assertConfigured();
 
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
+            'email' => ['required', 'email', 'max:255'],
             'password' => ['required', 'string'],
         ]);
 
+        $credentials['email'] = strtolower(trim($credentials['email']));
+
         if (! Auth::attempt($credentials, $request->boolean('remember'))) {
             throw ValidationException::withMessages([
-                'email' => 'بيانات تسجيل الدخول غير صحيحة.',
+                'email' => 'Invalid email or password.',
             ]);
         }
 
@@ -40,7 +42,7 @@ class AdminAuthController extends Controller
             $request->session()->regenerateToken();
 
             throw ValidationException::withMessages([
-                'email' => 'هذا الحساب لا يملك صلاحية الدخول إلى لوحة الإدارة.',
+                'email' => 'This account does not have admin access.',
             ]);
         }
 
