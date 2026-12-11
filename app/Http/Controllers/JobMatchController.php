@@ -88,17 +88,17 @@ class JobMatchController extends Controller
 
     public function show(Request $request, int $id, SubscriptionGate $gate): JobMatchResource
     {
-        $match = JobMatch::where('user_id', $request->user()->id)->findOrFail($id);
         $gate->assertCanAccessJobMatch($request->user());
+        $match = JobMatch::where('user_id', $request->user()->id)->findOrFail($id);
 
         return new JobMatchResource($match);
     }
 
     public function retryAdvice(Request $request, int $id, SubscriptionGate $gate): JobMatchResource
     {
-        $match = DB::transaction(function () use ($request, $id, $gate): JobMatch {
+        $gate->assertCanJobMatch($request->user(), checkQuota: false);
+        $match = DB::transaction(function () use ($request, $id): JobMatch {
             $match = JobMatch::where('user_id', $request->user()->id)->lockForUpdate()->findOrFail($id);
-            $gate->assertCanJobMatch($request->user(), checkQuota: false);
 
             // Concurrent retries see the state committed by the first caller.
             if (in_array($match->ai_status, [AiStatus::Queued, AiStatus::Processing], true)) {
@@ -127,8 +127,8 @@ class JobMatchController extends Controller
 
     public function applySuggestions(Request $request, int $id, SubscriptionGate $gate, JobMatchApplyService $service): array
     {
-        $match = JobMatch::where('user_id', $request->user()->id)->findOrFail($id);
         $gate->assertCanAccessJobMatch($request->user());
+        $match = JobMatch::where('user_id', $request->user()->id)->findOrFail($id);
         $input = $request->validate([
             'suggestion_keys' => ['required', 'array', 'min:1', 'max:50'],
             'suggestion_keys.*' => ['required', 'string', 'max:128', 'distinct'],

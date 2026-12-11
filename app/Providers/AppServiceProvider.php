@@ -14,6 +14,7 @@ use App\Services\HealthMonitor;
 use App\Services\I18n\CatalogTranslationLoader;
 use App\Services\I18n\ServerText;
 use App\Services\OpenAiCvService;
+use App\View\Composers\AdminNavigationComposer;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Events\DiagnosingHealth;
 use Illuminate\Http\Request;
@@ -22,6 +23,7 @@ use Illuminate\Queue\Events\Looping;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use InvalidArgumentException;
@@ -107,6 +109,7 @@ class AppServiceProvider extends ServiceProvider
 
         $this->configurePasswordDefaults();
         $this->configureRateLimiting();
+        View::composer('admin.shell', AdminNavigationComposer::class);
     }
 
     protected function configurePasswordDefaults(): void

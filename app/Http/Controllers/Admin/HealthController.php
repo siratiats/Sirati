@@ -9,6 +9,7 @@ use App\Services\Admin\QueueInspector;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -38,6 +39,14 @@ class HealthController extends Controller
     {
         $this->authorizeAdmin($request);
 
+        if (! $this->isValidFailedJobId($id)) {
+            abort(404);
+        }
+
+        if ($this->failedJobMissing($id)) {
+            return redirect()->route('admin.health.index')->with('error', "Failed job {$id} was not found.");
+        }
+
         return $this->runQueueCommand('queue:retry', ['id' => [$id]], "Failed job {$id} was pushed back onto its queue.");
     }
 
@@ -45,7 +54,60 @@ class HealthController extends Controller
     {
         $this->authorizeAdmin($request);
 
+        if (! $this->isValidFailedJobId($id)) {
+            abort(404);
+        }
+
+        if ($this->failedJobMissing($id)) {
+            return redirect()->route('admin.health.index')->with('error', "Failed job {$id} was not found.");
+        }
+
         return $this->runQueueCommand('queue:forget', ['id' => $id], "Failed job {$id} was deleted.");
+    }
+
+    private function isValidFailedJobId(string $id): bool
+    {
+        return preg_match('/^[A-Za-z0-9-]+$/', $id) === 1;
+    }
+
+    private function failedConnection(): ?string
+    {
+        $connection = config('queue.failed.database');
+
+        return is_string($connection) && $connection !== '' ? $connection : null;
+    }
+
+    private function failedJobMissing(string $id): bool
+    {
+        $driver = (string) config('queue.failed.driver', 'database-uuids');
+        if (! in_array($driver, ['database', 'database-uuids'], true)) {
+            return false;
+        }
+
+        $connection = $this->failedConnection();
+        $schema = DB::connection($connection)->getSchemaBuilder();
+        $table = (string) config('queue.failed.table', 'failed_jobs');
+        if (! $schema->hasTable($table)) {
+            return true;
+        }
+
+        $hasUuid = $schema->hasColumn($table, 'uuid');
+        if (! ctype_digit($id) && ! $hasUuid) {
+            return true;
+        }
+
+        return ! DB::connection($connection)->table($table)
+            ->where(function ($query) use ($id, $hasUuid): void {
+                if (ctype_digit($id)) {
+                    $query->where('id', (int) $id);
+                    if ($hasUuid) {
+                        $query->orWhere('uuid', $id);
+                    }
+                } else {
+                    $query->where('uuid', $id);
+                }
+            })
+            ->exists();
     }
 
     public function retryAll(Request $request): RedirectResponse
@@ -74,6 +136,10 @@ class HealthController extends Controller
 
         if ($exitCode !== 0 || str_contains($lower, 'no failed job') || str_contains($lower, 'unable to find')) {
             return redirect()->route('admin.health.index')->with('error', $output !== '' ? QueueInspector::firstLine($output) : 'The queue command failed.');
+        }
+
+        foreach (['today', '7d', '30d'] as $range) {
+            Cache::forget(DashboardMetrics::cacheKey($range));
         }
 
         return redirect()->route('admin.health.index')->with('status', $success);

@@ -5,7 +5,7 @@
                 <h3>Edit job</h3>
                 <p class="muted">{{ $item->title }}</p>
             </div>
-            <button class="drawer-close" type="button" onclick="document.getElementById('job-edit-{{ $item->id }}').close()">×</button>
+            <button class="drawer-close" type="button" data-close-dialog>×</button>
         </div>
         <form method="POST" action="{{ route('admin.job-news.update', $item) }}">
             @csrf
@@ -32,7 +32,7 @@
             <label>Title<input name="title" value="{{ $item->title }}" required></label>
             <label>Description<textarea name="body" required>{{ $item->body }}</textarea></label>
             <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="is_published" value="1" @checked($item->is_published)> Published in app</label>
-            <div class="filter-actions"><button class="button" type="submit">Save changes</button><button class="button button-secondary" type="button" onclick="document.getElementById('job-edit-{{ $item->id }}').close()">Cancel</button></div>
+            <div class="filter-actions"><button class="button" type="submit">Save changes</button><button class="button button-secondary" type="button" data-close-dialog>Cancel</button></div>
         </form>
     </div>
 </dialog>

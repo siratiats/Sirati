@@ -21,8 +21,9 @@ final class ArabicPdfText
     public static function normalizeExtracted(string $text, string $baseDirection = 'rtl'): string
     {
         $text = self::unshape($text);
+        $cleaned = preg_replace('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $text);
 
-        return (string) preg_replace('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $text);
+        return is_string($cleaned) ? $cleaned : $text;
     }
 
     /**
@@ -40,7 +41,7 @@ final class ArabicPdfText
             return $text;
         }
 
-        return (string) preg_replace_callback(
+        $result = preg_replace_callback(
             '/[\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]+/u',
             function (array $match): string {
                 $normalized = Normalizer::normalize($match[0], Normalizer::FORM_KC);
@@ -49,5 +50,7 @@ final class ArabicPdfText
             },
             $text,
         );
+
+        return is_string($result) ? $result : $text;
     }
 }

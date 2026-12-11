@@ -38,6 +38,6 @@
                 </tbody>
             </table>
         </div>
-        <div class="pagination-wrap">{{ $generatedCvs->links() }}</div>
+        <div class="pagination-wrap">{{ $generatedCvs->links('admin.partials.pagination') }}</div>
     </section>
 @endsection

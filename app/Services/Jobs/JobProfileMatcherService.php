@@ -39,9 +39,13 @@ class JobProfileMatcherService
         }
 
         $user->loadMissing(['jobTitle', 'city']);
-        $jobTitleId = $user->job_title_id;
-        $category = trim((string) $user->jobTitle?->category);
-        $targetTitle = $jobTitleId === null ? $this->targetTitleFor($user) : '';
+        $isOther = $user->jobTitle?->isOther() === true;
+        $jobTitleId = $isOther ? null : $user->job_title_id;
+        $category = $isOther ? '' : trim((string) $user->jobTitle?->category);
+        $customOtherTitle = $isOther ? trim((string) $user->job_title_other) : '';
+        $targetTitle = $jobTitleId === null
+            ? ($customOtherTitle !== '' ? $customOtherTitle : $this->targetTitleFor($user))
+            : '';
         $city = $this->cityCodeFor($user);
         $regionCodes = $city === null ? $this->regionCityCodesFor($user) : [];
 
@@ -57,8 +61,10 @@ class JobProfileMatcherService
                 $q->orWhere('category', $category);
             }
             if ($targetTitle !== '') {
-                $q->orWhere('title', 'like', "%{$targetTitle}%")
-                    ->orWhere('body', 'like', "%{$targetTitle}%");
+                $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $targetTitle);
+                $pattern = "%{$escaped}%";
+                $q->orWhereRaw("title LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("body LIKE ? ESCAPE '!'", [$pattern]);
             }
         });
 
@@ -112,6 +118,11 @@ class JobProfileMatcherService
             return false;
         }
         $user->loadMissing('jobTitle');
+        $isOther = $user->jobTitle?->isOther() === true;
+        if ($isOther) {
+            return trim((string) $user->job_title_other) !== ''
+                || $this->targetTitleFor($user) !== '';
+        }
 
         return $user->job_title_id !== null
             || trim((string) $user->jobTitle?->category) !== ''
@@ -125,7 +136,10 @@ class JobProfileMatcherService
             return null;
         }
         $user->loadMissing('jobTitle');
-        $name = $language === 'en' ? $user->jobTitle?->name_en : $user->jobTitle?->name_ar;
+        $isOther = $user->jobTitle?->isOther() === true;
+        $name = $isOther
+            ? trim((string) $user->job_title_other)
+            : ($language === 'en' ? $user->jobTitle?->name_en : $user->jobTitle?->name_ar);
         $name = trim((string) ($name ?: $this->targetTitleFor($user)));
 
         return $name !== '' ? $name : null;

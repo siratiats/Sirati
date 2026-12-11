@@ -7,7 +7,7 @@
 @section('admin_description', 'Add jobs manually, upload Excel files, sync Google Sheets, and manage what appears in the Flutter jobs tab.')
 
 @section('admin_actions')
-    <button class="button" type="button" onclick="document.getElementById('job-create-dialog').showModal()">Add job</button>
+    <button class="button" type="button" data-open-dialog="job-create-dialog">Add job</button>
     <a class="button button-secondary" href="{{ route('admin.job-news.template') }}">Download template</a>
 @endsection
 
@@ -30,12 +30,11 @@
         $jobFilterUrl = fn (array $overrides = []) => route('admin.jobs.index', array_filter(array_merge($jobFilters, $overrides), fn ($value) => filled($value)));
     @endphp
 
-    <dialog class="admin-drawer" id="job-create-dialog">
-        <div class="drawer-body">
-            <div class="drawer-header">
-                <div><h3>Add job</h3><p class="muted">Create a single job listing that appears in the mobile app when it is published and within its validity window.</p></div>
-                <button class="drawer-close" type="button" onclick="document.getElementById('job-create-dialog').close()">Close</button>
-            </div>
+    <x-admin.dialog
+        id="job-create-dialog"
+        title="Add job"
+        subtitle="Create a single job listing that appears in the mobile app when it is published and within its validity window."
+    >
             <form method="POST" action="{{ route('admin.job-news.store') }}" data-ajax-form data-ajax-target="#job-news-tbody" data-ajax-dialog-target="#job-dialogs" data-ajax-empty-target="#job-news-empty" data-ajax-prepend="true">
                 @csrf
                 @if ($errors->any())
@@ -55,10 +54,9 @@
                 <label>Title<input name="title" value="{{ old('title') }}" maxlength="180" required>@error('title') <span class="error">{{ $message }}</span> @enderror</label>
                 <label>Description<textarea name="body" maxlength="3000" required placeholder="Write the job description, requirements, and application details.">{{ old('body') }}</textarea>@error('body') <span class="error">{{ $message }}</span> @enderror</label>
                 <label style="display: flex; gap: 8px; align-items: center;"><input type="checkbox" name="is_published" value="1" @checked(old('is_published', true)) style="width: auto;"> Published in app</label>
-                <div class="filter-actions"><button class="button" type="submit" data-loading-button><span data-loading-label>Save job</span></button><button class="button button-secondary" type="button" onclick="document.getElementById('job-create-dialog').close()">Cancel</button></div>
+                <div class="filter-actions"><button class="button" type="submit" data-loading-button><span data-loading-label>Save job</span></button><button class="button button-secondary" type="button" data-close-dialog>Cancel</button></div>
             </form>
-        </div>
-    </dialog>
+    </x-admin.dialog>
 
     <section class="card" id="import-jobs">
         <div class="admin-section-header">
@@ -85,7 +83,7 @@
                 </p>
                 @if ($jobsSheetLastSync)
                     <p>
-                        Last sync: {{ \Illuminate\Support\Carbon::parse($jobsSheetLastSync['synced_at'])->diffForHumans() }} Â·
+                        Last sync: {{ \Illuminate\Support\Carbon::parse($jobsSheetLastSync['synced_at'])->diffForHumans() }} ·
                         {{ $jobsSheetLastSync['created'] }} created, {{ $jobsSheetLastSync['updated'] }} updated, {{ $jobsSheetLastSync['skipped'] }} skipped
                     </p>
                     <p class="muted">{{ $jobsSheetLastSync['errors'] }} import warnings were reported during the last sync.</p>
@@ -157,7 +155,7 @@
         </form>
 
         @if ($jobNewsItems->count() > 0)
-            <form id="jobs-bulk-form" method="POST" action="{{ route('admin.job-news.bulk') }}" onsubmit="return confirm('Apply this action to the selected jobs?')">
+            <form id="jobs-bulk-form" method="POST" action="{{ route('admin.job-news.bulk') }}" data-confirm="Apply this action to the selected jobs?">
                 @csrf
                 @foreach ($jobFilters as $key => $value)
                     @if (filled($value))
@@ -220,8 +218,8 @@
                                 <td>{{ $item->is_published ? 'Yes' : 'No' }}</td>
                                 <td>
                                     <div class="table-actions">
-                                        <button class="button button-secondary" type="button" onclick="document.getElementById('job-edit-{{ $item->id }}').showModal()">Edit</button>
-                                        <form method="POST" action="{{ route('admin.job-news.destroy', $item) }}" onsubmit="return confirm('Delete this job?')">
+                                        <button class="button button-secondary" type="button" data-open-dialog="job-edit-{{ $item->id }}">Edit</button>
+                                        <form method="POST" action="{{ route('admin.job-news.destroy', $item) }}" data-confirm="Delete this job?">
                                             @csrf
                                             @method('DELETE')
                                             <button class="button button-danger" type="submit">Delete</button>
@@ -243,7 +241,7 @@
                                 <h3>Edit job</h3>
                                 <p class="muted">{{ $item->title }}</p>
                             </div>
-                            <button class="drawer-close" type="button" onclick="document.getElementById('job-edit-{{ $item->id }}').close()">Ã—</button>
+                            <button class="drawer-close" type="button" data-close-dialog>×</button>
                         </div>
                         <form method="POST" action="{{ route('admin.job-news.update', $item) }}">
                             @csrf
@@ -277,7 +275,7 @@
                             </label>
                             <div class="filter-actions">
                                 <button class="button" type="submit">Save changes</button>
-                                <button class="button button-secondary" type="button" onclick="document.getElementById('job-edit-{{ $item->id }}').close()">Cancel</button>
+                                <button class="button button-secondary" type="button" data-close-dialog>Cancel</button>
                             </div>
                         </form>
                     </div>
@@ -285,14 +283,16 @@
             @endforeach
             </div>
 
-            <div class="pagination-wrap">{{ $jobNewsItems->links() }}</div>
+            <div class="pagination-wrap">{{ $jobNewsItems->links('admin.partials.pagination') }}</div>
         @else
-            <div class="empty-state" id="job-news-empty">
-                <div class="empty-state-icon">+</div>
-                <h3>No matching jobs</h3>
-                <p class="muted">Create a job, import a jobs file, or clear filters to widen the results.</p>
-                <div class="filter-actions" style="justify-content:center;"><button class="button" type="button" onclick="document.getElementById('job-create-dialog').showModal()">Add job</button><a class="button button-secondary" href="#import-jobs">Import jobs</a><a class="button button-secondary" href="{{ route('admin.jobs.index') }}">Reset filters</a></div>
-            </div>
+            <x-admin.empty-state
+                id="job-news-empty"
+                icon="+"
+                title="No matching jobs"
+                description="Create a job, import a jobs file, or clear filters to widen the results."
+            >
+                <div class="filter-actions" style="justify-content:center;"><button class="button" type="button" data-open-dialog="job-create-dialog">Add job</button><a class="button button-secondary" href="#import-jobs">Import jobs</a><a class="button button-secondary" href="{{ route('admin.jobs.index') }}">Reset filters</a></div>
+            </x-admin.empty-state>
         @endif
     </section>
 @endsection

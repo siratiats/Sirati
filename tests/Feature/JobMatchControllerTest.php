@@ -459,10 +459,17 @@ class JobMatchControllerTest extends TestCase
 
     public function test_all_job_match_routes_keep_authentication_and_heavy_throttling(): void
     {
-        foreach ([['POST', '/api/job-matches'], ['GET', '/api/job-matches/1'], ['POST', '/api/job-matches/1/retry-advice'], ['POST', '/api/job-matches/1/apply-suggestions']] as [$method, $uri]) {
+        foreach ([['POST', '/api/job-matches'], ['POST', '/api/job-matches/1/retry-advice']] as [$method, $uri]) {
             $route = app('router')->getRoutes()->match(Request::create($uri, $method));
             $this->assertContains('auth:sanctum', $route->gatherMiddleware());
             $this->assertContains('throttle:ai-heavy', $route->gatherMiddleware());
+        }
+
+        foreach ([['GET', '/api/job-matches/1'], ['POST', '/api/job-matches/1/apply-suggestions']] as [$method, $uri]) {
+            $route = app('router')->getRoutes()->match(Request::create($uri, $method));
+            $this->assertContains('auth:sanctum', $route->gatherMiddleware());
+            $this->assertNotContains('throttle:ai-heavy', $route->gatherMiddleware());
+            $this->assertContains('throttle:60,1,job-matches-read', $route->gatherMiddleware());
         }
     }
 

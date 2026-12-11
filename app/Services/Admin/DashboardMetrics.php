@@ -48,6 +48,9 @@ class DashboardMetrics
     /** @var array<string, bool> */
     private array $tables = [];
 
+    /** @var array<string, bool> */
+    private array $columns = [];
+
     public function __construct(private readonly QueueInspector $queue)
     {
     }
@@ -170,10 +173,11 @@ class DashboardMetrics
     public function overview(string $range, ?string $from = null, ?string $to = null): array
     {
         $range = self::normalizeRange($range);
+        $ttl = $range === 'custom' ? 30 : self::CACHE_SECONDS;
 
         return Cache::remember(
             self::cacheKey($range, $from, $to),
-            self::CACHE_SECONDS,
+            $ttl,
             fn () => $this->compute($range, null, $from, $to)
         );
     }
@@ -192,7 +196,7 @@ class DashboardMetrics
 
         return [
             'window' => $window,
-            'generated_at' => $window['end']->copy(),
+            'generated_at' => ($now ?? now())->copy(),
             'kpis' => $kpis,
             'app_downloads' => $appDownloads,
             'site_visits' => $siteVisits,
@@ -418,7 +422,9 @@ class DashboardMetrics
                 ->whereIn('event_type', self::PAID_WEBHOOK_EVENTS)
                 ->where('created_at', '>=', $window['start'])
                 ->where('created_at', '<=', $window['end'])
-                ->get(['app_user_id', 'payload']);
+                ->select(['id', 'app_user_id', 'payload'])
+                ->orderBy('id')
+                ->lazyById(500);
 
             foreach ($events as $eventRow) {
                 $decoded = is_string($eventRow->payload) ? json_decode($eventRow->payload, true) : null;
@@ -465,59 +471,39 @@ class DashboardMetrics
         }
 
         $today = now()->toDateString();
+        $start = $window['start'];
+        $end = $window['end'];
+        $hasEnrichedCol = $this->columnExists('job_news', 'ai_enriched_at');
 
-        $importedInRange = (int) DB::table('job_news')
-            ->where('created_at', '>=', $window['start'])
-            ->where('created_at', '<=', $window['end'])
-            ->count();
+        $query = DB::table('job_news')
+            ->selectRaw(
+                'SUM(CASE WHEN created_at >= ? AND created_at <= ? THEN 1 ELSE 0 END) as imported_in_range, '.
+                'SUM(CASE WHEN is_published = 1 AND (valid_until IS NULL OR DATE(valid_until) >= ?) THEN 1 ELSE 0 END) as active_published, '.
+                "SUM(CASE WHEN is_published = 1 AND (valid_until IS NULL OR DATE(valid_until) >= ?) AND (category IS NULL OR category = 'general') THEN 1 ELSE 0 END) as active_general",
+                [$start, $end, $today, $today]
+            );
 
-        $activePublishedQuery = fn () => DB::table('job_news')
-            ->where('is_published', true)
-            ->where(fn (Builder $q) => $q->whereNull('valid_until')->orWhereDate('valid_until', '>=', $today));
+        if ($hasEnrichedCol) {
+            $query->selectRaw(
+                'SUM(CASE WHEN ai_enriched_at IS NOT NULL AND ai_enriched_at >= ? AND ai_enriched_at <= ? THEN 1 ELSE 0 END) as gemini_enriched_in_range, '.
+                'SUM(CASE WHEN ai_enriched_at IS NOT NULL THEN 1 ELSE 0 END) as gemini_enriched_total, '.
+                'SUM(CASE WHEN ai_enriched_at IS NOT NULL AND is_published = 0 THEN 1 ELSE 0 END) as gemini_rejected_total',
+                [$start, $end]
+            );
+        }
 
-        $activePublished = (int) $activePublishedQuery()->count();
-
-        $hasEnrichedCol = Schema::hasColumn('job_news', 'ai_enriched_at');
-
-        $geminiEnrichedInRange = $hasEnrichedCol
-            ? (int) DB::table('job_news')
-                ->whereNotNull('ai_enriched_at')
-                ->where('ai_enriched_at', '>=', $window['start'])
-                ->where('ai_enriched_at', '<=', $window['end'])
-                ->count()
-            : 0;
-
-        $geminiEnrichedTotal = $hasEnrichedCol
-            ? (int) DB::table('job_news')
-                ->whereNotNull('ai_enriched_at')
-                ->count()
-            : 0;
-
-        $geminiRejectedTotal = $hasEnrichedCol
-            ? (int) DB::table('job_news')
-                ->whereNotNull('ai_enriched_at')
-                ->where('is_published', false)
-                ->count()
-            : 0;
-
-        $activeGeneral = $activePublished > 0
-            ? (int) $activePublishedQuery()
-                ->where(fn (Builder $q) => $q->whereNull('category')->orWhere('category', 'general'))
-                ->count()
-            : 0;
-
-        $generalShare = $activePublished > 0
-            ? round($activeGeneral / $activePublished * 100, 1)
-            : null;
+        $row = $query->first();
+        $activePublished = (int) ($row->active_published ?? 0);
+        $activeGeneral = (int) ($row->active_general ?? 0);
 
         return [
             'available' => true,
-            'imported_in_range' => $importedInRange,
+            'imported_in_range' => (int) ($row->imported_in_range ?? 0),
             'active_published' => $activePublished,
-            'gemini_enriched_in_range' => $geminiEnrichedInRange,
-            'gemini_enriched_total' => $geminiEnrichedTotal,
-            'gemini_rejected_total' => $geminiRejectedTotal,
-            'general_share' => $generalShare,
+            'gemini_enriched_in_range' => $hasEnrichedCol ? (int) ($row->gemini_enriched_in_range ?? 0) : 0,
+            'gemini_enriched_total' => $hasEnrichedCol ? (int) ($row->gemini_enriched_total ?? 0) : 0,
+            'gemini_rejected_total' => $hasEnrichedCol ? (int) ($row->gemini_rejected_total ?? 0) : 0,
+            'general_share' => $activePublished > 0 ? round($activeGeneral / $activePublished * 100, 1) : null,
             'daily_budget_used' => (int) Cache::get('gemini_jobs:daily:'.$today, 0),
             'daily_budget_limit' => (int) config('gemini_jobs.daily_limit', 250),
         ];
@@ -858,6 +844,20 @@ class DashboardMetrics
         return $this->tables[$table];
     }
 
+    private function columnExists(string $table, string $column): bool
+    {
+        $key = "{$table}.{$column}";
+        if (! array_key_exists($key, $this->columns)) {
+            try {
+                $this->columns[$key] = Schema::hasColumn($table, $column);
+            } catch (Throwable) {
+                return false;
+            }
+        }
+
+        return $this->columns[$key];
+    }
+
     private function kpi(string $label, array $window, callable $counter, array $series, ?string $note = null): array
     {
         $value = $counter($window['start'], $window['end'], true);
@@ -976,7 +976,7 @@ class DashboardMetrics
     private function costColumn(): ?string
     {
         foreach (['cost_usd', 'estimated_cost', 'cost'] as $column) {
-            if (Schema::hasColumn('ai_call_logs', $column)) {
+            if ($this->columnExists('ai_call_logs', $column)) {
                 return $column;
             }
         }
@@ -995,7 +995,7 @@ class DashboardMetrics
             return [];
         }
 
-        $hasCities = $this->tableExists('cities') && Schema::hasColumn('users', 'city_code');
+        $hasCities = $this->tableExists('cities') && $this->columnExists('users', 'city_code');
         if (! $hasCities) {
             return [];
         }
@@ -1024,7 +1024,7 @@ class DashboardMetrics
      */
     private function logErrorRate(callable $base, int $calls): ?float
     {
-        if ($calls === 0 || ! Schema::hasColumn('ai_call_logs', 'status')) {
+        if ($calls === 0 || ! $this->columnExists('ai_call_logs', 'status')) {
             return null;
         }
 

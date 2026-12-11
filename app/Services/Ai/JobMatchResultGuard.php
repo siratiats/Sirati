@@ -596,7 +596,11 @@ final class JobMatchResultGuard
                 $needsUserFact = true;
             }
 
-            if ($cvSnapshot !== null && ! self::canApplyToSnapshot($kind, $target, $before, $after, $cvSnapshot)) {
+            $canApplyStructurally = $kind !== 'append_bullet'
+                && in_array($target['section'], ['summary', 'skills', 'experience'], true)
+                && ($cvSnapshot === null || self::canApplyToSnapshot($kind, $target, $before, $after, $cvSnapshot));
+
+            if (! $canApplyStructurally) {
                 $needsUserFact = true;
             }
 
@@ -620,6 +624,7 @@ final class JobMatchResultGuard
                 'rationale' => $rationale,
                 'jd_terms' => $groundedJdTerms,
                 'needs_user_fact' => $needsUserFact,
+                'appliable' => $canApplyStructurally,
             ];
             if (count($out) >= JobMatchAdviceSchema::MAX_SUGGESTIONS) {
                 break;

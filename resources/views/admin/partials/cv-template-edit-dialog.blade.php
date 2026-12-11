@@ -5,7 +5,7 @@
                 <h3>Edit CV template</h3>
                 <p class="muted">{{ $template->name_en }} - {{ $template->slug }}</p>
             </div>
-            <button class="drawer-close" type="button" onclick="document.getElementById('cv-template-edit-{{ $template->id }}').close()">Close</button>
+            <button class="drawer-close" type="button" data-close-dialog>Close</button>
         </div>
         <form method="POST" action="{{ route('admin.cv-templates.update', $template) }}" enctype="multipart/form-data">
             @csrf
@@ -22,17 +22,18 @@
                 <label>Preview image<input type="file" name="preview_image" accept="image/png,image/jpeg,image/webp"></label>
             </div>
             <div class="filter-actions">
-                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_languages[]" value="ar" checked> Arabic</label>
-                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_languages[]" value="en" checked> English</label>
-                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_sections[]" value="summary" checked> Summary</label>
-                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_sections[]" value="skills" checked> Skills</label>
+                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_languages[]" value="ar" @checked(in_array('ar', $template->supported_languages ?: [], true))> Arabic</label>
+                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_languages[]" value="en" @checked(in_array('en', $template->supported_languages ?: [], true))> English</label>
+                @foreach (['summary' => 'Summary', 'skills' => 'Skills', 'experience' => 'Experience', 'education' => 'Education'] as $section => $label)
+                    <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_sections[]" value="{{ $section }}" @checked(in_array($section, $template->supported_sections ?: [], true))> {{ $label }}</label>
+                @endforeach
             </div>
             <div class="filter-actions">
                 <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="is_active" value="1" @checked($template->is_active)> Active in app</label>
                 <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="is_default" value="1" @checked($template->is_default)> Default template</label>
             </div>
             @include('admin.partials.cv-template-style-fields', ['template' => $template])
-            <div class="filter-actions"><button class="button" type="submit">Save changes</button><button class="button button-secondary" type="button" onclick="document.getElementById('cv-template-edit-{{ $template->id }}').close()">Cancel</button></div>
+            <div class="filter-actions"><button class="button" type="submit">Save changes</button><button class="button button-secondary" type="button" data-close-dialog>Cancel</button></div>
         </form>
     </div>
 </dialog>

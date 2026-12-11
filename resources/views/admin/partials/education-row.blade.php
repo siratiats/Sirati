@@ -6,7 +6,7 @@
     <td>{{ $content->is_featured ? 'Yes' : 'No' }}</td>
     <td>{{ $content->sort_order }}</td>
     <td>
-        <form method="POST" action="{{ route('admin.education-contents.destroy', $content) }}" onsubmit="return confirm('Delete this content item?')">
+        <form method="POST" action="{{ route('admin.education-contents.destroy', $content) }}" data-confirm="Delete this content item?">
             @csrf
             @method('DELETE')
             <button class="button button-secondary" type="submit">Delete</button>

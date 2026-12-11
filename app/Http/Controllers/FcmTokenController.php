@@ -24,12 +24,29 @@ class FcmTokenController extends Controller
             'language' => ['nullable', 'string', Rule::in(['ar', 'en'])],
             'timezone_offset_minutes' => ['nullable', 'integer', 'between:-720,840'],
             'notifications_enabled' => ['nullable', 'boolean'],
+            'explicit_opt_in' => ['sometimes', 'boolean'],
         ]);
 
         $user = $request->user();
         $token = $validated['token'];
         $tokenHash = UserFcmToken::hashToken($token);
         $deviceId = $validated['device_id'] ?? null;
+
+        $currentPreference = $preferences->forUser($user);
+        $explicitOptIn = (bool) ($validated['explicit_opt_in'] ?? false);
+        $requestedEnabled = array_key_exists('notifications_enabled', $validated)
+            && $validated['notifications_enabled'] !== null
+            ? (bool) $validated['notifications_enabled']
+            : null;
+
+        // Preserve a server-side opt-out across automatic app-start token syncs
+        // (e.g. reinstall / re-login) unless the user explicitly re-enabled push.
+        $effectiveEnabled = match (true) {
+            $requestedEnabled === false => false,
+            $explicitOptIn => true,
+            ! $currentPreference->enabled => false,
+            default => $requestedEnabled ?? true,
+        };
 
         // Only per-install UUIDs identify one device; older app builds sent the
         // Android build id, which many phones share.
@@ -58,7 +75,7 @@ class FcmTokenController extends Controller
                 'device_id' => $validated['device_id'] ?? null,
                 'platform' => $validated['platform'] ?? null,
                 'app_version' => $validated['app_version'] ?? null,
-                'is_active' => true,
+                'is_active' => $effectiveEnabled,
                 'last_seen_at' => now(),
             ],
         );
@@ -73,9 +90,8 @@ class FcmTokenController extends Controller
             && $validated['timezone_offset_minutes'] !== null) {
             $prefUpdates['timezone_offset_minutes'] = $validated['timezone_offset_minutes'];
         }
-        if (array_key_exists('notifications_enabled', $validated)
-            && $validated['notifications_enabled'] !== null) {
-            $prefUpdates['enabled'] = (bool) $validated['notifications_enabled'];
+        if ($requestedEnabled === false || $explicitOptIn) {
+            $prefUpdates['enabled'] = $effectiveEnabled;
         }
         $preferences->update($user, $prefUpdates);
 

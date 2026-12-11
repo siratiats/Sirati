@@ -160,6 +160,6 @@
                 </tbody>
             </table>
         </div>
-        <div class="pagination-wrap">{{ $entries->links() }}</div>
+        <div class="pagination-wrap">{{ $entries->links('admin.partials.pagination') }}</div>
     </section>
 @endsection

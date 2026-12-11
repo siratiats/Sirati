@@ -32,7 +32,13 @@ class I18nController extends Controller
 
     public function strings(Request $request, string $code, TranslationPublisher $publisher): JsonResponse|Response
     {
-        $language = AppLanguage::query()->enabled()->where('code', $code)->first();
+        $canonical = strtolower(str_replace('_', '-', trim($code)));
+        $candidates = array_values(array_unique(array_filter([
+            $code,
+            $canonical,
+            str_replace('-', '_', $canonical),
+        ])));
+        $language = AppLanguage::query()->enabled()->whereIn('code', $candidates)->first();
         if ($language === null) {
             return response()->json(['message' => 'Language not found.'], 404);
         }

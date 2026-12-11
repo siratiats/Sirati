@@ -2,12 +2,22 @@
 
 namespace App\Http\Requests\Cv;
 
+use App\Models\GeneratedCv;
+use App\Services\Subscriptions\SubscriptionGate;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreGeneratedCvRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        $generatedCv = $this->route('generatedCv');
+        if ($generatedCv instanceof GeneratedCv) {
+            abort_unless($this->user() !== null && $generatedCv->user_id === $this->user()->id, 404);
+        } elseif ($this->is('api/*')) {
+            // Fail closed (503) before validation when monetization config is unset/malformed.
+            app(SubscriptionGate::class)->isEnforced();
+        }
+
         return true;
     }
 

@@ -20,6 +20,11 @@ Schedule::command('jobs:prune-expired --days=30')
     ->dailyAt('03:00')
     ->withoutOverlapping();
 
+// Unpublish active jobs whose external ATS links permanently return 404/410
+Schedule::command('jobs:check-dead-links --limit=150')
+    ->dailyAt('03:30')
+    ->withoutOverlapping();
+
 // Dispatch smart daily notifications based on user activity, timezone & job preferences.
 // Registered only here; every 15 minutes so a user is reached soon after their quiet hours end.
 Schedule::command('notifications:plan-daily')

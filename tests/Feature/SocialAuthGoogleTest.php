@@ -379,7 +379,8 @@ class SocialAuthGoogleTest extends TestCase
         $this->withToken($token)->deleteJson('/api/auth/account', ['provider' => 'google', 'id_token' => $other])
             ->assertStatus(422)->assertJsonValidationErrors('id_token');
         $this->withToken($token)->deleteJson('/api/auth/account', ['provider' => 'google', 'id_token' => $this->idToken(['aud' => 'x'])])
-            ->assertUnauthorized();
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('id_token');
         $this->assertDatabaseHas('users', ['email' => 'leaving@example.com']);
 
         $this->withToken($token)->deleteJson('/api/auth/account', ['provider' => 'google', 'id_token' => $this->idToken()])->assertOk();

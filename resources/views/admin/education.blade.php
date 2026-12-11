@@ -7,17 +7,16 @@
 @section('admin_description', 'Create and review the learning cards, certificates, and news shown inside the Flutter app.')
 
 @section('admin_actions')
-    <button class="button" type="button" onclick="document.getElementById('education-create-dialog').showModal()">Create content</button>
+    <button class="button" type="button" data-open-dialog="education-create-dialog">Create content</button>
     <a class="button button-secondary" href="{{ route('admin.index') }}">Back to overview</a>
 @endsection
 
 @section('admin_content')
-    <dialog class="admin-drawer" id="education-create-dialog">
-        <div class="drawer-body">
-            <div class="drawer-header">
-                <div><h3>Create education content</h3><p class="muted">When no published content exists, the mobile app falls back to its built-in default content.</p></div>
-                <button class="drawer-close" type="button" onclick="document.getElementById('education-create-dialog').close()">Close</button>
-            </div>
+    <x-admin.dialog
+        id="education-create-dialog"
+        title="Create education content"
+        subtitle="When no published content exists, the mobile app falls back to its built-in default content."
+    >
             <form method="POST" action="{{ route('admin.education-contents.store') }}" data-ajax-form data-ajax-target="#education-content-tbody" data-ajax-empty-target="#education-empty" data-ajax-prepend="true">
                 @csrf
                 <div class="grid grid-3">
@@ -36,10 +35,9 @@
                 <label>Body<textarea name="body" required placeholder="Write the content summary or course description."></textarea></label>
                 <label style="display: flex; gap: 8px; align-items: center;"><input type="checkbox" name="is_featured" value="1" style="width: auto;"> Featured content</label>
                 <label style="display: flex; gap: 8px; align-items: center;"><input type="checkbox" name="is_published" value="1" checked style="width: auto;"> Published in app</label>
-                <div class="filter-actions"><button class="button" type="submit" data-loading-button><span data-loading-label>Save education content</span></button><button class="button button-secondary" type="button" onclick="document.getElementById('education-create-dialog').close()">Cancel</button></div>
+                <div class="filter-actions"><button class="button" type="submit" data-loading-button><span data-loading-label>Save education content</span></button><button class="button button-secondary" type="button" data-close-dialog>Cancel</button></div>
             </form>
-        </div>
-    </dialog>
+    </x-admin.dialog>
 
     <section class="card">
         <div class="admin-section-header">
@@ -71,7 +69,7 @@
                             <td>{{ $content->is_featured ? 'Yes' : 'No' }}</td>
                             <td>{{ $content->sort_order }}</td>
                             <td>
-                                <form method="POST" action="{{ route('admin.education-contents.destroy', $content) }}" onsubmit="return confirm('Delete this content item?')">
+                                <form method="POST" action="{{ route('admin.education-contents.destroy', $content) }}" data-confirm="Delete this content item?">
                                     @csrf
                                     @method('DELETE')
                                     <button class="button button-secondary" type="submit">Delete</button>
@@ -79,12 +77,12 @@
                             </td>
                         </tr>
                     @empty
-                        <tr id="education-empty"><td colspan="7"><div class="empty-state"><div class="empty-state-icon">+</div><h3>No education content yet</h3><p class="muted">Create the first learning card, certificate, or news item for the mobile app.</p><button class="button" type="button" onclick="document.getElementById('education-create-dialog').showModal()">Create content</button></div></td></tr>
+                        <tr id="education-empty"><td colspan="7"><x-admin.empty-state icon="+" title="No education content yet" description="Create the first learning card, certificate, or news item for the mobile app."><button class="button" type="button" data-open-dialog="education-create-dialog">Create content</button></x-admin.empty-state></td></tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
-        <div class="pagination-wrap">{{ $educationContents->links() }}</div>
+        <div class="pagination-wrap">{{ $educationContents->links('admin.partials.pagination') }}</div>
     </section>
 @endsection
 

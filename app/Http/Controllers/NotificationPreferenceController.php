@@ -35,7 +35,22 @@ class NotificationPreferenceController extends Controller
             'max_per_week' => ['sometimes', 'integer', 'min:0', 'max:14'],
         ]);
 
-        $preference = $this->preferences->update($request->user(), $validated);
+        $user = $request->user();
+        $preference = $this->preferences->update($user, $validated);
+
+        // Keep device token active state aligned when toggling push via preferences.
+        if (array_key_exists('enabled', $validated)) {
+            if ($request->boolean('enabled')) {
+                if ($user->fcmTokens()->where('is_active', true)->doesntExist()) {
+                    $latestToken = $user->fcmTokens()->latest('last_seen_at')->latest('id')->first();
+                    if ($latestToken !== null) {
+                        $latestToken->update(['is_active' => true]);
+                    }
+                }
+            } else {
+                $user->fcmTokens()->where('is_active', true)->update(['is_active' => false]);
+            }
+        }
 
         return response()->json([
             'message' => ServerText::t('serverNotificationsPreferencesUpdated'),

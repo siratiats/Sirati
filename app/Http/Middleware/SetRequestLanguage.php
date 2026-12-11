@@ -25,7 +25,13 @@ class SetRequestLanguage
     public function handle(Request $request, Closure $next): Response
     {
         $chosen = null;
-        foreach ([ServerText::normalize($request->header(self::HEADER)), ServerText::normalize($request->query('lang'))] as $code) {
+        $candidates = [
+            ServerText::normalizeTag($request->header(self::HEADER)),
+            ServerText::normalize($request->header(self::HEADER)),
+            ServerText::normalizeTag($request->query('lang')),
+            ServerText::normalize($request->query('lang')),
+        ];
+        foreach ($candidates as $code) {
             if ($code !== null && $this->text->chain($code)[0] === $code) {
                 $chosen = $code;
                 break;

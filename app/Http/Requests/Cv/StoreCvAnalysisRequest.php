@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Cv;
 
 use App\Services\I18n\ServerText;
+use App\Services\Subscriptions\SubscriptionGate;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rules\File;
 
@@ -10,6 +11,11 @@ class StoreCvAnalysisRequest extends FormRequest
 {
     public function authorize(): bool
     {
+        if ($this->is('api/*')) {
+            // Fail closed (503) before validation when monetization config is unset/malformed.
+            app(SubscriptionGate::class)->isEnforced();
+        }
+
         return true;
     }
 

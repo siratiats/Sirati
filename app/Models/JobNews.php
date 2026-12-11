@@ -2,11 +2,28 @@
 
 namespace App\Models;
 
+use App\Services\Jobs\ApplyLinkExtractor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 
 class JobNews extends Model
 {
+    /**
+     * External source prefixes trusted for Google for Jobs `JobPosting` JSON-LD
+     * and public search indexing. Unverified / Telegram-scraped rows stay
+     * `noindex` without JSON-LD to avoid structured-data manual actions.
+     *
+     * @var list<string>
+     */
+    public const ATS_SEO_PREFIXES = [
+        'workable',
+        'greenhouse',
+        'smartrecruiters',
+        'lever',
+        'ashby',
+        'remotive',
+    ];
     protected $fillable = [
         'language',
         'title',
@@ -38,6 +55,7 @@ class JobNews extends Model
         'salary_max',
         'skills_required',
         'ai_enriched_at',
+        'link_checked_at',
     ];
 
     protected function casts(): array
@@ -54,6 +72,7 @@ class JobNews extends Model
             'salary_max' => 'integer',
             'skills_required' => 'array',
             'ai_enriched_at' => 'datetime',
+            'link_checked_at' => 'datetime',
         ];
     }
 
@@ -157,5 +176,69 @@ class JobNews extends Model
     public function scopeSourceType(Builder $query, string $type): Builder
     {
         return $query->where('source_type', $type);
+    }
+
+    public function publicSlug(): string
+    {
+        $raw = trim(implode(' ', array_filter([
+            $this->title,
+            $this->company,
+        ])));
+        $slug = Str::slug($raw, '-', 'en');
+        if ($slug === '') {
+            return '';
+        }
+
+        $limited = mb_substr($slug, 0, 64);
+
+        return trim($limited, '-');
+    }
+
+    public function publicPath(): string
+    {
+        $slug = $this->publicSlug();
+
+        return '/jobs/'.$this->id.($slug !== '' ? '-'.$slug : '');
+    }
+
+    public function publicUrl(): string
+    {
+        return rtrim((string) config('app.public_url', 'https://siratie.com'), '/').$this->publicPath();
+    }
+
+    /**
+     * True only when this active listing comes directly from a structured ATS /
+     * verified publisher feed with a valid external apply URL.
+     */
+    public function isAtsVerifiedForSeo(): bool
+    {
+        if (! $this->is_published) {
+            return false;
+        }
+
+        $today = today();
+        if ($this->valid_from !== null && $this->valid_from->gt($today)) {
+            return false;
+        }
+        if ($this->valid_until !== null && $this->valid_until->lt($today)) {
+            return false;
+        }
+
+        if ($this->apply_url === null || ! app(ApplyLinkExtractor::class)->isAllowedApplyUrl($this->apply_url)) {
+            return false;
+        }
+
+        $source = strtolower(trim((string) ($this->external_source ?? '')));
+        if ($source === '') {
+            return (bool) $this->is_verified;
+        }
+
+        foreach (self::ATS_SEO_PREFIXES as $prefix) {
+            if ($source === $prefix || str_starts_with($source, $prefix.'_')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

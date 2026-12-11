@@ -6,58 +6,7 @@
 @section('body_class', 'admin-body')
 
 @section('content')
-    @php
-        $activeAdminPage = trim($__env->yieldContent('admin_active', 'overview'));
-        // Items whose route is not registered (e.g. Localization before it ships) are hidden.
-        $adminNavGroups = [
-            'Monitor' => [
-                ['key' => 'overview', 'route' => 'admin.index', 'label' => 'Overview', 'icon' => 'overview'],
-                ['key' => 'health', 'route' => 'admin.health.index', 'label' => 'System health', 'icon' => 'health'],
-                ['key' => 'users', 'route' => 'admin.users.index', 'label' => 'Users', 'icon' => 'users'],
-            ],
-            'Content' => [
-                ['key' => 'templates', 'route' => 'admin.cv-templates.index', 'label' => 'CV templates', 'icon' => 'file'],
-                ['key' => 'education', 'route' => 'admin.education.index', 'label' => 'Education', 'icon' => 'education'],
-                ['key' => 'jobs', 'route' => 'admin.jobs.index', 'label' => 'Jobs', 'icon' => 'briefcase'],
-                ['key' => 'notifications', 'route' => 'admin.notifications.index', 'label' => 'Notifications', 'icon' => 'bell'],
-            ],
-            'Localization' => [
-                ['key' => 'languages', 'route' => 'admin.languages.index', 'label' => 'Languages', 'icon' => 'languages'],
-                ['key' => 'labels', 'route' => 'admin.labels.index', 'label' => 'Labels', 'icon' => 'tag'],
-            ],
-            'Growth' => [
-                ['key' => 'leads', 'route' => 'admin.leads.index', 'label' => 'Leads', 'icon' => 'funnel'],
-                ['key' => 'education-waitlist', 'route' => 'admin.education-waitlist.index', 'label' => 'Education waitlist', 'icon' => 'clipboard'],
-                ['key' => 'analyses', 'route' => 'admin.analyses.index', 'label' => 'CV analyses', 'icon' => 'bar-chart'],
-                ['key' => 'generated-cvs', 'route' => 'admin.generated-cvs.index', 'label' => 'Generated CVs', 'icon' => 'sparkles'],
-            ],
-        ];
-        $adminNavGroups = array_filter(array_map(
-            fn (array $items) => array_values(array_filter($items, fn (array $item) => \Illuminate\Support\Facades\Route::has($item['route']))),
-            $adminNavGroups,
-        ));
-        $adminBottomNavItems = array_values(array_filter([
-            ['key' => 'overview', 'route' => 'admin.index', 'label' => 'Overview', 'icon' => 'overview'],
-            ['key' => 'jobs', 'route' => 'admin.jobs.index', 'label' => 'Jobs', 'icon' => 'briefcase'],
-            ['key' => 'users', 'route' => 'admin.users.index', 'label' => 'Users', 'icon' => 'users'],
-            ['key' => 'education-waitlist', 'route' => 'admin.education-waitlist.index', 'label' => 'Waitlist', 'icon' => 'clipboard'],
-            ['key' => 'health', 'route' => 'admin.health.index', 'label' => 'Health', 'icon' => 'health'],
-        ], fn (array $item) => \Illuminate\Support\Facades\Route::has($item['route'])));
-        $adminQuickRanges = \Illuminate\Support\Facades\Route::has('admin.index') ? [
-            ['label' => 'Overview: Today', 'url' => route('admin.index', ['range' => 'today']), 'keywords' => 'today range overview date'],
-            ['label' => 'Overview: Last 7 days', 'url' => route('admin.index', ['range' => '7d']), 'keywords' => '7d 7 days week range overview date'],
-            ['label' => 'Overview: Last 30 days', 'url' => route('admin.index', ['range' => '30d']), 'keywords' => '30d 30 days month range overview date'],
-        ] : [];
-
-        $environment = (string) app()->environment();
-        $environmentClass = in_array($environment, ['production', 'staging', 'local', 'testing'], true) ? 'env-'.$environment : 'env-other';
-        $adminUser = auth()->user();
-        $initials = collect(preg_split('/\s+/', trim((string) ($adminUser?->name ?: $adminUser?->email ?: 'Admin'))))
-            ->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->implode('');
-        $publicHost = parse_url((string) config('app.public_url'), PHP_URL_HOST) ?: 'siratie.com';
-        $heading = trim($__env->yieldContent('admin_heading', trim($__env->yieldContent('admin_title', 'Admin'))));
-        $crumb = trim($__env->yieldContent('admin_eyebrow'));
-    @endphp
+    @php($activeAdminPage = trim($__env->yieldContent('admin_active', 'overview')))
 
     <div class="admin-shell">
         <button class="admin-backdrop" type="button" data-admin-menu-close aria-label="Close navigation"></button>
@@ -107,10 +56,10 @@
                     <button class="icon-button admin-menu-button" type="button" data-admin-menu-toggle aria-controls="admin-sidebar" aria-expanded="false" aria-label="Open navigation">
                         @include('admin.partials.icon', ['name' => 'menu', 'class' => 'icon-lg'])
                     </button>
-                    <h1>{!! $heading !!}</h1>
-                    @if ($crumb !== '')
+                    <h1>@hasSection('admin_heading') @yield('admin_heading') @else @yield('admin_title', 'Admin') @endif</h1>
+                    @hasSection('admin_eyebrow')
                         <span class="admin-crumb-sep" aria-hidden="true">/</span>
-                        <span class="admin-crumb">{!! $crumb !!}</span>
+                        <span class="admin-crumb">@yield('admin_eyebrow')</span>
                     @endif
                     <span class="env-badge {{ $environmentClass }}" title="Application environment">
                         @if ($environment === 'production')
@@ -149,6 +98,13 @@
             @endif
 
             <main class="admin-content" id="admin-content">
+                @if ($errors->any())
+                    <section class="flash-panel" role="alert">
+                        <h3>Validation error</h3>
+                        <p>{{ $errors->first() }}</p>
+                    </section>
+                @endif
+
                 @if (session('jobs_import_errors') && count(session('jobs_import_errors')) > 0)
                     <section class="flash-panel">
                         <h3>Job Import Warnings</h3>

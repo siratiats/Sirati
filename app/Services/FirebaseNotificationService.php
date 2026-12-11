@@ -99,12 +99,16 @@ class FirebaseNotificationService
             'text_params' => $text?->params,
         ]);
 
-        return $this->sendToUser($user, $title, $body, array_merge($data, [
+        $result = $this->sendToUser($user, $title, $body, array_merge($data, [
             'type' => $type,
             'notification_id' => (string) $notification->id,
             'action_type' => $actionType,
             'action_url' => $actionUrl,
         ]));
+
+        return array_merge($result, [
+            'notification_id' => $notification->id,
+        ]);
     }
 
     public function sendToUser(

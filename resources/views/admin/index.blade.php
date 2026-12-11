@@ -1,17 +1,19 @@
 @extends('admin.shell')
 
 @php
+    use App\Services\Admin\DashboardOverviewPresenter;
     use App\Support\AdminCharts;
     use Illuminate\Support\Facades\Route;
 
-    $rangeLabels = ['today' => 'Today', '7d' => '7d', '30d' => '30d', 'custom' => 'Custom'];
-    $customLabel = $from === $to ? $from : ($from.' → '.$to);
-    $rangeText = [
-        'today' => 'today',
-        '7d' => 'the last 7 days',
-        '30d' => 'the last 30 days',
-        'custom' => $customLabel,
-    ][$range];
+    $rangeLabels = $presentation['rangeLabels'];
+    $customLabel = $presentation['customLabel'];
+    $rangeText = $presentation['rangeText'];
+    $refreshParams = $presentation['refreshParams'];
+    $liveMetricsUrl = $presentation['liveMetricsUrl'];
+    $secondaryKpiLinks = $presentation['secondaryKpiLinks'];
+    $secondaryOrder = $presentation['secondaryOrder'];
+    $attentionAlerts = $presentation['attentionAlerts'];
+
     $kpis = $metrics['kpis'] ?? [];
     $activeUsersKpi = $kpis['active_users'] ?? null;
     $appDownloads = $metrics['app_downloads'] ?? ['available' => false];
@@ -27,30 +29,7 @@
     $failures = $metrics['failures'];
     $localization = $metrics['localization'];
     $usersByCity = $metrics['users_by_city'] ?? [];
-    $refreshParams = $range === 'custom'
-        ? ['range' => 'custom', 'from' => $from, 'to' => $to, 'refresh' => 1]
-        : ['range' => $range, 'refresh' => 1];
-    $liveMetricsUrl = Route::has('admin.metrics.json')
-        ? route('admin.metrics.json', $range === 'custom' ? ['range' => 'custom', 'from' => $from, 'to' => $to] : ['range' => $range])
-        : null;
-    $sparkColor = static function (?float $delta): string {
-        if ($delta !== null && $delta > 0) {
-            return 'var(--ok-fill)';
-        }
-        if ($delta !== null && $delta < 0) {
-            return 'var(--danger-fill)';
-        }
-
-        return 'var(--teal)';
-    };
-    $secondaryKpiLinks = [
-        'new_users' => Route::has('admin.users.index') ? route('admin.users.index') : null,
-        'cv_analyses' => Route::has('admin.analyses.index') ? route('admin.analyses.index') : null,
-        'generated_cvs' => Route::has('admin.generated-cvs.index') ? route('admin.generated-cvs.index') : null,
-        'job_matches' => null,
-        'premium_users' => Route::has('admin.users.index') ? route('admin.users.index', ['premium' => 'yes']) : null,
-    ];
-    $secondaryOrder = ['new_users', 'cv_analyses', 'generated_cvs', 'job_matches', 'premium_users'];
+    $sparkColor = DashboardOverviewPresenter::sparkColor(...);
 @endphp
 
 @section('admin_title', 'Overview')
@@ -81,41 +60,6 @@
 @endsection
 
 @section('admin_content')
-    @php
-        $attentionAlerts = [];
-        if (($queue['failed'] ?? 0) > 0) {
-            $failedCount = (int) $queue['failed'];
-            $attentionAlerts[] = [
-                'severity' => 'danger',
-                'message' => "{$failedCount} failed queue job(s) need attention",
-                'href' => Route::has('admin.health.index') ? route('admin.health.index') : null,
-                'action' => 'Inspect health',
-            ];
-        }
-        if (
-            ($jobsPipeline['available'] ?? false)
-            && ($jobsPipeline['daily_budget_limit'] ?? 0) > 0
-            && (($jobsPipeline['daily_budget_used'] ?? 0) / $jobsPipeline['daily_budget_limit']) >= 0.9
-        ) {
-            $budgetPctAlert = (int) round((($jobsPipeline['daily_budget_used'] ?? 0) / $jobsPipeline['daily_budget_limit']) * 100);
-            $attentionAlerts[] = [
-                'severity' => 'warning',
-                'message' => "Daily Gemini jobs budget at {$budgetPctAlert}%",
-                'href' => Route::has('admin.jobs.index') ? route('admin.jobs.index') : null,
-                'action' => 'Review jobs',
-            ];
-        }
-        if (($pipeline['available'] ?? false) && ($pipeline['failure_rate'] ?? 0) > 5) {
-            $pipelineFailureRate = number_format((float) $pipeline['failure_rate'], 1);
-            $attentionAlerts[] = [
-                'severity' => 'warning',
-                'message' => "CV pipeline failure rate is {$pipelineFailureRate}%",
-                'href' => Route::has('admin.health.index') ? route('admin.health.index') : null,
-                'action' => 'Check pipeline',
-            ];
-        }
-    @endphp
-
     @if ($attentionAlerts !== [])
         <section class="attention-strip" aria-label="Items needing attention">
             @foreach ($attentionAlerts as $alert)

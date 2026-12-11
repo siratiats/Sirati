@@ -156,6 +156,25 @@ class SubscriptionWebhookController extends Controller
         $productId = (string) ($event['product_id'] ?? 'pro');
         $externalId = (string) ($event['original_transaction_id'] ?? $eventId);
 
+        // Enforce configured RevenueCat entitlement when the event includes entitlement_ids.
+        $expectedEntitlement = trim((string) config('services.revenuecat.entitlement_id', 'pro'));
+        $rawEntitlements = $event['entitlement_ids'] ?? (isset($event['entitlement_id']) ? [$event['entitlement_id']] : null);
+        if (is_array($rawEntitlements) && $expectedEntitlement !== '' && ! in_array($expectedEntitlement, $rawEntitlements, true)) {
+            SubscriptionWebhookEvent::create([
+                'event_id' => $eventId,
+                'event_type' => $type,
+                'app_user_id' => $appUserId,
+                'payload' => $payload,
+                'processed_at' => Carbon::now(),
+            ]);
+
+            return response()->json([
+                'message' => 'Event ignored for unrelated entitlement',
+                'event_id' => $eventId,
+                'status' => 'unrelated_entitlement',
+            ], 200);
+        }
+
         // 4. Resolve expiration timestamp from event. Never invent one: an
         // event that would grant or keep access without an expiry grants nothing.
         $expirationMs = $event['expiration_at_ms'] ?? $event['expires_date_ms'] ?? null;
@@ -198,6 +217,7 @@ class SubscriptionWebhookController extends Controller
                     planId: $productId,
                     provider: 'revenuecat',
                     externalId: $externalId,
+                    allowShorten: $type === 'PRODUCT_CHANGE',
                 );
 
                 SubscriptionAuditLog::create([
@@ -215,6 +235,20 @@ class SubscriptionWebhookController extends Controller
                 break;
 
             case 'EXPIRATION':
+                // Ignore out-of-order expiration events from a different, older transaction
+                // when the user already holds a newer active store period.
+                $eventTxId = isset($event['original_transaction_id']) && is_string($event['original_transaction_id']) && $event['original_transaction_id'] !== ''
+                    ? $event['original_transaction_id']
+                    : null;
+                if ($expiresAt !== null
+                    && $eventTxId !== null
+                    && $user->subscription_provider === User::STORE_PROVIDER
+                    && $user->subscription_external_id !== null
+                    && $user->subscription_external_id !== $eventTxId
+                    && $user->premium_until !== null
+                    && $user->premium_until->greaterThan($expiresAt)) {
+                    break;
+                }
                 $user->revokeStoreSubscription();
 
                 SubscriptionAuditLog::create([
@@ -231,6 +265,19 @@ class SubscriptionWebhookController extends Controller
                 break;
 
             case 'CANCELLATION':
+                // Ignore out-of-order cancellations from a different, older transaction
+                // when the user already holds a newer active store period.
+                $cancelTxId = isset($event['original_transaction_id']) && is_string($event['original_transaction_id']) && $event['original_transaction_id'] !== ''
+                    ? $event['original_transaction_id']
+                    : null;
+                if ($cancelTxId !== null
+                    && $user->subscription_provider === User::STORE_PROVIDER
+                    && $user->subscription_external_id !== null
+                    && $user->subscription_external_id !== $cancelTxId
+                    && $user->premium_until !== null
+                    && $user->premium_until->greaterThan($expiresAt)) {
+                    break;
+                }
                 // Cancellation turns off auto-renew; access remains until expiration_at_ms
                 if ($expiresAt->isPast()) {
                     $user->revokeStoreSubscription();
@@ -241,6 +288,7 @@ class SubscriptionWebhookController extends Controller
                         planId: $productId,
                         provider: 'revenuecat',
                         externalId: $externalId,
+                        allowShorten: false,
                     );
                 }
 

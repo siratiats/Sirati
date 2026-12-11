@@ -9,6 +9,7 @@ use App\Http\Requests\Cv\StoreCvAnalysisRequest;
 use App\Http\Resources\CvAnalysisResource;
 use App\Jobs\GenerateCvAdviceJob;
 use App\Models\CvAnalysis;
+use App\Models\User;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\AtsScoringService;
 use App\Services\CvTextExtractor;
@@ -19,6 +20,7 @@ use App\Services\Subscriptions\SubscriptionGate;
 use App\Support\Idempotency;
 use App\Support\SignedRecordAccess;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -69,11 +71,32 @@ class CvAnalysisController extends Controller
             return new CvAnalysisResource($existing);
         }
 
-        // Checked after idempotency so a retried request never burns the quota.
+        // Fast-path quota pre-check before slow PDF/OCR/LLM I/O.
         app(SubscriptionGate::class)->assertCanAnalyze($request->user());
 
         $queueAi = $request->header('X-Sirati-Async') === '1';
-        $analysis = $this->createAnalysis($request, $extractor, $scorer, $openAi, $queueAi);
+        $prepared = $this->prepareAnalysisAttributes($request, $extractor, $scorer, $openAi, $queueAi);
+
+        // Hold the per-user lock ONLY for the fast idempotency + quota + insert step.
+        [$analysis, $replayed] = DB::transaction(function () use ($request, $prepared): array {
+            $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+
+            $existing = Idempotency::find($request, CvAnalysis::query());
+            if ($existing instanceof CvAnalysis) {
+                return [$existing, true];
+            }
+
+            app(SubscriptionGate::class)->assertCanAnalyze($user);
+
+            $analysis = Idempotency::firstOrCreate($request, CvAnalysis::query(), fn () => CvAnalysis::create($prepared));
+            assert($analysis instanceof CvAnalysis);
+
+            return [$analysis, ! $analysis->wasRecentlyCreated];
+        });
+
+        if ($replayed) {
+            return new CvAnalysisResource($analysis);
+        }
 
         if ($analysis->wasRecentlyCreated && $analysis->ai_status === AiStatus::Queued) {
             GenerateCvAdviceJob::dispatch($analysis->id);
@@ -109,9 +132,34 @@ class CvAnalysisController extends Controller
         bool $queueAi = false,
         bool $skipAi = false,
     ): CvAnalysis {
+        $attributes = $this->prepareAnalysisAttributes($request, $extractor, $scorer, $openAi, $queueAi, $skipAi);
+
+        $analysis = Idempotency::firstOrCreate($request, CvAnalysis::query(), fn () => CvAnalysis::create($attributes));
+
+        assert($analysis instanceof CvAnalysis);
+
+        $analysis->classification_warning = null;
+
+        return $analysis;
+    }
+
+    /**
+     * Runs PDF extraction, resume classification, ATS scoring, and optional
+     * sync AI advice outside any DB transaction/lock.
+     *
+     * @return array<string, mixed>
+     */
+    private function prepareAnalysisAttributes(
+        StoreCvAnalysisRequest $request,
+        CvTextExtractor $extractor,
+        AtsScoringService $scorer,
+        CvAiProvider $openAi,
+        bool $queueAi = false,
+        bool $skipAi = false,
+    ): array {
         $validated = $request->validated();
 
-        $extracted = $extractor->extract($request);
+        $extracted = $extractor->extract($request, allowAiFallback: ! $skipAi);
 
         $classification = (new ResumeClassifier)->classify($extracted['text'], $openAi);
 
@@ -120,8 +168,6 @@ class CvAnalysisController extends Controller
                 'resume_text' => ServerText::t('serverAnalysisNotResume'),
             ]);
         }
-
-        $classificationWarning = null;
 
         $jobDescription = $validated['job_description'] ?? null;
         $score = $scorer->score($extracted['text'], $validated['target_job_title'], null, $jobDescription);
@@ -154,37 +200,29 @@ class CvAnalysisController extends Controller
             }
         }
 
-        $analysis = Idempotency::firstOrCreate($request, CvAnalysis::query(), function () use ($request, $validated, $extracted, $score, $aiStatus, $aiFeedback, $aiError, $jobDescription) {
-            return CvAnalysis::create([
-                'user_id' => $request->user()?->id,
-                'idempotency_key' => Idempotency::key($request),
-                'target_job_title' => $validated['target_job_title'],
-                'job_description_input' => $jobDescription,
-                'original_filename' => $extracted['filename'],
-                'input_method' => $extracted['input_method'],
-                'resume_text' => $extracted['text'],
-                'score_total' => $score['total'],
-                'grade' => $score['grade'],
-                'job_match' => $score['job_match'],
-                'keyword_source' => $score['keyword_source'],
-                'category' => $score['category'] ?? 'general',
-                'criteria' => $score['criteria'],
-                'strengths' => $score['strengths'],
-                'weaknesses' => $score['weaknesses'],
-                'keywords_found' => $score['keywords_found'],
-                'keywords_missing' => $score['keywords_missing'],
-                'quick_wins' => $score['quick_wins'],
-                'ai_status' => $aiStatus,
-                'ai_feedback' => $aiFeedback,
-                'ai_error' => $aiError,
-            ]);
-        });
-
-        assert($analysis instanceof CvAnalysis);
-
-        $analysis->classification_warning = $classificationWarning;
-
-        return $analysis;
+        return [
+            'user_id' => $request->user()?->id,
+            'idempotency_key' => Idempotency::key($request),
+            'target_job_title' => $validated['target_job_title'],
+            'job_description_input' => $jobDescription,
+            'original_filename' => $extracted['filename'],
+            'input_method' => $extracted['input_method'],
+            'resume_text' => $extracted['text'],
+            'score_total' => $score['total'],
+            'grade' => $score['grade'],
+            'job_match' => $score['job_match'],
+            'keyword_source' => $score['keyword_source'],
+            'category' => $score['category'] ?? 'general',
+            'criteria' => $score['criteria'],
+            'strengths' => $score['strengths'],
+            'weaknesses' => $score['weaknesses'],
+            'keywords_found' => $score['keywords_found'],
+            'keywords_missing' => $score['keywords_missing'],
+            'quick_wins' => $score['quick_wins'],
+            'ai_status' => $aiStatus,
+            'ai_feedback' => $aiFeedback,
+            'ai_error' => $aiError,
+        ];
     }
 
     private function authorizeApiAccess(Request $request, CvAnalysis $analysis): void

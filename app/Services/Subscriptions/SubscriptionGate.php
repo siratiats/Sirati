@@ -410,6 +410,7 @@ class SubscriptionGate
             'can_download' => $full || $this->freeAllowsDownload(),
             'can_enhance' => $full || $this->freeAllowsEnhancements(),
             'can_view_full_analysis' => $full,
+            'job_match_available' => $jobMatchAvailable,
             'can_job_match' => $jobMatchAvailable && $subscribed && $jobMatchesUsed < $jobMatchLimit,
             'jobs_free' => (bool) config('monetization.free.jobs', true),
             'trial_days' => $this->trialDays(),

@@ -13,6 +13,7 @@ use App\Jobs\GenerateCvContentJob;
 use App\Models\CvAnalysis;
 use App\Models\CvTemplate;
 use App\Models\GeneratedCv;
+use App\Models\User;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\AtsScoringService;
 use App\Services\CvTemplateRenderer;
@@ -24,6 +25,7 @@ use App\Support\CvMarkdownIdentityBlock;
 use App\Support\Idempotency;
 use App\Support\SignedRecordAccess;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 class GeneratedCvController extends Controller
@@ -77,21 +79,39 @@ class GeneratedCvController extends Controller
             return new GeneratedCvResource($existing);
         }
 
-        // Checked after idempotency so a retried request never burns the quota.
+        // Fast-path quota pre-check before any sync LLM call.
         $this->subscriptionGate()->assertCanGenerateCv($request->user());
 
         $queueAi = $request->header('X-Sirati-Async') === '1';
-        $generatedCv = $this->createGeneratedCv(
-            $request->validatedPayload(),
-            $openAi,
-            $scorer,
-            $request->user()->id,
-            $queueAi,
-            $request,
-        );
+        $attributes = [
+            ...$this->generatedCvAttributes($request->validatedPayload(), $openAi, $scorer, $queueAi),
+            'user_id' => $request->user()->id,
+            'idempotency_key' => Idempotency::key($request),
+        ];
+
+        [$generatedCv, $replayed] = DB::transaction(function () use ($request, $attributes): array {
+            $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+
+            $existing = Idempotency::find($request, GeneratedCv::query());
+            if ($existing instanceof GeneratedCv) {
+                return [$existing, true];
+            }
+
+            // Re-checked under user lock so concurrent free requests cannot double-spend quota.
+            $this->subscriptionGate()->assertCanGenerateCv($user);
+
+            $generatedCv = Idempotency::firstOrCreate($request, GeneratedCv::query(), fn () => GeneratedCv::create($attributes));
+            assert($generatedCv instanceof GeneratedCv);
+
+            return [$generatedCv, ! $generatedCv->wasRecentlyCreated];
+        });
+
+        if ($replayed) {
+            return new GeneratedCvResource($generatedCv);
+        }
 
         if ($generatedCv->wasRecentlyCreated && $generatedCv->ai_status === AiStatus::Queued) {
-            GenerateCvContentJob::dispatch($generatedCv->id);
+            GenerateCvContentJob::dispatch($generatedCv->id, $generatedCv->updated_at?->toISOString());
         }
 
         // TODO: Remove the synchronous compatibility path only after old app
@@ -110,7 +130,7 @@ class GeneratedCvController extends Controller
         $this->updateGeneratedCv($generatedCv, $request->validatedPayload(), $openAi, $scorer, $queueAi);
 
         if ($queueAi && $generatedCv->ai_status === AiStatus::Queued) {
-            GenerateCvContentJob::dispatch($generatedCv->id);
+            GenerateCvContentJob::dispatch($generatedCv->id, $generatedCv->updated_at?->toISOString());
         }
 
         return new GeneratedCvResource($generatedCv->refresh());
@@ -128,9 +148,13 @@ class GeneratedCvController extends Controller
     public function duplicateApi(GeneratedCv $generatedCv, Request $request)
     {
         $this->authorizeApiAccess($request, $generatedCv);
-        $this->subscriptionGate()->assertCanGenerateCv($request->user());
 
-        $copy = $generatedCv->duplicateForUser($request->user()->id);
+        $copy = DB::transaction(function () use ($generatedCv, $request): GeneratedCv {
+            $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+            $this->subscriptionGate()->assertCanGenerateCv($user);
+
+            return $generatedCv->duplicateForUser($user->id);
+        });
 
         return (new GeneratedCvResource($copy))
             ->response()
@@ -157,6 +181,7 @@ class GeneratedCvController extends Controller
 
     public function storeFromAnalysisApi(CvAnalysis $analysis, Request $request, CvAiProvider $openAi, AtsScoringService $scorer)
     {
+        $this->subscriptionGate()->isEnforced();
         abort_unless($analysis->user_id === $request->user()->id, 404);
 
         $overrides = $request->validate([
@@ -176,17 +201,39 @@ class GeneratedCvController extends Controller
         $this->subscriptionGate()->assertCanGenerateCv($request->user());
 
         $queueAi = $request->header('X-Sirati-Async') === '1';
-        $generatedCv = $this->createGeneratedCv(
-            $this->payloadFromAnalysis($analysis, $overrides, (string) $request->user()->name),
-            $openAi,
-            $scorer,
-            $request->user()->id,
-            $queueAi,
-            $request,
-        );
+        $attributes = [
+            ...$this->generatedCvAttributes(
+                $this->payloadFromAnalysis($analysis, $overrides, (string) $request->user()->name),
+                $openAi,
+                $scorer,
+                $queueAi,
+            ),
+            'user_id' => $request->user()->id,
+            'idempotency_key' => Idempotency::key($request),
+        ];
+
+        [$generatedCv, $replayed] = DB::transaction(function () use ($request, $attributes): array {
+            $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+
+            $existing = Idempotency::find($request, GeneratedCv::query());
+            if ($existing instanceof GeneratedCv) {
+                return [$existing, true];
+            }
+
+            $this->subscriptionGate()->assertCanGenerateCv($user);
+
+            $generatedCv = Idempotency::firstOrCreate($request, GeneratedCv::query(), fn () => GeneratedCv::create($attributes));
+            assert($generatedCv instanceof GeneratedCv);
+
+            return [$generatedCv, ! $generatedCv->wasRecentlyCreated];
+        });
+
+        if ($replayed) {
+            return new GeneratedCvResource($generatedCv);
+        }
 
         if ($generatedCv->wasRecentlyCreated && $generatedCv->ai_status === AiStatus::Queued) {
-            GenerateCvContentJob::dispatch($generatedCv->id);
+            GenerateCvContentJob::dispatch($generatedCv->id, $generatedCv->updated_at?->toISOString());
         }
 
         return (new GeneratedCvResource($generatedCv))
@@ -332,11 +379,14 @@ class GeneratedCvController extends Controller
 
         CvExportGuard::assertExportable($generatedCv, $user);
 
+        $rawTemplate = $request->query('template');
+        $rawLanguage = $request->query('language');
+
         return $renderer->downloadResponse(
             $generatedCv,
-            $request->query('template'),
+            is_string($rawTemplate) ? $rawTemplate : null,
             $user,
-            $request->query('language'),
+            is_string($rawLanguage) ? $rawLanguage : null,
         );
     }
 
@@ -345,11 +395,14 @@ class GeneratedCvController extends Controller
         $this->authorizeApiAccess($request, $generatedCv);
         CvExportGuard::assertExportable($generatedCv, $request->user());
 
+        $rawTemplate = $request->query('template');
+        $rawLanguage = $request->query('language');
+
         return $renderer->downloadResponse(
             $generatedCv,
-            $request->query('template'),
+            is_string($rawTemplate) ? $rawTemplate : null,
             $request->user(),
-            $request->query('language'),
+            is_string($rawLanguage) ? $rawLanguage : null,
         );
     }
 
@@ -361,8 +414,10 @@ class GeneratedCvController extends Controller
     ) {
         $this->authorizeApiAccess($request, $generatedCv);
 
-        $templateKey = $request->query('template');
-        $language = $request->query('language', $generatedCv->language);
+        $rawTemplate = $request->query('template');
+        $templateKey = is_string($rawTemplate) ? $rawTemplate : null;
+        $rawLanguage = $request->query('language', $generatedCv->language);
+        $language = is_string($rawLanguage) ? $rawLanguage : $generatedCv->language;
         if ($language !== 'en' && $language !== 'ar') {
             $language = $generatedCv->language === 'en' ? 'en' : 'ar';
         }

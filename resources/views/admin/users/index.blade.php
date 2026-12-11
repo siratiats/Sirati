@@ -62,14 +62,14 @@
                             <td>
                                 <span class="table-actions">
                                     @if ($user->isPremium())
-                                        <span class="badge badge-success">Premium</span>
+                                        <x-admin.badge variant="success">Premium</x-admin.badge>
                                     @else
-                                        <span class="badge badge-neutral">Free</span>
+                                        <x-admin.badge variant="neutral">Free</x-admin.badge>
                                     @endif
                                     @if ($user->email_verified_at)
-                                        <span class="badge badge-info">Verified</span>
+                                        <x-admin.badge variant="info">Verified</x-admin.badge>
                                     @else
-                                        <span class="badge badge-warning">Unverified</span>
+                                        <x-admin.badge variant="warning">Unverified</x-admin.badge>
                                     @endif
                                 </span>
                             </td>

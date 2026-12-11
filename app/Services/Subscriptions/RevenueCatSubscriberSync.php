@@ -98,6 +98,7 @@ class RevenueCatSubscriberSync
                 planId: $productId,
                 provider: 'revenuecat',
                 externalId: $user->subscription_provider === 'revenuecat' ? $user->subscription_external_id : null,
+                allowShorten: true,
             );
             $this->audit($user, 'sync_granted', $reason, $previousExpiry, $productId);
 

@@ -44,7 +44,6 @@ class UpdateProfileRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'city_code' => ['sometimes', 'nullable', 'string', 'max:64', Rule::exists('cities', 'code')->where('is_active', true)],
             'location' => [
-                'sometimes',
                 Rule::requiredIf(fn (): bool => trim((string) $this->input('city_code')) === 'other'),
                 'nullable',
                 'string',

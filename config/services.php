@@ -33,7 +33,11 @@ return [
         'key_id' => env('APPLE_KEY_ID'),
         'private_key' => env('APPLE_PRIVATE_KEY'),
         'private_key_path' => env('APPLE_PRIVATE_KEY_PATH'),
+        'service_id' => env('APPLE_SERVICE_ID', 'com.sirati.signin'),
+        'redirect_uri' => env('APPLE_REDIRECT_URI', 'https://siratie.com/api/auth/apple/callback'),
         'android_package' => env('APPLE_ANDROID_PACKAGE', 'com.sirati.sirati'),
+        'app_store_id' => env('IOS_APP_STORE_ID', ''),
+        'app_store_url' => env('IOS_APP_STORE_URL', 'https://apps.apple.com/app/siratie'),
     ],
 
     'resend' => [
@@ -144,6 +148,25 @@ return [
             resource_path('fonts/liberation-sans'),
             ...array_map('trim', explode(PATH_SEPARATOR, (string) env('TYPST_FONT_PATHS', ''))),
         ])),
+    ],
+
+    'mobile_links' => [
+        'android_package' => env('ANDROID_APP_PACKAGE', 'com.sirati.sirati'),
+        'android_play_url' => env('ANDROID_PLAY_URL', 'https://play.google.com/store/apps/details?id=com.sirati.sirati'),
+        'android_sha256_fingerprints' => array_values(array_filter(array_map('trim', explode(',', (string) env('ANDROID_APP_SHA256_CERT_FINGERPRINTS', ''))))),
+        'ios_bundle_id' => env('IOS_BUNDLE_ID', 'com.sirati.sirati'),
+        'ios_team_id' => env('APPLE_TEAM_ID', ''),
+        'ios_app_store_id' => env('IOS_APP_STORE_ID', ''),
+        'ios_app_store_url' => env('IOS_APP_STORE_URL', 'https://apps.apple.com/app/siratie'),
+    ],
+
+    'pdf' => [
+        'pdftotext_binary' => env('PDFTOTEXT_BINARY', 'pdftotext'),
+        'pdftotext_timeout' => (int) env('PDFTOTEXT_TIMEOUT', 10),
+        'gemini_fallback_enabled' => filter_var(env('PDF_GEMINI_FALLBACK_ENABLED', true), FILTER_VALIDATE_BOOL),
+        'gemini_timeout' => (int) env('PDF_GEMINI_TIMEOUT', 30),
+        'gemini_max_bytes' => (int) env('PDF_GEMINI_MAX_BYTES', 6 * 1024 * 1024),
+        'gemini_daily_limit' => (int) env('PDF_GEMINI_DAILY_LIMIT', 150),
     ],
 
 ];

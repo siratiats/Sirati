@@ -39,12 +39,20 @@ class AppleTokenService
     {
         $this->assertConfigured();
 
-        $response = $this->post(self::TOKEN_URL, [
+        $payload = [
             'client_id' => $clientId,
             'client_secret' => $this->clientSecret($clientId),
             'code' => $authorizationCode,
             'grant_type' => 'authorization_code',
-        ]);
+        ];
+
+        $serviceId = trim((string) config('services.apple.service_id', ''));
+        $redirectUri = trim((string) config('services.apple.redirect_uri', ''));
+        if ($serviceId !== '' && $clientId === $serviceId && $redirectUri !== '') {
+            $payload['redirect_uri'] = $redirectUri;
+        }
+
+        $response = $this->post(self::TOKEN_URL, $payload);
 
         if ($response === null || $response->serverError()) {
             throw SocialAuthException::providerUnavailable('apple', 'Token endpoint unreachable.');

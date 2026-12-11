@@ -7,21 +7,16 @@
 @section('admin_description', 'Manage the trusted template records that mobile users can choose when exporting a generated CV.')
 
 @section('admin_actions')
-    <button class="button" type="button" onclick="document.getElementById('cv-template-create-dialog').showModal()">Create template</button>
+    <button class="button" type="button" data-open-dialog="cv-template-create-dialog">Create template</button>
     <a class="button button-secondary" href="{{ route('admin.index') }}">Back to overview</a>
 @endsection
 
 @section('admin_content')
-    <dialog class="admin-drawer" id="cv-template-create-dialog">
-        <div class="drawer-body">
-        <div class="admin-section-header">
-            <div>
-                <h2>Create template</h2>
-                <p class="muted">The Blade renderers are trusted server templates. This page controls metadata, preview image, language support, and availability.</p>
-            </div>
-            <button class="drawer-close" type="button" onclick="document.getElementById('cv-template-create-dialog').close()">Close</button>
-        </div>
-
+    <x-admin.dialog
+        id="cv-template-create-dialog"
+        title="Create template"
+        subtitle="The Blade renderers are trusted server templates. This page controls metadata, preview image, language support, and availability."
+    >
         <form method="POST" action="{{ route('admin.cv-templates.store') }}" enctype="multipart/form-data" data-ajax-form data-ajax-target="#cv-template-tbody" data-ajax-dialog-target="#cv-template-dialogs" data-ajax-empty-target="#cv-template-empty" data-ajax-prepend="true" style="margin-top: 16px;">
             @csrf
             <div class="grid grid-3">
@@ -62,8 +57,7 @@
             @include('admin.partials.cv-template-style-fields', ['template' => null])
             <button class="button" type="submit">Save template</button>
         </form>
-        </div>
-    </dialog>
+    </x-admin.dialog>
 
     <section class="card">
         <div class="admin-section-header">
@@ -107,14 +101,14 @@
                                 <td>{{ implode(', ', $template->supported_languages ?: []) }}</td>
                                 <td>
                                     <div class="table-actions">
-                                        <button class="button button-secondary" type="button" onclick="document.getElementById('cv-template-edit-{{ $template->id }}').showModal()">Edit</button>
+                                        <button class="button button-secondary" type="button" data-open-dialog="cv-template-edit-{{ $template->id }}">Edit</button>
                                         @unless ($template->is_default)
                                             <form method="POST" action="{{ route('admin.cv-templates.default', $template) }}">
                                                 @csrf
                                                 <button class="button button-secondary" type="submit">Set default</button>
                                             </form>
                                         @endunless
-                                        <form method="POST" action="{{ route('admin.cv-templates.destroy', $template) }}" onsubmit="return confirm('Archive this template?')">
+                                        <form method="POST" action="{{ route('admin.cv-templates.destroy', $template) }}" data-confirm="Archive this template?">
                                             @csrf
                                             @method('DELETE')
                                             <button class="button button-danger" type="submit">Archive</button>
@@ -135,7 +129,7 @@
                                 <h3>Edit CV template</h3>
                                 <p class="muted">{{ $template->name_en }} · {{ $template->slug }}</p>
                             </div>
-                            <button class="drawer-close" type="button" onclick="document.getElementById('cv-template-edit-{{ $template->id }}').close()">×</button>
+                            <button class="drawer-close" type="button" data-close-dialog>×</button>
                         </div>
                         <form method="POST" action="{{ route('admin.cv-templates.update', $template) }}" enctype="multipart/form-data">
                             @csrf
@@ -177,21 +171,23 @@
                             @include('admin.partials.cv-template-style-fields', ['template' => $template])
                             <div class="filter-actions">
                                 <button class="button" type="submit">Save changes</button>
-                                <button class="button button-secondary" type="button" onclick="document.getElementById('cv-template-edit-{{ $template->id }}').close()">Cancel</button>
+                                <button class="button button-secondary" type="button" data-close-dialog>Cancel</button>
                             </div>
                         </form>
                     </div>
                 </dialog>
             @endforeach
             </div>
-            <div class="pagination-wrap">{{ $cvTemplates->links() }}</div>
+            <div class="pagination-wrap">{{ $cvTemplates->links('admin.partials.pagination') }}</div>
         @else
-            <div class="empty-state" id="cv-template-empty">
-                <div class="empty-state-icon">+</div>
-                <h3>No CV templates yet</h3>
-                <p class="muted">Add the first template so users can choose a CV design when exporting.</p>
-                <button class="button" type="button" onclick="document.getElementById('cv-template-create-dialog').showModal()">Create template</button>
-            </div>
+            <x-admin.empty-state
+                id="cv-template-empty"
+                icon="+"
+                title="No CV templates yet"
+                description="Add the first template so users can choose a CV design when exporting."
+            >
+                <button class="button" type="button" data-open-dialog="cv-template-create-dialog">Create template</button>
+            </x-admin.empty-state>
         @endif
     </section>
 @endsection

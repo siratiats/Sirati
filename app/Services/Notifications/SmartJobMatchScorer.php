@@ -126,7 +126,7 @@ class SmartJobMatchScorer
         } else {
             $user->loadMissing('jobTitle');
 
-            if ($user->jobTitle !== null) {
+            if ($user->jobTitle !== null && ! $user->jobTitle->isOther()) {
                 $jobTitleIds[$user->jobTitle->id] = (int) $user->jobTitle->id;
                 if (filled($user->jobTitle->category)) {
                     $categories[(string) $user->jobTitle->category] = (string) $user->jobTitle->category;

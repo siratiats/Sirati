@@ -974,3 +974,80 @@ dialog.l10n-modal { width: min(520px, calc(100vw - 24px)); overflow: hidden; }
     .l10n-row__status { flex-basis: 100%; margin-left: 0; }
     .l10n-row { padding: 14px 12px; }
 }
+
+/* Unified admin login screen */
+body.admin-login-body {
+    display: grid;
+    place-items: center;
+    padding: 24px 16px;
+    background:
+        radial-gradient(circle at top right, rgba(18, 179, 166, .10), transparent 28rem),
+        var(--surface);
+}
+.admin-login-shell {
+    width: min(440px, 100%);
+}
+.admin-login-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 30px rgba(16, 27, 51, .08);
+    padding: 28px;
+    display: grid;
+    gap: 18px;
+}
+.admin-login-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.admin-login-brand h1 {
+    margin: 0;
+    font-size: 20px;
+    line-height: 1.25;
+    color: var(--ink);
+}
+.admin-login-sub {
+    margin: 2px 0 0;
+    color: var(--slate);
+    font-size: 13px;
+}
+.admin-login-form {
+    display: grid;
+    gap: 14px;
+}
+.admin-login-form label:not(.admin-login-remember) {
+    display: grid;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--ink);
+}
+.admin-login-remember {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+    color: var(--slate);
+    cursor: pointer;
+}
+.admin-login-remember input {
+    width: auto;
+    margin: 0;
+}
+.admin-login-submit {
+    width: 100%;
+    justify-content: center;
+}
+.admin-login-card .field-error {
+    color: var(--danger-ink);
+    font-size: 12px;
+    font-weight: 600;
+}
+.admin-login-card .alert {
+    padding: 10px 12px;
+    border: 1px solid var(--ok-border);
+    border-radius: var(--radius-sm);
+    background: var(--ok-bg);
+    color: var(--ok-ink);
+    font-size: 13px;
+}

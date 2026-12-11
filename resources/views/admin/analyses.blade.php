@@ -37,6 +37,6 @@
                 </tbody>
             </table>
         </div>
-        <div class="pagination-wrap">{{ $analyses->links() }}</div>
+        <div class="pagination-wrap">{{ $analyses->links('admin.partials.pagination') }}</div>
     </section>
 @endsection

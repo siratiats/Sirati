@@ -392,7 +392,7 @@ class DailyNotificationCandidateService
 
         $user->loadMissing('jobTitle');
 
-        if ($user->jobTitle !== null) {
+        if ($user->jobTitle !== null && ! $user->jobTitle->isOther()) {
             return $this->keywordsFromJobTitle($user->jobTitle);
         }
 

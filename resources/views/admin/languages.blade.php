@@ -131,7 +131,7 @@
                             <td>
                                 <div class="table-actions l10n-row-actions">
                                     <a class="button button-secondary button-sm" href="{{ route('admin.labels.index', ['lang' => $language->code]) }}">Edit labels</a>
-                                    <form method="POST" action="{{ route('admin.languages.publish', $language->code) }}" onsubmit="return confirm('Publish {{ $stat['drafts'] }} draft change(s) for {{ $language->code }}? The app picks them up on its next refresh.')">
+                                    <form method="POST" action="{{ route('admin.languages.publish', $language->code) }}" data-confirm="Publish {{ $stat['drafts'] }} draft change(s) for {{ $language->code }}? The app picks them up on its next refresh.">
                                         @csrf
                                         <button class="button button-teal button-sm" type="submit" @disabled($stat['drafts'] === 0)>Publish</button>
                                     </form>
@@ -180,7 +180,7 @@
                                         @if ($revision->version === $historyLanguage->version)
                                             <span class="badge badge-success badge-dot">Current live</span>
                                         @else
-                                            <form method="POST" action="{{ route('admin.languages.rollback', $historyLanguage->code) }}" onsubmit="return confirm('Republish version {{ $revision->version }} of {{ $historyLanguage->code }} as a new version?')">
+                                            <form method="POST" action="{{ route('admin.languages.rollback', $historyLanguage->code) }}" data-confirm="Republish version {{ $revision->version }} of {{ $historyLanguage->code }} as a new version?">
                                                 @csrf
                                                 <input type="hidden" name="revision" value="{{ $revision->id }}">
                                                 <button class="button button-secondary button-sm" type="submit">Rollback</button>
@@ -258,7 +258,7 @@
             </form>
         </dialog>
         @unless ($language->is_default)
-            <form id="language-delete-{{ $language->code }}" method="POST" action="{{ route('admin.languages.destroy', $language->code) }}" onsubmit="return confirm('Delete {{ $language->code }} and all of its labels? This cannot be undone.')" hidden>
+            <form id="language-delete-{{ $language->code }}" method="POST" action="{{ route('admin.languages.destroy', $language->code) }}" data-confirm="Delete {{ $language->code }} and all of its labels? This cannot be undone." hidden>
                 @csrf
                 @method('DELETE')
             </form>
@@ -321,39 +321,8 @@
         </form>
     </dialog>
 
-    <script>
-        (() => {
-            document.addEventListener('click', (event) => {
-                const opener = event.target.closest('[data-open-dialog]');
-                if (opener) {
-                    opener.closest('details')?.removeAttribute('open');
-                    document.getElementById(opener.dataset.openDialog)?.showModal();
-                    return;
-                }
-                if (event.target.closest('[data-close-dialog]')) {
-                    event.target.closest('dialog')?.close();
-                    return;
-                }
-                if (event.target.matches('dialog.l10n-drawer')) event.target.close();
-                document.querySelectorAll('details.l10n-menu[open]').forEach((menu) => { if (!menu.contains(event.target)) menu.removeAttribute('open'); });
-            });
-            document.querySelectorAll('dialog[data-open-on-load]').forEach((dialog) => dialog.showModal());
-
-            const filter = document.querySelector('[data-language-filter]');
-            const empty = document.querySelector('[data-filter-empty]');
-            filter?.addEventListener('click', (event) => {
-                const button = event.target.closest('[data-filter-value]');
-                if (!button) return;
-                filter.querySelectorAll('[data-filter-value]').forEach((b) => b.setAttribute('aria-pressed', b === button ? 'true' : 'false'));
-                let shown = 0;
-                document.querySelectorAll('.i18n-language-row').forEach((row) => {
-                    const value = button.dataset.filterValue;
-                    const visible = value === 'all' || (value === 'enabled' && row.dataset.enabled === '1') || (value === 'drafts' && Number(row.dataset.drafts) > 0);
-                    row.hidden = !visible;
-                    if (visible) shown += 1;
-                });
-                if (empty) empty.hidden = shown > 0;
-            });
-        })();
-    </script>
+    @push('admin_scripts')
+        @php($languagesJs = public_path('js/admin-languages.js'))
+        <script defer src="{{ asset('js/admin-languages.js') }}?v={{ file_exists($languagesJs) ? filemtime($languagesJs) : '1' }}"></script>
+    @endpush
 @endsection

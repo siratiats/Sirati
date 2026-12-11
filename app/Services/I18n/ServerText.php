@@ -37,7 +37,7 @@ final class ServerText
     /** The caller's language for this request; null means the default language. */
     public function setLanguage(?string $code): void
     {
-        $this->language = self::normalize($code);
+        $this->language = self::normalizeTag($code) ?? self::normalize($code);
     }
 
     /** The resolved language: the caller's when it is enabled, else the default. */
@@ -94,15 +94,19 @@ final class ServerText
     {
         $languages = $this->languages();
         $chain = [];
-        $code = self::normalize($code);
         // Without a readable catalog, any bundled language still counts.
         $usable = fn (string $c) => $languages !== [] ? isset($languages[$c]) : $this->bundled($c) !== [];
+        $tag = self::normalizeTag($code);
+        $base = self::normalize($code);
+        $code = ($tag !== null && $usable($tag)) ? $tag : $base;
         while ($code !== null && $usable($code) && ! in_array($code, $chain, true)) {
             $chain[] = $code;
-            $code = isset($languages[$code]) ? $languages[$code]->effectiveFallback() : null;
+            $fallback = isset($languages[$code]) ? $languages[$code]->effectiveFallback() : null;
+            $code = $fallback !== null ? (self::normalizeTag($fallback) ?? self::normalize($fallback)) : null;
         }
 
-        $default = collect($languages)->first(fn (AppLanguage $l) => $l->is_default)?->code;
+        $defaultLang = collect($languages)->first(fn (AppLanguage $l) => $l->is_default);
+        $default = $defaultLang !== null ? (self::normalizeTag($defaultLang->code) ?? $defaultLang->code) : null;
         foreach ([$default, $this->templateLocale(), 'en'] as $tail) {
             if ($tail !== null && ! in_array($tail, $chain, true)) {
                 $chain[] = $tail;
@@ -119,6 +123,14 @@ final class ServerText
         $code = preg_split('/[-_]/', $code)[0] ?? '';
 
         return preg_match('/^[a-z]{2,3}$/', $code) === 1 ? $code : null;
+    }
+
+    /** Canonical BCP-47 tag preserving region subtag ("pt_BR" -> "pt-br"), or null if invalid. */
+    public static function normalizeTag(?string $code): ?string
+    {
+        $normalized = strtolower(str_replace('_', '-', trim((string) $code)));
+
+        return preg_match('/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/', $normalized) === 1 ? $normalized : null;
     }
 
     /** ICU placeholders "{name}" take the given values; nothing else in the text changes. */
@@ -156,7 +168,11 @@ final class ServerText
     {
         if ($this->languages === null) {
             try {
-                $this->languages = AppLanguage::query()->enabled()->get()->keyBy('code')->all();
+                $this->languages = AppLanguage::query()
+                    ->enabled()
+                    ->get()
+                    ->keyBy(fn (AppLanguage $l): string => self::normalizeTag($l->code) ?? $l->code)
+                    ->all();
             } catch (Throwable $exception) {
                 report($exception);
                 $this->languages = [];

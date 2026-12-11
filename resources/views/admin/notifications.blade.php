@@ -7,21 +7,17 @@
 @section('admin_description', 'Compose and send custom push notifications to app users via Firebase Cloud Messaging.')
 
 @section('admin_actions')
-    <button class="button" type="button" onclick="document.getElementById('notification-compose-dialog').showModal()">Send notification</button>
+    <button class="button" type="button" data-open-dialog="notification-compose-dialog">Send notification</button>
     <a class="button button-secondary" href="{{ route('admin.index') }}">Back to overview</a>
 @endsection
 
 @section('admin_content')
-    <dialog class="admin-drawer" id="notification-compose-dialog">
-        <div class="drawer-body">
-            <div class="drawer-header">
-                <div>
-                    <h3>Compose push notification</h3>
-                    <p class="muted">Delivered to users with an active device token. Sending is queued, so keep a queue worker running.</p>
-                </div>
-                <button class="drawer-close" type="button" onclick="document.getElementById('notification-compose-dialog').close()">Close</button>
-            </div>
-            <form method="POST" action="{{ route('admin.notifications.send') }}" data-loading-form id="notification-compose-form">
+    <x-admin.dialog
+        id="notification-compose-dialog"
+        title="Compose push notification"
+        subtitle="Delivered to users with an active device token. Sending is queued, so keep a queue worker running."
+    >
+            <form method="POST" action="{{ route('admin.notifications.send') }}" data-loading-form id="notification-compose-form" data-count-url="{{ route('admin.notifications.count') }}">
                 @csrf
                 <div class="grid grid-2">
                     <label>Title<input name="title" required maxlength="180" placeholder="e.g. New jobs are live"></label>
@@ -81,11 +77,10 @@
                 <div class="filter-actions">
                     <button class="button" type="submit" name="mode" value="send" data-loading-button><span data-loading-label>Queue notification</span></button>
                     <button class="button button-secondary" type="submit" name="mode" value="test">Send test to me</button>
-                    <button class="button button-secondary" type="button" onclick="document.getElementById('notification-compose-dialog').close()">Cancel</button>
+                    <button class="button button-secondary" type="button" data-close-dialog>Cancel</button>
                 </div>
             </form>
-        </div>
-    </dialog>
+    </x-admin.dialog>
 
     @if ($stalledCampaigns->isNotEmpty())
         <section class="card" style="margin-bottom:16px; border-color: rgba(250,204,21,.55);">
@@ -147,80 +142,11 @@
                 </tbody>
             </table>
         </div>
-        <div class="pagination-wrap">{{ $campaigns->links() }}</div>
+        <div class="pagination-wrap">{{ $campaigns->links('admin.partials.pagination') }}</div>
     </section>
 
-    <script>
-        (function () {
-            var form = document.getElementById('notification-compose-form');
-            if (!form) return;
-
-            var audienceSelect = form.querySelector('[data-audience-select]');
-            var emailsField = form.querySelector('[data-audience-emails]');
-            var emailsInput = emailsField ? emailsField.querySelector('textarea') : null;
-            var actionSelect = form.querySelector('[data-action-type-select]');
-            var urlField = form.querySelector('[data-action-url-field]');
-            var urlInput = form.querySelector('[data-action-url-input]');
-            var urlHint = form.querySelector('[data-action-url-hint]');
-            var countEl = form.querySelector('[data-recipient-count]');
-            var token = form.querySelector('input[name="_token"]');
-            var jobTitleSelect = form.querySelector('[data-job-title-ids]');
-            var categorySelect = form.querySelector('[data-job-title-category]');
-
-            function syncAudience() {
-                emailsField.style.display = audienceSelect.value === 'emails' ? '' : 'none';
-            }
-
-            function syncAction() {
-                var v = actionSelect.value;
-                var show = v === 'screen' || v === 'url';
-                urlField.style.display = show ? '' : 'none';
-                urlInput.required = show;
-                if (v === 'url') {
-                    urlInput.placeholder = 'https://example.com/page';
-                    urlHint.innerHTML = 'Full web link (opens in the browser).';
-                } else {
-                    urlInput.placeholder = 'analysis/15';
-                    urlHint.innerHTML = 'Screen route like <code>analysis/15</code>.';
-                }
-            }
-
-            var previewTimer = null;
-            function refreshPreview() {
-                if (!countEl) return;
-                countEl.textContent = '…';
-                var body = new URLSearchParams();
-                body.set('_token', token ? token.value : '');
-                body.set('audience', audienceSelect.value);
-                body.set('emails', emailsInput ? emailsInput.value : '');
-                body.set('job_title_category', categorySelect ? categorySelect.value : '');
-                if (jobTitleSelect) {
-                    Array.prototype.forEach.call(jobTitleSelect.selectedOptions, function (opt) {
-                        body.append('job_title_ids[]', opt.value);
-                    });
-                }
-                fetch('{{ route('admin.notifications.count') }}', {
-                    method: 'POST',
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    body: body,
-                }).then(function (r) { return r.json(); })
-                  .then(function (p) { countEl.textContent = (p && typeof p.count === 'number') ? p.count : '—'; })
-                  .catch(function () { countEl.textContent = '—'; });
-            }
-            function queuePreview() {
-                clearTimeout(previewTimer);
-                previewTimer = setTimeout(refreshPreview, 350);
-            }
-
-            audienceSelect.addEventListener('change', function () { syncAudience(); queuePreview(); });
-            if (emailsInput) emailsInput.addEventListener('input', queuePreview);
-            if (jobTitleSelect) jobTitleSelect.addEventListener('change', queuePreview);
-            if (categorySelect) categorySelect.addEventListener('change', queuePreview);
-            actionSelect.addEventListener('change', syncAction);
-
-            syncAudience();
-            syncAction();
-            refreshPreview();
-        })();
-    </script>
+    @push('admin_scripts')
+        @php($notificationsJs = public_path('js/admin-notifications.js'))
+        <script defer src="{{ asset('js/admin-notifications.js') }}?v={{ file_exists($notificationsJs) ? filemtime($notificationsJs) : '1' }}"></script>
+    @endpush
 @endsection

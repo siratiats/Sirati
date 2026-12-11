@@ -361,9 +361,11 @@ class SocialAuthAppleTest extends TestCase
         $nonce = Str::random(20);
         $session = $this->signIn($this->idToken($nonce), ['nonce' => $nonce])->json('data.token');
 
-        // The sign-in token, replayed with its old nonce missing.
+        // The sign-in token, replayed with its old nonce missing — returns 422 (not 401)
+        // so the mobile client keeps the user's valid Sanctum session intact.
         $this->withToken($session)->deleteJson('/api/auth/account', ['provider' => 'apple', 'id_token' => $this->idToken($nonce)])
-            ->assertUnauthorized();
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('id_token');
         $this->assertDatabaseCount('users', 1);
     }
 

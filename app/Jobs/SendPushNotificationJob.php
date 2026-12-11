@@ -74,7 +74,8 @@ class SendPushNotificationJob implements ShouldQueue
         }
 
         $delivered = (int) ($result['successes'] ?? 0) > 0;
-        $this->closeDecision($decision, $delivered, $delivered ? null : 'fcm_no_success');
+        $notificationId = isset($result['notification_id']) ? (int) $result['notification_id'] : null;
+        $this->closeDecision($decision, $delivered, $delivered ? null : 'fcm_no_success', $notificationId);
     }
 
     public function failed(Throwable $exception): void
@@ -95,20 +96,29 @@ class SendPushNotificationJob implements ShouldQueue
         return $id === null ? null : NotificationDecision::query()->find((int) $id);
     }
 
-    private function closeDecision(?NotificationDecision $decision, bool $delivered, ?string $reason): void
-    {
+    private function closeDecision(
+        ?NotificationDecision $decision,
+        bool $delivered,
+        ?string $reason,
+        ?int $mobileNotificationId = null,
+    ): void {
         if ($decision === null) {
             return;
+        }
+
+        $updates = [
+            'status' => $delivered ? 'accepted' : 'failed',
+            'accepted_at' => $delivered ? now() : null,
+            'failed_at' => $delivered ? null : now(),
+            'skip_reason' => $reason,
+        ];
+        if ($mobileNotificationId !== null) {
+            $updates['mobile_notification_id'] = $mobileNotificationId;
         }
 
         NotificationDecision::query()
             ->whereKey($decision->id)
             ->where('status', 'queued')
-            ->update([
-                'status' => $delivered ? 'accepted' : 'failed',
-                'accepted_at' => $delivered ? now() : null,
-                'failed_at' => $delivered ? null : now(),
-                'skip_reason' => $reason,
-            ]);
+            ->update($updates);
     }
 }

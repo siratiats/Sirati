@@ -27,7 +27,7 @@ class Idempotency
             return null;
         }
 
-        return $query->where('user_id', $userId)
+        return (clone $query)->where('user_id', $userId)
             ->where('idempotency_key', $key)
             ->first();
     }

@@ -66,7 +66,7 @@ class NotificationPolicyService
             }
         }
 
-        $maxPerWeek = (int) ($preference->max_per_week ?: config('smart_notifications.default_max_per_week', 4));
+        $maxPerWeek = (int) ($preference->max_per_week ?? config('smart_notifications.default_max_per_week', 4));
         $weekCount = $recentDecisions
             ->filter(function (NotificationDecision $d) use ($now) {
                 if (! in_array($d->status, NotificationDecision::ACTIVE_STATUSES, true)) {
@@ -180,7 +180,7 @@ class NotificationPolicyService
             }
         }
 
-        $maxPerWeek = (int) ($preference->max_per_week ?: config('smart_notifications.default_max_per_week', 4));
+        $maxPerWeek = (int) ($preference->max_per_week ?? config('smart_notifications.default_max_per_week', 4));
         $weekCount = $activeRecent
             ->filter(function (NotificationDecision $d) use ($now) {
                 $anchor = $d->queued_at ?? $d->created_at;

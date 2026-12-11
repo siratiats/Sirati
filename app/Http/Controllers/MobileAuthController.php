@@ -135,15 +135,23 @@ class MobileAuthController extends Controller
             'email' => ['required', 'email'],
         ]);
 
-        $user = User::where('email', $validated['email'])->first();
+        $normalizedEmail = strtolower(trim((string) $validated['email']));
+        $cooldownKey = 'password_reset_email_throttle:'.hash('sha256', $normalizedEmail);
+
+        // Apply the same resend cooldown atomically regardless of whether the
+        // account exists so repeat requests never act as an enumeration oracle.
+        if (! \Illuminate\Support\Facades\Cache::add($cooldownKey, true, now()->addSeconds(60))) {
+            throw ValidationException::withMessages([
+                'email' => ServerText::t('serverAuthResetResendWait'),
+            ]);
+        }
+
+        $user = User::where('email', $normalizedEmail)->first();
 
         // Same response whether the email exists — avoid account enumeration.
         if ($user) {
             try {
-                $this->passwordReset->send($user);
-            } catch (ValidationException $e) {
-                // Surface throttle only when the account is real.
-                throw $e;
+                $this->passwordReset->send($user, force: true);
             } catch (\Throwable $e) {
                 report($e);
             }
@@ -328,8 +336,18 @@ class MobileAuthController extends Controller
                 'nonce' => ['nullable', 'string', 'max:255'],
             ]);
 
-            $identity = $providers->verifier($validated['provider'])
-                ->verify($validated['id_token'], ['nonce' => $validated['nonce'] ?? null]);
+            try {
+                $identity = $providers->verifier($validated['provider'])
+                    ->verify($validated['id_token'], ['nonce' => $validated['nonce'] ?? null]);
+            } catch (\App\Services\SocialAuth\SocialAuthException $e) {
+                if ($e->reason === \App\Services\SocialAuth\SocialAuthException::INVALID_TOKEN) {
+                    throw ValidationException::withMessages([
+                        'id_token' => $e->userMessage(),
+                    ]);
+                }
+
+                throw $e;
+            }
 
             if ($linker->linkedUser($identity)?->is($user) !== true) {
                 throw ValidationException::withMessages([

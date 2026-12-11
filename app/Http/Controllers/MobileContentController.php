@@ -123,7 +123,15 @@ class MobileContentController extends Controller
     public function myCvs(Request $request): array
     {
         $publicBaseUrl = rtrim((string) config('app.public_url', 'https://siratie.com'), '/');
-        $cvs = $request->user()->generatedCvs()->latest('updated_at')->latest('id')->limit(20)->get();
+        $perPage = min(50, max(1, (int) $request->integer('per_page', 20)));
+        $page = max(1, (int) $request->integer('page', 1));
+        $baseQuery = $request->user()->generatedCvs();
+        $total = (clone $baseQuery)->count();
+        $cvs = $baseQuery
+            ->latest('updated_at')
+            ->latest('id')
+            ->forPage($page, $perPage)
+            ->get();
         $titles = $this->displayTitles($request, $cvs);
         // The same answer the PDF endpoint gives, so a free account sees the
         // download as Premium before it taps it.
@@ -159,7 +167,12 @@ class MobileContentController extends Controller
         return [
             'data' => [
                 'title' => $this->text('serverMyCvsTitle'),
-                'summary' => $this->text('serverMyCvsSummary', ['count' => $items->count()]),
+                'summary' => $this->text('serverMyCvsSummary', ['count' => $total]),
+                'total' => $total,
+                'current_page' => $page,
+                'per_page' => $perPage,
+                'last_page' => max(1, (int) ceil($total / $perPage)),
+                'has_more' => ($page * $perPage) < $total,
                 'items' => $items,
             ],
         ];
@@ -210,6 +223,7 @@ class MobileContentController extends Controller
                 'supported_languages' => $template->supported_languages ?: ['ar', 'en'],
                 'supported_sections' => $template->supported_sections ?: [],
                 'is_default' => $template->is_default,
+                'is_premium' => $template->isPremium(),
             ])
             ->values();
 
@@ -313,17 +327,25 @@ class MobileContentController extends Controller
     {
         $language = $this->language($request);
         $user = $request->user('sanctum') ?? $request->user();
-        $category = $this->jobNewsCategory($request->query('category'));
-        $preset = trim((string) $request->query('preset', 'all'));
-        $search = trim((string) ($request->query('q') ?? $request->query('query', '')));
-        $jobTitleId = $request->filled('job_title_id') ? (int) $request->query('job_title_id') : null;
-        $city = $request->filled('city') ? trim((string) $request->query('city')) : null;
-        $region = $request->filled('region') ? trim((string) $request->query('region')) : null;
+        $scalar = static function (mixed $value, string $default = ''): string {
+            return is_string($value) ? trim($value) : $default;
+        };
+        $categoryRaw = $request->query('category');
+        $category = $this->jobNewsCategory(is_string($categoryRaw) ? $categoryRaw : null);
+        $preset = $scalar($request->query('preset'), 'all');
+        $rawSearch = $request->query('q') ?? $request->query('query');
+        $search = mb_substr($scalar($rawSearch), 0, 120);
+        $rawJobTitleId = $request->query('job_title_id');
+        $jobTitleId = (is_string($rawJobTitleId) || is_int($rawJobTitleId)) && trim((string) $rawJobTitleId) !== ''
+            ? (int) $rawJobTitleId
+            : null;
+        $city = ($c = $scalar($request->query('city'))) !== '' ? $c : null;
+        $region = ($r = $scalar($request->query('region'))) !== '' ? $r : null;
         $isRemote = $request->boolean('is_remote', false);
         $isVerified = $request->has('is_verified') ? $request->boolean('is_verified') : null;
-        $sourceType = $request->filled('source_type') ? trim((string) $request->query('source_type')) : null;
-        $employmentType = $request->filled('employment_type') ? trim((string) $request->query('employment_type')) : null;
-        $experienceLevel = $request->filled('experience_level') ? trim((string) $request->query('experience_level')) : null;
+        $sourceType = ($s = $scalar($request->query('source_type'))) !== '' ? $s : null;
+        $employmentType = ($e = $scalar($request->query('employment_type'))) !== '' ? $e : null;
+        $experienceLevel = ($x = $scalar($request->query('experience_level'))) !== '' ? $x : null;
 
         // One instance so its per-request cache (CV target title) serves both
         // the filter and the profile context (SIRATI-97).
@@ -394,11 +416,13 @@ class MobileContentController extends Controller
         }
 
         if ($search !== '') {
-            $query->where(function ($q) use ($search): void {
-                $q->where('title', 'like', "%{$search}%")
-                    ->orWhere('company', 'like', "%{$search}%")
-                    ->orWhere('location', 'like', "%{$search}%")
-                    ->orWhere('body', 'like', "%{$search}%");
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
+            $pattern = "%{$escaped}%";
+            $query->where(function ($q) use ($pattern): void {
+                $q->whereRaw("title LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("company LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("location LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("body LIKE ? ESCAPE '!'", [$pattern]);
             });
         }
 
@@ -525,6 +549,7 @@ class MobileContentController extends Controller
             'apply_url' => $apply['url'],
             'apply_email' => $apply['email'],
             'apply_instructions' => $applyInstructions,
+            'share_url' => $item->publicUrl(),
             'valid_from' => $item->valid_from?->toDateString(),
             'valid_until' => $item->valid_until?->toDateString(),
             'valid_until_label' => $validUntilLabel,

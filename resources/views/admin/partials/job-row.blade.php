@@ -24,6 +24,6 @@
     <td><span class="badge {{ $statusClass }}">{{ $jobStatusLabels[$status] }}</span><br><span class="muted">Until: {{ $item->valid_until?->format('Y-m-d') ?: '-' }}</span></td>
     <td><span class="badge badge-neutral">{{ $jobSourceLabels[$item->source] ?? $item->source ?? 'manual' }}</span></td>
     <td>{{ $item->is_published ? 'Yes' : 'No' }}</td>
-    <td><div class="table-actions"><button class="button button-secondary" type="button" onclick="document.getElementById('job-edit-{{ $item->id }}').showModal()">Edit</button><form method="POST" action="{{ route('admin.job-news.destroy', $item) }}" onsubmit="return confirm('Delete this job?')">@csrf @method('DELETE')<button class="button button-danger" type="submit">Delete</button></form></div></td>
+    <td><div class="table-actions"><button class="button button-secondary" type="button" data-open-dialog="job-edit-{{ $item->id }}">Edit</button><form method="POST" action="{{ route('admin.job-news.destroy', $item) }}" data-confirm="Delete this job?">@csrf @method('DELETE')<button class="button button-danger" type="submit">Delete</button></form></div></td>
 </tr>
 

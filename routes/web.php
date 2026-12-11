@@ -1,16 +1,28 @@
-﻿<?php
+<?php
 
+use App\Http\Controllers\Admin\CvTemplateController as AdminCvTemplateController;
+use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
+use App\Http\Controllers\Admin\EducationController as AdminEducationController;
+use App\Http\Controllers\Admin\EducationWaitlistController as AdminEducationWaitlistController;
+use App\Http\Controllers\Admin\HealthController as AdminHealthController;
+use App\Http\Controllers\Admin\JobNewsController as AdminJobNewsController;
 use App\Http\Controllers\Admin\LabelController;
 use App\Http\Controllers\Admin\LanguageController;
-use App\Http\Controllers\Admin\HealthController as AdminHealthController;
+use App\Http\Controllers\Admin\NotificationController as AdminNotificationController;
+use App\Http\Controllers\Admin\RecordController as AdminRecordController;
 use App\Http\Controllers\Admin\UserController as AdminUserController;
-use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AdminAuthController;
 use App\Http\Controllers\CvAnalysisController;
 use App\Http\Controllers\GeneratedCvController;
 use App\Http\Controllers\LandingLeadController;
+use App\Http\Controllers\PublicJobsController;
 use App\Support\LandingContent;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/.well-known/apple-app-site-association', [PublicJobsController::class, 'appleAppSiteAssociation'])
+    ->name('well-known.aasa');
+Route::get('/.well-known/assetlinks.json', [PublicJobsController::class, 'assetLinks'])
+    ->name('well-known.assetlinks');
 
 Route::middleware('throttle:60,1,web-public')->group(function () {
     Route::get('/', function () {
@@ -45,13 +57,35 @@ Route::middleware('throttle:60,1,web-public')->group(function () {
             'ats-cv-checker' => 'services',
             'cv-templates' => 'services',
             'cv-builder' => 'services',
-            'jobs' => 'services',
         ] as $oldPage => $section) {
             Route::permanentRedirect('/'.$prefix.$oldPage, $home.'#'.$section);
         }
     }
 
-    Route::post('/landing-leads', [LandingLeadController::class, 'store'])->middleware('throttle:landing-leads')->name('landing-leads.store');
+    Route::get('/sitemap-jobs.xml', [PublicJobsController::class, 'sitemap'])->name('public.jobs.sitemap');
+    Route::get('/jobs', [PublicJobsController::class, 'index'])->name('public.jobs.index');
+    Route::get('/en/jobs', [PublicJobsController::class, 'index'])->name('public.jobs.index.en');
+    Route::get('/jobs/city/{city}', [PublicJobsController::class, 'city'])
+        ->where('city', '[a-z_]+')
+        ->name('public.jobs.city');
+    Route::get('/jobs/category/{category}', [PublicJobsController::class, 'category'])
+        ->where('category', '[a-z_]+')
+        ->name('public.jobs.category');
+    Route::get('/go/jobs/{jobId}/{action}', [PublicJobsController::class, 'trackClick'])
+        ->whereNumber('jobId')
+        ->whereIn('action', ['apply', 'app', 'tailor'])
+        ->name('public.jobs.go');
+    Route::get('/jobs/{jobId}-{slug}', [PublicJobsController::class, 'show'])
+        ->whereNumber('jobId')
+        ->where('slug', '[A-Za-z0-9\-]+')
+        ->name('public.jobs.show.slug');
+    Route::get('/jobs/{jobId}', [PublicJobsController::class, 'show'])
+        ->whereNumber('jobId')
+        ->name('public.jobs.show');
+
+    Route::post('/landing-leads', [LandingLeadController::class, 'store'])
+        ->middleware('throttle:landing-leads')
+        ->name('landing-leads.store');
 
     Route::redirect('/login', '/admin/login')->name('login');
 
@@ -69,70 +103,78 @@ Route::middleware('throttle:60,1,web-public')->group(function () {
     Route::get('/generated-cvs/{generatedCv}/pdf', [GeneratedCvController::class, 'downloadPdf'])->name('generated-cvs.pdf');
 });
 
-Route::middleware('guest')->group(function () {
+Route::middleware(['guest', 'admin.headers'])->group(function () {
     Route::get('/admin/login', [AdminAuthController::class, 'create'])->name('admin.login');
-    Route::post('/admin/login', [AdminAuthController::class, 'store'])->middleware('throttle:admin-login')->name('admin.login.store');
+    Route::post('/admin/login', [AdminAuthController::class, 'store'])
+        ->middleware('throttle:admin-login')
+        ->name('admin.login.store');
 });
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'admin.headers'])->group(function () {
     Route::post('/admin/logout', [AdminAuthController::class, 'destroy'])->name('admin.logout');
-    Route::get('/admin', [AdminController::class, 'index'])->name('admin.index');
-    Route::get('/admin/metrics.json', [AdminController::class, 'metricsJson'])
+});
+
+Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin', 'admin.headers'])->group(function () {
+    Route::get('/', [AdminDashboardController::class, 'index'])->name('index');
+    Route::get('/metrics.json', [AdminDashboardController::class, 'metricsJson'])
         ->middleware('throttle:30,1,admin-metrics')
-        ->name('admin.metrics.json');
-    Route::post('/admin/jobs/enrich-gemini', [AdminController::class, 'enrichJobsWithGemini'])
+        ->name('metrics.json');
+    Route::post('/jobs/enrich-gemini', [AdminJobNewsController::class, 'enrichWithGemini'])
         ->middleware('throttle:6,1,admin-enrich-gemini')
-        ->name('admin.jobs.enrich-gemini');
-    Route::get('/admin/templates', [AdminController::class, 'cvTemplates'])->name('admin.cv-templates.index');
-    Route::get('/admin/education', [AdminController::class, 'education'])->name('admin.education.index');
-    Route::get('/admin/jobs', [AdminController::class, 'jobs'])->name('admin.jobs.index');
-    Route::get('/admin/leads', [AdminController::class, 'leads'])->name('admin.leads.index');
-    Route::get('/admin/education-waitlist', [AdminController::class, 'educationWaitlist'])->name('admin.education-waitlist.index');
-    Route::get('/admin/education-waitlist/export', [AdminController::class, 'exportEducationWaitlist'])->name('admin.education-waitlist.export');
-    Route::get('/admin/analyses', [AdminController::class, 'analyses'])->name('admin.analyses.index');
-    Route::get('/admin/generated-cvs', [AdminController::class, 'generatedCvs'])->name('admin.generated-cvs.index');
-    Route::get('/admin/notifications', [AdminController::class, 'notifications'])->name('admin.notifications.index');
-    Route::post('/admin/notifications/count', [AdminController::class, 'notificationRecipientCount'])->name('admin.notifications.count');
-    Route::post('/admin/notifications/send', [AdminController::class, 'sendNotification'])->name('admin.notifications.send');
-    Route::post('/admin/cv-templates', [AdminController::class, 'storeCvTemplate'])->name('admin.cv-templates.store');
-    Route::patch('/admin/cv-templates/{cvTemplate}', [AdminController::class, 'updateCvTemplate'])->name('admin.cv-templates.update');
-    Route::post('/admin/cv-templates/{cvTemplate}/default', [AdminController::class, 'setDefaultCvTemplate'])->name('admin.cv-templates.default');
-    Route::delete('/admin/cv-templates/{cvTemplate}', [AdminController::class, 'destroyCvTemplate'])->name('admin.cv-templates.destroy');
-    Route::post('/admin/education-contents', [AdminController::class, 'storeEducationContent'])->name('admin.education-contents.store');
-    Route::delete('/admin/education-contents/{educationContent}', [AdminController::class, 'destroyEducationContent'])->name('admin.education-contents.destroy');
-    Route::post('/admin/job-news', [AdminController::class, 'storeJobNews'])->name('admin.job-news.store');
-    Route::post('/admin/job-news/bulk', [AdminController::class, 'bulkUpdateJobNews'])->name('admin.job-news.bulk');
-    Route::post('/admin/job-news/import', [AdminController::class, 'importJobsFromFile'])->name('admin.job-news.import');
-    Route::post('/admin/job-news/sync-from-sheet', [AdminController::class, 'syncJobsFromGoogleSheet'])->name('admin.job-news.sync');
-    Route::get('/admin/job-news/template.csv', [AdminController::class, 'downloadJobsTemplate'])->name('admin.job-news.template');
-    Route::patch('/admin/job-news/{jobNews}', [AdminController::class, 'updateJobNews'])->name('admin.job-news.update');
-    Route::delete('/admin/job-news/{jobNews}', [AdminController::class, 'destroyJobNews'])->name('admin.job-news.destroy');
-    Route::post('/admin/users/{user}/grant-premium', [AdminController::class, 'grantUserPremium'])->name('admin.users.grant-premium');
-    Route::post('/admin/users/{user}/revoke-premium', [AdminController::class, 'revokeUserPremium'])->name('admin.users.revoke-premium');
+        ->name('jobs.enrich-gemini');
+    Route::get('/templates', [AdminCvTemplateController::class, 'index'])->name('cv-templates.index');
+    Route::get('/education', [AdminEducationController::class, 'index'])->name('education.index');
+    Route::get('/jobs', [AdminJobNewsController::class, 'index'])->name('jobs.index');
+    Route::get('/leads', [AdminRecordController::class, 'leads'])->name('leads.index');
+    Route::get('/education-waitlist', [AdminEducationWaitlistController::class, 'index'])->name('education-waitlist.index');
+    Route::get('/education-waitlist/export', [AdminEducationWaitlistController::class, 'export'])->name('education-waitlist.export');
+    Route::get('/analyses', [AdminRecordController::class, 'analyses'])->name('analyses.index');
+    Route::get('/generated-cvs', [AdminRecordController::class, 'generatedCvs'])->name('generated-cvs.index');
+    Route::get('/notifications', [AdminNotificationController::class, 'index'])->name('notifications.index');
+    Route::post('/notifications/count', [AdminNotificationController::class, 'recipientCount'])->name('notifications.count');
+    Route::post('/notifications/send', [AdminNotificationController::class, 'send'])->name('notifications.send');
+    Route::post('/cv-templates', [AdminCvTemplateController::class, 'store'])->name('cv-templates.store');
+    Route::patch('/cv-templates/{cvTemplate}', [AdminCvTemplateController::class, 'update'])->name('cv-templates.update');
+    Route::post('/cv-templates/{cvTemplate}/default', [AdminCvTemplateController::class, 'setDefault'])->name('cv-templates.default');
+    Route::delete('/cv-templates/{cvTemplate}', [AdminCvTemplateController::class, 'destroy'])->name('cv-templates.destroy');
+    Route::post('/education-contents', [AdminEducationController::class, 'store'])->name('education-contents.store');
+    Route::delete('/education-contents/{educationContent}', [AdminEducationController::class, 'destroy'])->name('education-contents.destroy');
+    Route::post('/job-news', [AdminJobNewsController::class, 'store'])->name('job-news.store');
+    Route::post('/job-news/bulk', [AdminJobNewsController::class, 'bulk'])->name('job-news.bulk');
+    Route::post('/job-news/import', [AdminJobNewsController::class, 'import'])->name('job-news.import');
+    Route::post('/job-news/sync-from-sheet', [AdminJobNewsController::class, 'syncFromSheet'])->name('job-news.sync');
+    Route::get('/job-news/template.csv', [AdminJobNewsController::class, 'downloadTemplate'])->name('job-news.template');
+    Route::patch('/job-news/{jobNews}', [AdminJobNewsController::class, 'update'])->name('job-news.update');
+    Route::delete('/job-news/{jobNews}', [AdminJobNewsController::class, 'destroy'])->name('job-news.destroy');
+    Route::post('/users/{user}/grant-premium', [AdminUserController::class, 'grantPremium'])->name('users.grant-premium');
+    Route::post('/users/{user}/revoke-premium', [AdminUserController::class, 'revokePremium'])->name('users.revoke-premium');
 
     // Localization admin
-    Route::get('/admin/languages', [LanguageController::class, 'index'])->name('admin.languages.index');
-    Route::post('/admin/languages', [LanguageController::class, 'store'])->name('admin.languages.store');
-    Route::patch('/admin/languages/{code}', [LanguageController::class, 'update'])->name('admin.languages.update');
-    Route::post('/admin/languages/{code}/publish', [LanguageController::class, 'publish'])->name('admin.languages.publish');
-    Route::post('/admin/languages/{code}/rollback', [LanguageController::class, 'rollback'])->name('admin.languages.rollback');
-    Route::delete('/admin/languages/{code}', [LanguageController::class, 'destroy'])->name('admin.languages.destroy');
-    Route::get('/admin/labels', [LabelController::class, 'index'])->name('admin.labels.index');
-    Route::get('/admin/labels/screens/{screen}/{locale}', [LabelController::class, 'screenImage'])
+    Route::get('/languages', [LanguageController::class, 'index'])->name('languages.index');
+    Route::post('/languages', [LanguageController::class, 'store'])->name('languages.store');
+    Route::patch('/languages/{code}', [LanguageController::class, 'update'])->name('languages.update');
+    Route::post('/languages/{code}/publish', [LanguageController::class, 'publish'])->name('languages.publish');
+    Route::post('/languages/{code}/rollback', [LanguageController::class, 'rollback'])->name('languages.rollback');
+    Route::delete('/languages/{code}', [LanguageController::class, 'destroy'])->name('languages.destroy');
+    Route::get('/labels', [LabelController::class, 'index'])->name('labels.index');
+    Route::get('/labels/screens/{screen}/{locale}', [LabelController::class, 'screenImage'])
         ->where(['screen' => '[A-Za-z0-9][A-Za-z0-9_-]*', 'locale' => '[A-Za-z0-9_-]+'])
-        ->name('admin.labels.screens.image');
-    Route::put('/admin/labels/{code}', [LabelController::class, 'update'])->name('admin.labels.update');
-    Route::post('/admin/labels/{code}/bulk', [LabelController::class, 'bulk'])->name('admin.labels.bulk');
-    Route::post('/admin/labels/{code}/discard', [LabelController::class, 'discard'])->name('admin.labels.discard');
-    Route::post('/admin/labels/{code}/import', [LabelController::class, 'import'])->name('admin.labels.import');
-    Route::get('/admin/labels/{code}/export', [LabelController::class, 'export'])->name('admin.labels.export');
+        ->name('labels.screens.image');
+    Route::put('/labels/{code}', [LabelController::class, 'update'])->name('labels.update');
+    Route::post('/labels/{code}/bulk', [LabelController::class, 'bulk'])->name('labels.bulk');
+    Route::post('/labels/{code}/discard', [LabelController::class, 'discard'])->name('labels.discard');
+    Route::post('/labels/{code}/import', [LabelController::class, 'import'])->name('labels.import');
+    Route::get('/labels/{code}/export', [LabelController::class, 'export'])->name('labels.export');
 
     // Admin monitoring
-    Route::get('/admin/health', [AdminHealthController::class, 'index'])->name('admin.health.index');
-    Route::post('/admin/health/failed-jobs/retry-all', [AdminHealthController::class, 'retryAll'])->name('admin.health.failed.retry-all');
-    Route::post('/admin/health/failed-jobs/{id}/retry', [AdminHealthController::class, 'retry'])->name('admin.health.failed.retry');
-    Route::post('/admin/health/failed-jobs/{id}/forget', [AdminHealthController::class, 'forget'])->name('admin.health.failed.forget');
-    Route::get('/admin/users', [AdminUserController::class, 'index'])->name('admin.users.index');
-    Route::get('/admin/users/{user}', [AdminUserController::class, 'show'])->name('admin.users.show');
+    Route::get('/health', [AdminHealthController::class, 'index'])->name('health.index');
+    Route::post('/health/failed-jobs/retry-all', [AdminHealthController::class, 'retryAll'])->name('health.failed.retry-all');
+    Route::post('/health/failed-jobs/{id}/retry', [AdminHealthController::class, 'retry'])
+        ->where('id', '[A-Za-z0-9-]+')
+        ->name('health.failed.retry');
+    Route::post('/health/failed-jobs/{id}/forget', [AdminHealthController::class, 'forget'])
+        ->where('id', '[A-Za-z0-9-]+')
+        ->name('health.failed.forget');
+    Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
+    Route::get('/users/{user}', [AdminUserController::class, 'show'])->name('users.show');
 });
-

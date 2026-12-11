@@ -15,6 +15,16 @@ class StoreCvTemplateRequest extends FormRequest
         return app(AdminAllowList::class)->allows($this->user()?->email);
     }
 
+    protected function prepareForValidation(): void
+    {
+        if (! filled($this->input('slug'))) {
+            $derived = Str::slug((string) ($this->input('name_en') ?: $this->input('name_ar')));
+            if ($derived !== '') {
+                $this->merge(['slug' => $derived]);
+            }
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */

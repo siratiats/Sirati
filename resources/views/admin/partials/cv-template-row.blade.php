@@ -17,11 +17,11 @@
     <td>{{ implode(', ', $template->supported_languages ?: []) }}</td>
     <td>
         <div class="table-actions">
-            <button class="button button-secondary" type="button" onclick="document.getElementById('cv-template-edit-{{ $template->id }}').showModal()">Edit</button>
+            <button class="button button-secondary" type="button" data-open-dialog="cv-template-edit-{{ $template->id }}">Edit</button>
             @unless ($template->is_default)
                 <form method="POST" action="{{ route('admin.cv-templates.default', $template) }}">@csrf<button class="button button-secondary" type="submit">Set default</button></form>
             @endunless
-            <form method="POST" action="{{ route('admin.cv-templates.destroy', $template) }}" onsubmit="return confirm('Archive this template?')">@csrf @method('DELETE')<button class="button button-danger" type="submit">Archive</button></form>
+            <form method="POST" action="{{ route('admin.cv-templates.destroy', $template) }}" data-confirm="Archive this template?">@csrf @method('DELETE')<button class="button button-danger" type="submit">Archive</button></form>
         </div>
     </td>
 </tr>

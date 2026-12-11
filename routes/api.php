@@ -46,14 +46,16 @@ Route::post('/site-visits', [TelemetryController::class, 'recordSiteVisit'])
 Route::post('/mobile/app-installs', [TelemetryController::class, 'recordAppInstall'])
     ->middleware('throttle:30,1,telemetry-app-installs');
 
-Route::get('/mobile/subscription-plans', [SubscriptionPlanController::class, 'index']);
-Route::get('/mobile/education', [MobileContentController::class, 'education']);
-Route::get('/mobile/education/{educationContent}', [MobileContentController::class, 'educationShow']);
-Route::get('/mobile/cv-templates', [MobileContentController::class, 'cvTemplates']);
-Route::get('/mobile/job-titles', [MobileContentController::class, 'jobTitles']);
-Route::get('/mobile/cities', [MobileContentController::class, 'cities']);
-Route::get('/mobile/job-news', [MobileContentController::class, 'jobNews']);
-Route::get('/mobile/job-news/{jobNews}', [MobileContentController::class, 'jobNewsShow']);
+Route::middleware('throttle:60,1,mobile-public-content')->group(function () {
+    Route::get('/mobile/subscription-plans', [SubscriptionPlanController::class, 'index']);
+    Route::get('/mobile/education', [MobileContentController::class, 'education']);
+    Route::get('/mobile/education/{educationContent}', [MobileContentController::class, 'educationShow']);
+    Route::get('/mobile/cv-templates', [MobileContentController::class, 'cvTemplates']);
+    Route::get('/mobile/job-titles', [MobileContentController::class, 'jobTitles']);
+    Route::get('/mobile/cities', [MobileContentController::class, 'cities']);
+    Route::get('/mobile/job-news', [MobileContentController::class, 'jobNews']);
+    Route::get('/mobile/job-news/{jobNews}', [MobileContentController::class, 'jobNewsShow']);
+});
 Route::get('/generated-cvs/{generatedCv}/pdf', [GeneratedCvController::class, 'downloadPdf'])
     ->name('api.generated-cvs.pdf');
 
@@ -107,8 +109,10 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::middleware('throttle:ai-heavy')->group(function () {
             Route::post('/job-matches', [JobMatchController::class, 'store']);
-            Route::get('/job-matches/{id}', [JobMatchController::class, 'show']);
             Route::post('/job-matches/{id}/retry-advice', [JobMatchController::class, 'retryAdvice']);
+        });
+        Route::middleware('throttle:60,1,job-matches-read')->group(function () {
+            Route::get('/job-matches/{id}', [JobMatchController::class, 'show']);
             Route::post('/job-matches/{id}/apply-suggestions', [JobMatchController::class, 'applySuggestions']);
         });
 
@@ -123,7 +127,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/generated-cvs/{generatedCv}/preview', [GeneratedCvController::class, 'previewHtmlApi']);
         Route::get('/generated-cvs/{generatedCv}/template-switch', [GeneratedCvController::class, 'previewTemplateSwitch']);
         Route::get('/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'showApi']);
-        Route::match(['put', 'patch'], '/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'updateApi']);
+        Route::match(['put', 'patch'], '/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'updateApi'])
+            ->middleware('throttle:ai-heavy');
         Route::delete('/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'destroyApi']);
         Route::post('/generated-cvs/{generatedCv}/duplicate', [GeneratedCvController::class, 'duplicateApi']);
     });

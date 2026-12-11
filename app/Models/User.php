@@ -93,6 +93,7 @@ class User extends Authenticatable implements MustVerifyEmail
         string $planId = 'pro',
         string $provider = self::STORE_PROVIDER,
         ?string $externalId = null,
+        bool $allowShorten = false,
     ): void {
         $expires = is_string($expiresAt) ? Carbon::parse($expiresAt) : Carbon::instance($expiresAt);
 
@@ -112,6 +113,14 @@ class User extends Authenticatable implements MustVerifyEmail
             }
             if ($this->activeAdminUntil()?->greaterThanOrEqualTo($expires)) {
                 $this->applyAdminAccess();
+                $this->save();
+
+                return;
+            }
+            if (! $allowShorten
+                && $this->subscription_provider === self::STORE_PROVIDER
+                && $this->premium_until !== null
+                && $this->premium_until->greaterThan($expires)) {
                 $this->save();
 
                 return;
