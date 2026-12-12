@@ -27,7 +27,7 @@ class CachedCvAiProvider implements CvAiProvider
      * Bump by hand whenever prompt text or schema changes so stale cache
      * entries are not reused after a prompt edit.
      */
-    public const PROMPT_VERSION = '14';
+    public const PROMPT_VERSION = '18';
 
     /** Normalized provider name ('openai' | 'anthropic') the wrapped driver talks to. */
     private readonly string $provider;
@@ -56,6 +56,7 @@ class CachedCvAiProvider implements CvAiProvider
         return match (strtolower((string) config('services.cv_ai.provider', 'openai'))) {
             'claude', 'anthropic' => 'anthropic',
             'deepinfra', 'qwen', 'kimi' => 'deepinfra',
+            'gemini', 'google' => 'gemini',
             default => 'openai',
         };
     }
@@ -68,6 +69,7 @@ class CachedCvAiProvider implements CvAiProvider
         return match ($provider) {
             'anthropic' => (string) config('services.anthropic.model'),
             'deepinfra' => (string) config('services.deepinfra.model', 'Qwen/Qwen2.5-72B-Instruct'),
+            'gemini' => (string) config('gemini.model', 'gemini-2.5-flash'),
             default => (string) config('services.openai.model'),
         };
     }
@@ -97,6 +99,15 @@ class CachedCvAiProvider implements CvAiProvider
             operation: 'generate_cv',
             payload: $data,
             callback: fn (): array => $this->inner->generateCv($data),
+        );
+    }
+
+    public function enhanceFromAnalysis(array $data): array
+    {
+        return $this->remember(
+            operation: 'enhance_from_analysis',
+            payload: $data,
+            callback: fn (): array => $this->inner->enhanceFromAnalysis($data),
         );
     }
 

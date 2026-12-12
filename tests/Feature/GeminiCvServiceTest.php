@@ -134,4 +134,42 @@ class GeminiCvServiceTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->app->make(CvAiProvider::class);
     }
+
+    public function test_gemini_skips_thought_parts_concatenates_text_parts_and_strips_case_insensitive_json_fences(): void
+    {
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => [
+                            'parts' => [
+                                ['thought' => true, 'text' => 'Internal reasoning: not JSON!'],
+                                ['text' => "```JSON\n{\"enhanced_description\":\"Part 1 "],
+                                ['text' => "Part 2\",\"suggested_keywords\":[\"Laravel\"],\"responsibilities\":[\"Build APIs\"],\"requirements\":[\"PHP\"]}\n```"],
+                            ],
+                        ],
+                    ]],
+                ], 200)
+                ->push([
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => [
+                            'parts' => [
+                                ['thought' => true, 'text' => 'Only thinking tokens, no answer.'],
+                            ],
+                        ],
+                    ]],
+                ], 200),
+        ]);
+
+        $service = app(GeminiCvService::class);
+        $result = $service->enhanceJobDescription('Backend Engineer', 'Build APIs', 'en');
+
+        $this->assertSame('Part 1 Part 2', $result['enhanced_description']);
+        $this->assertSame(['Laravel'], $result['suggested_keywords']);
+
+        $this->expectException(\UnexpectedValueException::class);
+        $service->enhanceJobDescription('Backend Engineer', 'Build APIs', 'en');
+    }
 }

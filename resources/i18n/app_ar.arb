@@ -4275,5 +4275,46 @@
         "example": "سارة"
       }
     }
+  },
+  "serverPaywallDailyCvEditLimit": "وصلت إلى حد التعديل بالذكاء الاصطناعي ({limit} تعديلات في اليوم). اشترك لتعديلات غير محدودة.",
+  "@serverPaywallDailyCvEditLimit": {
+    "description": "Paywall copy when the user hits the daily AI CV edit limit.",
+    "placeholders": {
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "serverCvExportCancelled": "تم إلغاء إنشاء السيرة الذاتية. أعد المحاولة أو عدّل السيرة للمتابعة.",
+  "@serverCvExportCancelled": {
+    "description": "Export guard explanation when CV generation was cancelled."
+  },
+  "cvGenerationCancelledRefunded": "تم إلغاء التوليد وإرجاع حصتك.",
+  "@cvGenerationCancelledRefunded": {
+    "description": "Snackbar when active CV generation was cancelled on the server and quota was refunded."
+  },
+  "cvGenerationCancelledBackground": "توقف الانتظار — سيستمر إنشاء سيرتك في الخلفية وستظهر في سيرتي عند اكتمالها.",
+  "@cvGenerationCancelledBackground": {
+    "description": "Snackbar when client stopped waiting for CV generation without server cancel confirmation."
+  },
+  "cvCancelGenerationTitle": "إلغاء إنشاء السيرة الذاتية؟",
+  "@cvCancelGenerationTitle": {
+    "description": "Dialog title confirming cancellation of active CV generation."
+  },
+  "cvCancelGenerationBody": "يقوم الذكاء الاصطناعي حالياً بإنشاء سيرتك الذاتية. إذا ألغيت الآن فسيتوقف الإنشاء.",
+  "@cvCancelGenerationBody": {
+    "description": "Dialog body explaining that cancelling stops active CV generation."
+  },
+  "cvKeepWaiting": "متابعة الانتظار",
+  "@cvKeepWaiting": {
+    "description": "Dialog action to keep waiting for CV generation."
+  },
+  "cvCancelGenerationConfirm": "إلغاء الإنشاء",
+  "@cvCancelGenerationConfirm": {
+    "description": "Destructive dialog action confirming cancellation of active CV generation."
+  },
+  "cvEditUnchanged": "لا توجد تغييرات للحفظ.",
+  "@cvEditUnchanged": {
+    "description": "Snackbar when user taps Update in edit mode without modifying any CV fields."
   }
 }

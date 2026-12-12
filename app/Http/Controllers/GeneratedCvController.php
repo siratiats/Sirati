@@ -5,6 +5,9 @@ namespace App\Http\Controllers;
 use App\Contracts\CvAiProvider;
 use App\Cv\CvDocument;
 use App\Cv\CvExportGuard;
+use App\Cv\CvTextLayout;
+use App\Cv\LocalizedText;
+use App\Cv\PersonalDetails;
 use App\Cv\TemplateSwitch;
 use App\Enums\AiStatus;
 use App\Http\Requests\Cv\StoreGeneratedCvRequest;
@@ -15,6 +18,9 @@ use App\Models\CvTemplate;
 use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Services\Ai\CachedCvAiProvider;
+use App\Services\Ai\PostGenerationInvariantChecker;
+use App\Services\Ats\CareerPivotDetector;
+use App\Services\Ats\ScoreInput;
 use App\Services\AtsScoringService;
 use App\Services\CvTemplateRenderer;
 use App\Services\EntitlementService;
@@ -23,10 +29,14 @@ use App\Services\I18n\ServerText;
 use App\Services\Subscriptions\SubscriptionGate;
 use App\Support\CvMarkdownIdentityBlock;
 use App\Support\Idempotency;
+use App\Support\SafeAiError;
 use App\Support\SignedRecordAccess;
+use App\Support\Utf8Sanitizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
+use UnexpectedValueException;
 
 class GeneratedCvController extends Controller
 {
@@ -126,14 +136,124 @@ class GeneratedCvController extends Controller
     {
         $this->authorizeApiAccess($request, $generatedCv);
 
+        $validated = $request->validatedPayload();
+        $identityFields = ['full_name', 'email', 'phone', 'linkedin', 'location', 'target_job_title'];
+        $contentFields = ['language', 'summary_input', 'skills_input', 'experience_input', 'education_input', 'certifications_input', 'job_description_input', 'languages_input', 'projects_input', 'is_fresh_graduate'];
+
+        $identityChanged = $this->anyFieldChanged($generatedCv, $validated, $identityFields);
+        $contentChanged = $this->anyFieldChanged($generatedCv, $validated, $contentFields);
+
+        // Case A: Neither identity nor content changed — skip AI and quota.
+        if (! $identityChanged && ! $contentChanged && $this->shouldSkipUnchangedUpdate($generatedCv, $openAi)) {
+            return new GeneratedCvResource($generatedCv);
+        }
+
+        // Case B: Identity-only change — patch document.personal & re-score without AI or quota.
+        if (! $contentChanged && $identityChanged) {
+            $this->applyIdentityOnlyUpdate($generatedCv, $validated, $scorer);
+
+            return new GeneratedCvResource($generatedCv->refresh());
+        }
+
+        // Case C: Content changed (or unchanged retryable status) — gate with edit quota & preserve prior AI.
         $queueAi = $request->header('X-Sirati-Async') === '1';
-        $this->updateGeneratedCv($generatedCv, $request->validatedPayload(), $openAi, $scorer, $queueAi);
+        $this->applyContentUpdate($request->user(), $generatedCv, $validated, $openAi, $scorer, $queueAi);
 
         if ($queueAi && $generatedCv->ai_status === AiStatus::Queued) {
             GenerateCvContentJob::dispatch($generatedCv->id, $generatedCv->updated_at?->toISOString());
         }
 
         return new GeneratedCvResource($generatedCv->refresh());
+    }
+
+    public function cancelApi(Request $request, GeneratedCv $generatedCv)
+    {
+        $this->authorizeApiAccess($request, $generatedCv);
+
+        $refunded = DB::transaction(function () use ($generatedCv): bool {
+            $lockedCv = GeneratedCv::whereKey($generatedCv->id)->lockForUpdate()->firstOrFail();
+
+            if (! in_array($lockedCv->ai_status, [AiStatus::Queued, AiStatus::Processing], true)) {
+                return false;
+            }
+
+            $isEditRegeneration = $lockedCv->ai_output !== null && trim((string) $lockedCv->generated_markdown) !== '';
+
+            if ($isEditRegeneration) {
+                $lockedCv->update([
+                    'ai_status' => AiStatus::Completed,
+                    'ai_error' => null,
+                ]);
+            } else {
+                $lockedCv->update([
+                    'ai_status' => AiStatus::Cancelled,
+                    'ai_error' => null,
+                ]);
+            }
+
+            return $this->subscriptionGate()->refundQuotaForCv($lockedCv, isEditRegeneration: $isEditRegeneration);
+        });
+
+        return response()->json([
+            'data' => (new GeneratedCvResource($generatedCv->refresh()))->toArray($request),
+            'refunded' => $refunded,
+        ]);
+    }
+
+    public function retryApi(Request $request, GeneratedCv $generatedCv, CvAiProvider $openAi, AtsScoringService $scorer)
+    {
+        $this->authorizeApiAccess($request, $generatedCv);
+
+        if (! in_array($generatedCv->ai_status, [AiStatus::Failed, AiStatus::Cancelled, AiStatus::NotConfigured], true)) {
+            return new GeneratedCvResource($generatedCv);
+        }
+
+        if (! $openAi->isConfigured()) {
+            return new GeneratedCvResource($generatedCv);
+        }
+
+        $queueAi = $request->header('X-Sirati-Async') === '1';
+
+        [$lockedCv, $shouldRun] = DB::transaction(function () use ($request, $generatedCv): array {
+            $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+            $lockedCv = GeneratedCv::whereKey($generatedCv->id)->lockForUpdate()->firstOrFail();
+
+            if (! in_array($lockedCv->ai_status, [AiStatus::Failed, AiStatus::Cancelled, AiStatus::NotConfigured], true)) {
+                return [$lockedCv, false];
+            }
+
+            if ($lockedCv->ai_status === AiStatus::Cancelled) {
+                $hasPriorAi = $lockedCv->ai_output !== null && trim((string) $lockedCv->generated_markdown) !== '';
+                if ($hasPriorAi) {
+                    $this->subscriptionGate()->assertCanRegenerateCv($user);
+                    $this->subscriptionGate()->recordEditRegeneration($user, $lockedCv);
+                } else {
+                    $this->subscriptionGate()->assertCanGenerateCv($user);
+                    $this->subscriptionGate()->recordCvCreation($user, $lockedCv);
+                }
+            }
+
+            $lockedCv->update([
+                'ai_status' => AiStatus::Queued,
+                'ai_error' => null,
+            ]);
+
+            return [$lockedCv, true];
+        });
+
+        if (! $shouldRun) {
+            return new GeneratedCvResource($lockedCv->refresh());
+        }
+
+        if ($queueAi) {
+            GenerateCvContentJob::dispatch($lockedCv->id, $lockedCv->updated_at?->toISOString());
+
+            return new GeneratedCvResource($lockedCv->refresh());
+        }
+
+        $this->executeSyncRetry($lockedCv, $openAi, $scorer);
+
+        return new GeneratedCvResource($lockedCv->refresh());
     }
 
     public function destroyApi(GeneratedCv $generatedCv)
@@ -191,6 +311,20 @@ class GeneratedCvController extends Controller
             'linkedin' => ['nullable', 'string', 'max:255', 'not_regex:/^\s*(javascript|data|vbscript|file):/i'],
             'location' => ['nullable', 'string', 'max:160'],
             'language' => ['nullable', 'in:ar,en'],
+            'gap_answers' => ['nullable', 'array'],
+            'gap_answers.linkedin' => ['nullable', 'string', 'max:255', 'not_regex:/^\s*(javascript|data|vbscript|file):/i'],
+            'gap_answers.experience_dates' => ['nullable', 'string', 'max:120'],
+            'gap_answers.metric_answers' => ['nullable', 'array', 'max:5'],
+            'gap_answers.metric_answers.*.id' => ['required_with:gap_answers.metric_answers', 'string', 'max:64'],
+            'gap_answers.metric_answers.*.original_bullet' => ['nullable', 'string', 'max:400'],
+            'gap_answers.metric_answers.*.metric' => ['required_with:gap_answers.metric_answers', 'string', 'max:200'],
+            'gap_answers.confirmed_keywords' => ['nullable', 'array', 'max:15'],
+            'gap_answers.confirmed_keywords.*' => ['string', 'max:80'],
+            'gap_answers.transferable_skills' => ['nullable', 'array', 'max:10'],
+            'gap_answers.transferable_skills.*' => ['string', 'max:80'],
+            'gap_answers.career_pivot_confirmed' => ['nullable', 'boolean'],
+            'gap_answers.target_job_title' => ['nullable', 'string', 'max:160'],
+            'gap_answers.job_description' => ['nullable', 'string', 'max:4000'],
         ]);
 
         $existing = Idempotency::find($request, GeneratedCv::query());
@@ -209,6 +343,7 @@ class GeneratedCvController extends Controller
                 $queueAi,
             ),
             'user_id' => $request->user()->id,
+            'source_analysis_id' => $analysis->id,
             'idempotency_key' => Idempotency::key($request),
         ];
 
@@ -253,7 +388,13 @@ class GeneratedCvController extends Controller
 
         $aiStatus = AiStatus::NotConfigured;
         $aiError = null;
-        $result = $this->localEnhancedJobDescription($validated);
+        $trimmedDescription = trim((string) ($validated['job_description'] ?? ''));
+        $result = [
+            'enhanced_description' => $trimmedDescription,
+            'suggested_keywords' => [$validated['target_job_title']],
+            'responsibilities' => [],
+            'requirements' => [],
+        ];
 
         if ($openAi->isConfigured()) {
             $startedAt = hrtime(true);
@@ -267,17 +408,19 @@ class GeneratedCvController extends Controller
                 );
 
                 $result = [
-                    'enhanced_description' => (string) ($aiResult['enhanced_description'] ?? $result['enhanced_description']),
-                    'suggested_keywords' => array_values(array_filter(array_map('strval', $aiResult['suggested_keywords'] ?? $result['suggested_keywords']))),
+                    'enhanced_description' => (string) ($aiResult['enhanced_description'] ?? $trimmedDescription),
+                    'suggested_keywords' => array_values(array_filter(array_map('strval', $aiResult['suggested_keywords'] ?? [$validated['target_job_title']]))),
                     'responsibilities' => array_values(array_filter(array_map('strval', $aiResult['responsibilities'] ?? []))),
                     'requirements' => array_values(array_filter(array_map('strval', $aiResult['requirements'] ?? []))),
                 ];
                 $aiStatus = AiStatus::Completed;
             } catch (Throwable $exception) {
                 $aiStatus = AiStatus::Failed;
-                $aiError = $exception->getMessage();
+                $aiError = SafeAiError::sanitize($exception->getMessage(), $validated['language']);
                 $this->reportAiFailure($exception, 'enhance_job_description', $startedAt, $request->user()?->id);
             }
+        } else {
+            $aiError = ServerText::t('serverCvEnhanceUnavailable', [], $validated['language']);
         }
 
         return response()->json([
@@ -298,36 +441,50 @@ class GeneratedCvController extends Controller
             'draft' => ['required', 'string', 'min:10', 'max:12000'],
             'job_title' => ['required', 'string', 'max:160'],
             'language' => ['required', 'in:ar,en'],
+            'context' => ['nullable', 'string', 'max:4000'],
         ]);
 
         if (! $openAi->isConfigured()) {
+            $unavailable = ServerText::t('serverCvEnhanceUnavailable', [], $validated['language']);
+
             return response()->json([
                 'data' => [
                     'enhanced_text' => $validated['draft'],
                     'changes_made' => [],
-                    'missing_facts' => [
-                        // Shown with the draft, in the CV's language.
-                        ServerText::t('serverCvEnhanceUnavailable', [], $validated['language']),
-                    ],
+                    'missing_facts' => [$unavailable],
                     'ats_keywords_added' => [],
                     'unverified_claims' => [],
+                    'ai_status' => AiStatus::NotConfigured->value,
+                    'ai_error' => $unavailable,
                 ],
             ]);
         }
 
         $startedAt = hrtime(true);
+        $draftInput = $validated['draft'];
+        $context = trim((string) ($validated['context'] ?? ''));
+        if ($validated['field'] === 'summary' && $context !== '') {
+            $draftInput = trim($draftInput)."\n\nSupported context facts:\n".$context;
+        }
 
         try {
             $result = $openAi->enhanceCvField(
                 $validated['field'],
-                $validated['draft'],
+                $draftInput,
                 $validated['job_title'],
                 $validated['language'],
             );
 
-            return response()->json(['data' => $result]);
+            return response()->json([
+                'data' => [
+                    ...$result,
+                    'ai_status' => AiStatus::Completed->value,
+                    'ai_error' => null,
+                ],
+            ]);
         } catch (Throwable $exception) {
             $this->reportAiFailure($exception, 'enhance_field', $startedAt, $request->user()?->id);
+            $safeError = SafeAiError::sanitize($exception->getMessage(), $validated['language']);
 
             return response()->json([
                 'data' => [
@@ -338,6 +495,8 @@ class GeneratedCvController extends Controller
                     ],
                     'ats_keywords_added' => [],
                     'unverified_claims' => [],
+                    'ai_status' => AiStatus::Failed->value,
+                    'ai_error' => $safeError,
                 ],
             ]);
         }
@@ -487,14 +646,413 @@ class GeneratedCvController extends Controller
         return $generatedCv;
     }
 
-    private function updateGeneratedCv(
+    private function anyFieldChanged(GeneratedCv $generatedCv, array $validated, array $fields): bool
+    {
+        $formPayload = is_array($generatedCv->form_payload) ? $generatedCv->form_payload : [];
+
+        foreach ($fields as $field) {
+            $existingRaw = $generatedCv->getAttribute($field) ?? ($formPayload[$field] ?? null);
+            $incoming = $this->normalizeFieldForComparison($field, $validated[$field] ?? null);
+            $existing = $this->normalizeFieldForComparison($field, $existingRaw);
+
+            if ($incoming !== $existing) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function normalizeFieldForComparison(string $field, mixed $value): string
+    {
+        if ($field === 'is_fresh_graduate') {
+            return filter_var($value, FILTER_VALIDATE_BOOLEAN) ? '1' : '0';
+        }
+
+        $text = Utf8Sanitizer::sanitize((string) ($value ?? ''));
+        if ($field === 'summary_input') {
+            $text = CvTextLayout::unwrapText($text);
+        }
+
+        return trim($text);
+    }
+
+    private function shouldSkipUnchangedUpdate(GeneratedCv $generatedCv, CvAiProvider $openAi): bool
+    {
+        return in_array($generatedCv->ai_status, [AiStatus::Completed, AiStatus::Processing], true)
+            || ($generatedCv->ai_status === AiStatus::NotConfigured && ! $openAi->isConfigured());
+    }
+
+    private function hasPriorCompletedAi(GeneratedCv $generatedCv): bool
+    {
+        return ($generatedCv->ai_output !== null || $generatedCv->ai_status === AiStatus::Completed)
+            && trim((string) $generatedCv->generated_markdown) !== '';
+    }
+
+    private function applyIdentityOnlyUpdate(GeneratedCv $generatedCv, array $validated, AtsScoringService $scorer): void
+    {
+        $language = ($generatedCv->language ?? 'ar') === 'en' ? 'en' : 'ar';
+        $personal = new PersonalDetails(
+            fullName: LocalizedText::forLanguage($language, (string) $validated['full_name']),
+            headline: LocalizedText::forLanguage($language, (string) $validated['target_job_title']),
+            email: $this->filledValue($validated['email'] ?? null),
+            phone: $this->filledValue($validated['phone'] ?? null),
+            linkedin: $this->filledValue($validated['linkedin'] ?? null),
+            location: LocalizedText::forLanguage($language, (string) ($validated['location'] ?? '')),
+        );
+        $document = $generatedCv->cvDocument()->withPersonalDetails($personal, $language);
+
+        $bodyMarkdown = trim((string) $generatedCv->generated_markdown) !== ''
+            ? (string) $generatedCv->generated_markdown
+            : $this->localTemplate($validated);
+
+        $score = $this->scoreMarkdownWithIdentity($bodyMarkdown, [
+            ...$validated,
+            'job_description_input' => $generatedCv->job_description_input,
+        ], $scorer);
+
+        $formPayloadWithoutDoc = $validated;
+        unset($formPayloadWithoutDoc['document']);
+        $existingFormPayload = is_array($generatedCv->form_payload) && $generatedCv->form_payload !== []
+            ? array_merge($generatedCv->form_payload, [
+                'full_name' => $validated['full_name'],
+                'email' => $validated['email'],
+                'phone' => $validated['phone'],
+                'linkedin' => $validated['linkedin'],
+                'location' => $validated['location'],
+                'target_job_title' => $validated['target_job_title'],
+            ])
+            : $formPayloadWithoutDoc;
+
+        $generatedCv->update([
+            'full_name' => $validated['full_name'],
+            'email' => $validated['email'],
+            'phone' => $validated['phone'],
+            'linkedin' => $validated['linkedin'],
+            'location' => $validated['location'],
+            'target_job_title' => $validated['target_job_title'],
+            'form_payload' => $existingFormPayload,
+            'document' => $document->toArray(),
+            'score_total' => $score['total'],
+            'grade' => $score['grade'],
+            'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
+            'criteria' => $score['criteria'],
+        ]);
+    }
+
+    private function applyContentUpdate(
+        User $requestUser,
         GeneratedCv $generatedCv,
         array $validated,
         CvAiProvider $openAi,
         AtsScoringService $scorer,
-        bool $queueAi = false,
+        bool $queueAi,
     ): void {
-        $generatedCv->update($this->generatedCvAttributes($validated, $openAi, $scorer, $queueAi));
+        $documentInput = $validated['document'] ?? null;
+        $formPayload = $validated;
+        unset($formPayload['document']);
+
+        $modelAttributes = $formPayload;
+        unset(
+            $modelAttributes['mode'],
+            $modelAttributes['enhancement_context'],
+            $modelAttributes['is_fresh_graduate'],
+            $modelAttributes['languages_input'],
+            $modelAttributes['projects_input'],
+        );
+
+        if ($queueAi && $openAi->isConfigured()) {
+            DB::transaction(function () use ($requestUser, $generatedCv, $modelAttributes, $formPayload, $documentInput, $scorer): void {
+                $user = User::whereKey($requestUser->id)->lockForUpdate()->firstOrFail();
+                $this->subscriptionGate()->assertCanRegenerateCv($user);
+
+                $lockedCv = GeneratedCv::whereKey($generatedCv->id)->lockForUpdate()->firstOrFail();
+                $hasPriorAi = $this->hasPriorCompletedAi($lockedCv);
+
+                if ($hasPriorAi) {
+                    $lockedCv->update([
+                        ...$modelAttributes,
+                        'form_payload' => $formPayload,
+                        'ai_status' => AiStatus::Queued,
+                        'ai_error' => null,
+                    ]);
+                } else {
+                    $markdown = $this->stripIdentityFromMarkdown($this->localTemplate($formPayload), $formPayload);
+                    $score = $this->scoreMarkdownWithIdentity($markdown, $formPayload, $scorer);
+                    $document = is_array($documentInput)
+                        ? CvDocument::fromArray($documentInput)->withExportLanguage($formPayload['language'])
+                        : CvDocument::fromLegacy($formPayload);
+
+                    $lockedCv->update([
+                        ...$modelAttributes,
+                        'generated_markdown' => $markdown,
+                        'form_payload' => $formPayload,
+                        'document' => $document->toArray(),
+                        'ai_status' => AiStatus::Queued,
+                        'ai_output' => null,
+                        'ai_error' => null,
+                        'score_total' => $score['total'],
+                        'grade' => $score['grade'],
+                        'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
+                        'criteria' => $score['criteria'],
+                    ]);
+                }
+
+                $this->subscriptionGate()->recordEditRegeneration($user, $lockedCv);
+            });
+
+            $generatedCv->refresh();
+
+            return;
+        }
+
+        // Synchronous edit regeneration or AI unconfigured.
+        $this->subscriptionGate()->assertCanRegenerateCv($requestUser);
+        $aiResult = $openAi->isConfigured()
+            ? $this->invokeSyncAi($formPayload, $openAi, $requestUser->id)
+            : ['status' => AiStatus::NotConfigured, 'output' => null, 'markdown' => null, 'error' => null];
+
+        DB::transaction(function () use (
+            $requestUser,
+            $generatedCv,
+            $modelAttributes,
+            $formPayload,
+            $documentInput,
+            $aiResult,
+            $scorer,
+        ): void {
+            $user = User::whereKey($requestUser->id)->lockForUpdate()->firstOrFail();
+            $this->subscriptionGate()->assertCanRegenerateCv($user);
+
+            $lockedCv = GeneratedCv::whereKey($generatedCv->id)->lockForUpdate()->firstOrFail();
+            $hasPriorAi = $this->hasPriorCompletedAi($lockedCv);
+
+            if ($aiResult['status'] === AiStatus::Completed) {
+                $markdown = $this->stripIdentityFromMarkdown((string) ($aiResult['markdown'] ?? $this->localTemplate($formPayload)), $formPayload);
+                $score = $this->scoreMarkdownWithIdentity($markdown, $formPayload, $scorer);
+                $language = ($formPayload['language'] ?? 'ar') === 'en' ? 'en' : 'ar';
+                $baseDocument = is_array($documentInput)
+                    ? CvDocument::fromArray($documentInput)->withExportLanguage($language)
+                    : CvDocument::fromLegacy($formPayload);
+                $document = trim($markdown) !== ''
+                    ? $baseDocument->overlayGeneratedMarkdown(
+                        $markdown,
+                        $language,
+                        isset($aiResult['output']['headline']) ? (string) $aiResult['output']['headline'] : null,
+                        $formPayload,
+                    )
+                    : $baseDocument;
+
+                $lockedCv->update([
+                    ...$modelAttributes,
+                    'generated_markdown' => $markdown,
+                    'form_payload' => $formPayload,
+                    'document' => $document->toArray(),
+                    'ai_status' => AiStatus::Completed,
+                    'ai_output' => $aiResult['output'],
+                    'ai_error' => null,
+                    'score_total' => $score['total'],
+                    'grade' => $score['grade'],
+                    'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
+                    'criteria' => $score['criteria'],
+                ]);
+            } elseif ($hasPriorAi) {
+                // Preserve prior completed AI markdown, document, and ai_output when edit-regeneration fails.
+                $lockedCv->update([
+                    ...$modelAttributes,
+                    'form_payload' => $formPayload,
+                    'ai_status' => $aiResult['status'],
+                    'ai_error' => $aiResult['error'],
+                ]);
+            } else {
+                $markdown = $this->stripIdentityFromMarkdown($this->localTemplate($formPayload), $formPayload);
+                $score = $this->scoreMarkdownWithIdentity($markdown, $formPayload, $scorer);
+                $document = is_array($documentInput)
+                    ? CvDocument::fromArray($documentInput)->withExportLanguage($formPayload['language'])
+                    : CvDocument::fromLegacy($formPayload);
+
+                $lockedCv->update([
+                    ...$modelAttributes,
+                    'generated_markdown' => $markdown,
+                    'form_payload' => $formPayload,
+                    'document' => $document->toArray(),
+                    'ai_status' => $aiResult['status'],
+                    'ai_output' => null,
+                    'ai_error' => $aiResult['error'],
+                    'score_total' => $score['total'],
+                    'grade' => $score['grade'],
+                    'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
+                    'criteria' => $score['criteria'],
+                ]);
+            }
+
+            $this->subscriptionGate()->recordEditRegeneration($user, $lockedCv);
+        });
+
+        $generatedCv->refresh();
+    }
+
+    private function executeSyncRetry(GeneratedCv $generatedCv, CvAiProvider $openAi, AtsScoringService $scorer): void
+    {
+        $payload = is_array($generatedCv->form_payload) && $generatedCv->form_payload !== []
+            ? $generatedCv->form_payload
+            : [
+                'full_name' => $generatedCv->full_name,
+                'email' => $generatedCv->email,
+                'phone' => $generatedCv->phone,
+                'linkedin' => $generatedCv->linkedin,
+                'location' => $generatedCv->location,
+                'target_job_title' => $generatedCv->target_job_title,
+                'job_description_input' => $generatedCv->job_description_input,
+                'language' => $generatedCv->language ?? 'ar',
+                'summary_input' => $generatedCv->summary_input,
+                'skills_input' => $generatedCv->skills_input,
+                'experience_input' => $generatedCv->experience_input,
+                'education_input' => $generatedCv->education_input,
+                'certifications_input' => $generatedCv->certifications_input,
+            ];
+
+        $aiResult = $this->invokeSyncAi($payload, $openAi, $generatedCv->user_id, requireMarkdown: true);
+
+        if ($aiResult['status'] !== AiStatus::Completed) {
+            $generatedCv->update([
+                'ai_status' => AiStatus::Failed,
+                'ai_error' => $aiResult['error'],
+            ]);
+
+            return;
+        }
+
+        $markdown = $this->stripIdentityFromMarkdown((string) $aiResult['markdown'], $payload);
+        $score = $this->scoreMarkdownWithIdentity($markdown, $payload, $scorer);
+        $language = ($generatedCv->language ?? 'ar') === 'en' ? 'en' : 'ar';
+        $baseDocument = $generatedCv->ai_output !== null && is_array($generatedCv->form_payload) && $generatedCv->form_payload !== []
+            ? CvDocument::fromLegacy([
+                ...$generatedCv->form_payload,
+                'full_name' => $generatedCv->full_name,
+                'email' => $generatedCv->email,
+                'phone' => $generatedCv->phone,
+                'linkedin' => $generatedCv->linkedin,
+                'location' => $generatedCv->location,
+                'target_job_title' => $generatedCv->target_job_title,
+                'language' => $language,
+            ])
+            : $generatedCv->cvDocument();
+        $document = $baseDocument->overlayGeneratedMarkdown(
+            $markdown,
+            $language,
+            isset($aiResult['output']['headline']) ? (string) $aiResult['output']['headline'] : null,
+            $generatedCv->form_payload,
+        );
+
+        $generatedCv->update([
+            'generated_markdown' => $markdown,
+            'document' => $document->toArray(),
+            'ai_status' => AiStatus::Completed,
+            'ai_output' => $aiResult['output'],
+            'ai_error' => null,
+            'score_total' => $score['total'],
+            'grade' => $score['grade'],
+            'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
+            'criteria' => $score['criteria'],
+        ]);
+    }
+
+    /**
+     * @return array{status: AiStatus, output: ?array, markdown: ?string, error: ?string}
+     */
+    private function invokeSyncAi(array $payload, CvAiProvider $openAi, ?int $userId = null, bool $requireMarkdown = false): array
+    {
+        $startedAt = hrtime(true);
+        $isEnhanceFromAnalysis = ($payload['mode'] ?? null) === 'enhance_from_analysis';
+
+        try {
+            if ($isEnhanceFromAnalysis) {
+                $aiOutput = $openAi->enhanceFromAnalysis($payload);
+                $candidateMarkdown = (string) ($aiOutput['cv_markdown'] ?? '');
+                if (trim($candidateMarkdown) !== '') {
+                    $check = (new PostGenerationInvariantChecker)->check($candidateMarkdown, $payload);
+                    if (! $check['passed']) {
+                        Log::warning('ai.enhance_from_analysis.invariant_retry', [
+                            'missing_count' => count($check['all_missing']),
+                        ]);
+                        try {
+                            $retryOutput = $openAi->enhanceFromAnalysis([
+                                ...$payload,
+                                '_invariant_corrections' => $check['all_missing'],
+                            ]);
+                            if (trim((string) ($retryOutput['cv_markdown'] ?? '')) !== '') {
+                                $aiOutput = $retryOutput;
+                            }
+                        } catch (Throwable $retryException) {
+                            Log::warning('ai.enhance_from_analysis.invariant_retry_failed', [
+                                'exception_class' => $retryException::class,
+                                'missing_count' => count($check['all_missing']),
+                            ]);
+                        }
+                    }
+                }
+            } else {
+                $aiOutput = $openAi->generateCv($payload);
+            }
+
+            $markdown = $aiOutput['cv_markdown'] ?? null;
+            if ($requireMarkdown && trim((string) $markdown) === '') {
+                throw new UnexpectedValueException('AI provider returned no cv_markdown.');
+            }
+
+            return [
+                'status' => AiStatus::Completed,
+                'output' => $aiOutput,
+                'markdown' => is_string($markdown) ? $markdown : null,
+                'error' => null,
+            ];
+        } catch (Throwable $exception) {
+            $this->reportAiFailure(
+                $exception,
+                $isEnhanceFromAnalysis ? 'enhance_from_analysis' : 'generate_cv',
+                $startedAt,
+                $userId,
+            );
+
+            return [
+                'status' => AiStatus::Failed,
+                'output' => null,
+                'markdown' => null,
+                'error' => $exception->getMessage(),
+            ];
+        }
+    }
+
+    private function stripIdentityFromMarkdown(string $markdown, array $payload): string
+    {
+        return CvMarkdownIdentityBlock::strip(
+            $markdown,
+            (string) ($payload['full_name'] ?? ''),
+            (string) ($payload['target_job_title'] ?? ''),
+            [
+                (string) ($payload['email'] ?? ''),
+                (string) ($payload['phone'] ?? ''),
+                (string) ($payload['linkedin'] ?? ''),
+            ],
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function scoreMarkdownWithIdentity(string $markdown, array $payload, AtsScoringService $scorer): array
+    {
+        return $scorer->scoreInput(ScoreInput::fromMarkdownWithIdentity(
+            bodyMarkdown: $markdown,
+            targetJobTitle: (string) ($payload['target_job_title'] ?? ''),
+            fullName: (string) ($payload['full_name'] ?? ''),
+            email: isset($payload['email']) ? (string) $payload['email'] : null,
+            phone: isset($payload['phone']) ? (string) $payload['phone'] : null,
+            linkedin: isset($payload['linkedin']) ? (string) $payload['linkedin'] : null,
+            location: isset($payload['location']) ? (string) $payload['location'] : null,
+            jobDescription: isset($payload['job_description_input']) ? (string) $payload['job_description_input'] : null,
+        ));
     }
 
     private function authorizeApiAccess(Request $request, GeneratedCv $generatedCv): void
@@ -521,45 +1079,44 @@ class GeneratedCvController extends Controller
             if ($queueAi) {
                 $aiStatus = AiStatus::Queued;
             } else {
-                $startedAt = hrtime(true);
-
-                try {
-                    $aiOutput = $openAi->generateCv($validated);
-                    $markdown = (string) ($aiOutput['cv_markdown'] ?? $markdown);
-                    $aiStatus = AiStatus::Completed;
-                } catch (Throwable $exception) {
-                    $aiStatus = AiStatus::Failed;
-                    $aiError = $exception->getMessage();
-                    $this->reportAiFailure($exception, 'generate_cv', $startedAt);
+                $aiResult = $this->invokeSyncAi($validated, $openAi);
+                $aiStatus = $aiResult['status'];
+                $aiOutput = $aiResult['output'];
+                $aiError = $aiResult['error'];
+                if ($aiStatus === AiStatus::Completed && $aiResult['markdown'] !== null) {
+                    $markdown = $aiResult['markdown'];
                 }
             }
         }
 
-        $markdown = CvMarkdownIdentityBlock::strip(
-            $markdown,
-            (string) $validated['full_name'],
-            (string) $validated['target_job_title'],
-            [
-                (string) ($validated['email'] ?? ''),
-                (string) ($validated['phone'] ?? ''),
-                (string) ($validated['linkedin'] ?? ''),
-            ],
-        );
-
-        $score = $scorer->score($markdown, $validated['target_job_title']);
+        $markdown = $this->stripIdentityFromMarkdown($markdown, $validated);
+        $score = $this->scoreMarkdownWithIdentity($markdown, $validated, $scorer);
 
         $document = is_array($documentInput)
             ? CvDocument::fromArray($documentInput)->withExportLanguage($validated['language'])
             : CvDocument::fromLegacy($validated);
 
-        $snapshot = array_filter(
-            $document->legacySnapshot(),
-            fn (mixed $value): bool => $value !== null && $value !== '',
+        if ($aiStatus === AiStatus::Completed && trim($markdown) !== '') {
+            $language = ($validated['language'] ?? 'ar') === 'en' ? 'en' : 'ar';
+            $document = $document->overlayGeneratedMarkdown(
+                $markdown,
+                $language,
+                isset($aiOutput['headline']) ? (string) $aiOutput['headline'] : null,
+                $validated,
+            );
+        }
+
+        $modelAttributes = $validated;
+        unset(
+            $modelAttributes['mode'],
+            $modelAttributes['enhancement_context'],
+            $modelAttributes['is_fresh_graduate'],
+            $modelAttributes['languages_input'],
+            $modelAttributes['projects_input'],
         );
 
         return [
-            ...$validated,
-            ...$snapshot,
+            ...$modelAttributes,
             'generated_markdown' => $markdown,
             'form_payload' => $validated,
             'document' => $document->toArray(),
@@ -568,6 +1125,7 @@ class GeneratedCvController extends Controller
             'ai_error' => $aiError,
             'score_total' => $score['total'],
             'grade' => $score['grade'],
+            'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
             'criteria' => $score['criteria'],
         ];
     }
@@ -575,43 +1133,123 @@ class GeneratedCvController extends Controller
     private function payloadFromAnalysis(CvAnalysis $analysis, array $overrides, string $accountName = ''): array
     {
         $resumeText = $analysis->resume_text;
+        $gapAnswers = is_array($overrides['gap_answers'] ?? null) ? $overrides['gap_answers'] : [];
+
+        $confirmedKeywords = array_values(array_filter(array_map(
+            static fn (mixed $kw): string => is_scalar($kw) ? trim((string) $kw) : '',
+            is_array($gapAnswers['confirmed_keywords'] ?? null) ? $gapAnswers['confirmed_keywords'] : [],
+        )));
+        $transferableSkills = array_values(array_filter(array_map(
+            static fn (mixed $kw): string => is_scalar($kw) ? trim((string) $kw) : '',
+            is_array($gapAnswers['transferable_skills'] ?? null) ? $gapAnswers['transferable_skills'] : [],
+        )));
+
         $skills = array_values(array_unique(array_filter([
             ...($analysis->keywords_found ?? []),
-            ...array_slice($analysis->keywords_missing ?? [], 0, 5),
+            ...$confirmedKeywords,
+            ...$transferableSkills,
         ])));
 
+        $targetJobTitle = $this->filledValue($gapAnswers['target_job_title'] ?? null)
+            ?? $analysis->target_job_title;
+
+        $careerPivot = CareerPivotDetector::detect($resumeText, $targetJobTitle);
+
+        $jobDescription = $this->filledValue($gapAnswers['job_description'] ?? null)
+            ?? $this->filledValue($analysis->job_description_input);
+
+        $linkedin = $this->filledValue($overrides['linkedin'] ?? null)
+            ?? $this->filledValue($gapAnswers['linkedin'] ?? null)
+            ?? $this->firstMatch('/linkedin\.com\/in\/[^\s|]+/iu', $resumeText);
+
+        $educationBlock = $this->extractHeadingSection(
+            $resumeText,
+            '/^(?:#{1,3}\s*)?(?:education|academic\s+background|التعليم|المؤهلات(?:\s+العلمية)?)\s*:?$/iu',
+        );
+        $certificationsBlock = $this->extractHeadingSection(
+            $resumeText,
+            '/^(?:#{1,3}\s*)?(?:certifications?|licenses?(?:\s*&\s*certifications?)?|الشهادات(?:\s+والدورات)?|الدورات\s+والشهادات)\s*:?$/iu',
+        );
+
         return [
+            'mode' => 'enhance_from_analysis',
             'full_name' => $this->filledValue($overrides['full_name'] ?? null)
                 ?? $this->guessFullName($resumeText, $accountName),
             'email' => $this->filledValue($overrides['email'] ?? null)
-                ?? $this->firstMatch('/[\w.+-]+@[\w-]+\.\w+/u', $resumeText),
+                ?? $this->firstMatch('/[\w.+-]+@(?:[\w-]+\.)+[a-z]{2,}/iu', $resumeText),
             'phone' => $this->filledValue($overrides['phone'] ?? null)
-                ?? $this->firstMatch('/\+?\d[\d\s\-().]{7,}\d/u', $resumeText),
-            'linkedin' => $this->filledValue($overrides['linkedin'] ?? null)
-                ?? $this->firstMatch('/linkedin\.com\/in\/[^\s|]+/iu', $resumeText),
+                ?? $this->extractPhone($resumeText),
+            'linkedin' => $linkedin,
             'location' => $this->filledValue($overrides['location'] ?? null),
-            'target_job_title' => $analysis->target_job_title,
-            'job_description_input' => null,
+            'target_job_title' => $targetJobTitle,
+            'job_description_input' => $jobDescription,
             'language' => $this->filledValue($overrides['language'] ?? null)
                 ?? $this->detectLanguage($resumeText),
             'summary_input' => data_get($analysis->ai_feedback, 'rewritten_summary'),
-            'skills_input' => $skills ? implode(', ', $skills) : $analysis->target_job_title,
+            'skills_input' => $skills ? implode(', ', $skills) : $targetJobTitle,
             'experience_input' => $this->analysisExperienceInput($analysis),
-            'education_input' => $this->sectionSnippet($resumeText, '/\b(education|university|college|degree|bachelor|master|phd|التعليم|جامعة|بكالوريوس|ماجستير|دكتوراه)\b/iu')
-                ?? 'غير محدد في النص الأصلي',
-            'certifications_input' => $this->sectionSnippet($resumeText, '/\b(certif|license|credential|award|الشهادات|شهادات|اعتماد|جوائز)\b/iu'),
+            'education_input' => $educationBlock ?? '',
+            'certifications_input' => $certificationsBlock,
+            'enhancement_context' => [
+                'analysis_id' => $analysis->id,
+                'resume_text' => $resumeText,
+                'score_total' => $analysis->score_total,
+                'criteria' => $analysis->criteria ?? [],
+                'weaknesses' => $analysis->weaknesses ?? [],
+                'quick_wins' => $analysis->quick_wins ?? [],
+                'ai_feedback' => $analysis->ai_feedback,
+                'gap_answers' => $gapAnswers,
+                'career_pivot' => $careerPivot,
+            ],
         ];
+    }
+
+    /**
+     * Extract content under an explicit section heading up to the next section
+     * heading, avoiding arbitrary 7-line slicing that contaminates education_input
+     * with summary or experience text.
+     */
+    private function extractHeadingSection(string $text, string $headingPattern): ?string
+    {
+        $lines = preg_split('/\R/u', $text) ?: [];
+        $anyHeadingPattern = '/^(?:#{1,3}\s*)?(?:summary|professional\s+summary|objective|skills|core\s+skills|core\s+competencies|experience|work\s+experience|professional\s+experience|education|academic\s+background|certifications?|licenses?|projects?|languages?|awards?|courses?|الملخص(?:\s+المهني)?|المهارات(?:\s+الأساسية)?|الكفاءات\s+الأساسية|الخبرات(?:\s+العملية|\s+المهنية)?|الخبرة\s+المهنية|التعليم|المؤهلات(?:\s+العلمية)?|الشهادات(?:\s+والدورات)?|المشاريع|اللغات|التطوير\s+المهني)\s*:?$/iu';
+
+        $capturing = false;
+        $headingLevel = 2;
+        $captured = [];
+
+        foreach ($lines as $rawLine) {
+            $trimmed = trim((string) $rawLine);
+
+            if (! $capturing) {
+                if ($trimmed !== '' && preg_match($headingPattern, $trimmed)) {
+                    $capturing = true;
+                    $headingLevel = preg_match('/^(#{1,3})\s/u', $trimmed, $m) ? strlen($m[1]) : 2;
+                }
+
+                continue;
+            }
+
+            if ($trimmed !== '') {
+                if (preg_match($anyHeadingPattern, $trimmed)) {
+                    break;
+                }
+                if (preg_match('/^(#{1,3})\s/u', $trimmed, $m) && strlen($m[1]) <= $headingLevel) {
+                    break;
+                }
+
+                $captured[] = $trimmed;
+            }
+        }
+
+        $joined = trim(implode("\n", $captured));
+
+        return $joined === '' ? null : $joined;
     }
 
     private function analysisExperienceInput(CvAnalysis $analysis): string
     {
-        $quickWins = $analysis->quick_wins ?? [];
-
-        if ($quickWins === []) {
-            return $analysis->resume_text;
-        }
-
-        return $analysis->resume_text."\n\nتحسينات مطلوبة:\n- ".implode("\n- ", $quickWins);
+        return $analysis->resume_text;
     }
 
     /**
@@ -644,26 +1282,35 @@ class GeneratedCvController extends Controller
         return $matches[0] ?? null;
     }
 
-    private function detectLanguage(string $text): string
+    private function extractPhone(string $text): ?string
     {
-        return preg_match('/\p{Arabic}/u', $text) ? 'ar' : 'en';
-    }
+        $cleaned = preg_replace([
+            '/(?<!\d)(?:0?[1-9]|1[0-2])[.\/-](?:19|20)\d{2}\s*[-–—\/]\s*(?:0?[1-9]|1[0-2])[.\/-](?:19|20)\d{2}(?!\d)/u',
+            '/(?<!\d)(?:19|20)\d{2}[.\/-](?:0?[1-9]|1[0-2])\s*[-–—\/]\s*(?:19|20)\d{2}[.\/-](?:0?[1-9]|1[0-2])(?!\d)/u',
+            '/(?<!\d)(?:19|20)\d{2}[.\/-](?:0?[1-9]|1[0-2])[.\/-](?:0?[1-9]|[12]\d|3[01])(?!\d)/u',
+            '/(?<!\d)(?:0?[1-9]|[12]\d|3[01])[.\/-](?:0?[1-9]|1[0-2])[.\/-](?:19|20)\d{2}(?!\d)/u',
+            '/(?<!\d)(?:19|20)\d{2}\s*[-–—\/]\s*(?:19|20)\d{2}(?!\d)/u',
+        ], ' ', $text) ?? $text;
 
-    private function sectionSnippet(string $text, string $headingPattern): ?string
-    {
-        $lines = preg_split('/\R/u', $text) ?: [];
+        if (! preg_match_all('/(?<!\d)(\+?\d[\d\s\-().]{7,18}\d)(?!\d)/u', $cleaned, $matches)) {
+            return null;
+        }
 
-        foreach ($lines as $index => $line) {
-            if (! preg_match($headingPattern, $line)) {
-                continue;
+        foreach ($matches[1] as $candidate) {
+            $digits = preg_replace('/\D/', '', $candidate) ?? '';
+            $digitCount = strlen($digits);
+
+            if ($digitCount >= 9 && $digitCount <= 15) {
+                return trim($candidate);
             }
-
-            $snippet = array_slice($lines, $index, 7);
-
-            return trim(implode("\n", $snippet)) ?: null;
         }
 
         return null;
+    }
+
+    private function detectLanguage(string $text): string
+    {
+        return preg_match('/\p{Arabic}/u', $text) ? 'ar' : 'en';
     }
 
     private function filledValue(?string $value): ?string
@@ -690,68 +1337,46 @@ class GeneratedCvController extends Controller
         );
     }
 
-    private function localEnhancedJobDescription(array $data): array
-    {
-        $title = $data['target_job_title'];
-        $description = $this->filledValue($data['job_description'] ?? null);
-
-        if ($data['language'] === 'en') {
-            $base = $description ?: "We are looking for a {$title} who can deliver measurable outcomes, collaborate with stakeholders, and apply modern tools to solve business problems.";
-
-            return [
-                'enhanced_description' => trim($base)."\n\nKey focus areas:\n- Own core {$title} responsibilities with clear business impact.\n- Use relevant tools, data, and communication skills to improve outcomes.\n- Work with cross-functional teams and document measurable achievements.\n- Prioritize quality, reliability, and continuous improvement.",
-                'suggested_keywords' => [$title, 'stakeholder communication', 'measurable impact', 'process improvement', 'reporting', 'quality'],
-                'responsibilities' => [],
-                'requirements' => [],
-            ];
-        }
-
-        $base = $description ?: "نبحث عن {$title} قادر على تحقيق نتائج قابلة للقياس، والتعاون مع أصحاب المصلحة، واستخدام الأدوات الحديثة لحل مشكلات العمل.";
-
-        return [
-            'enhanced_description' => trim($base)."\n\nمحاور التركيز:\n- تنفيذ مسؤوليات {$title} مع أثر واضح على العمل.\n- استخدام الأدوات والبيانات ومهارات التواصل لتحسين النتائج.\n- التعاون مع الفرق المختلفة وتوثيق الإنجازات القابلة للقياس.\n- التركيز على الجودة والاعتمادية والتحسين المستمر.",
-            'suggested_keywords' => [$title, 'التواصل مع أصحاب المصلحة', 'أثر قابل للقياس', 'تحسين العمليات', 'التقارير', 'الجودة'],
-            'responsibilities' => [],
-            'requirements' => [],
-        ];
-    }
-
     private function localTemplate(array $data): string
     {
+        $experienceInput = trim((string) ($data['experience_input'] ?? ''));
+        $projectsInput = trim((string) ($data['projects_input'] ?? ''));
+        $languagesInput = trim((string) ($data['languages_input'] ?? ''));
+
         if ($data['language'] === 'ar') {
             $summary = $data['summary_input'] ?: "متخصص في {$data['target_job_title']} مع خبرة عملية في تنفيذ مشاريع تقنية ونتائج قابلة للقياس.";
+            $experience = $experienceInput !== '' ? "\n\n## الخبرات العملية\n{$experienceInput}" : '';
+            $projects = $projectsInput !== '' ? "\n\n## المشاريع\n{$projectsInput}" : '';
             $certifications = $data['certifications_input'] ? "\n\n## الشهادات والدورات\n{$data['certifications_input']}" : '';
+            $languages = $languagesInput !== '' ? "\n\n## اللغات\n{$languagesInput}" : '';
 
             return <<<MARKDOWN
 ## الملخص المهني
 {$summary}
 
 ## المهارات الأساسية
-{$data['skills_input']}
-
-## الخبرات العملية
-{$data['experience_input']}
+{$data['skills_input']}{$experience}{$projects}
 
 ## التعليم
-{$data['education_input']}{$certifications}
+{$data['education_input']}{$certifications}{$languages}
 MARKDOWN;
         }
 
         $summary = $data['summary_input'] ?: "Professional {$data['target_job_title']} with hands-on experience and measurable impact across relevant projects.";
+        $experience = $experienceInput !== '' ? "\n\n## Experience\n{$experienceInput}" : '';
+        $projects = $projectsInput !== '' ? "\n\n## Projects\n{$projectsInput}" : '';
         $certifications = $data['certifications_input'] ? "\n\n## Certifications\n{$data['certifications_input']}" : '';
+        $languages = $languagesInput !== '' ? "\n\n## Languages\n{$languagesInput}" : '';
 
         return <<<MARKDOWN
 ## Professional Summary
 {$summary}
 
 ## Core Skills
-{$data['skills_input']}
-
-## Experience
-{$data['experience_input']}
+{$data['skills_input']}{$experience}{$projects}
 
 ## Education
-{$data['education_input']}{$certifications}
+{$data['education_input']}{$certifications}{$languages}
 MARKDOWN;
     }
 }

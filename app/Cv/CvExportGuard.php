@@ -21,6 +21,8 @@ final class CvExportGuard
 
     public const BLOCKED_UNSTRUCTURED_EXPERIENCE = 'unstructured_experience';
 
+    public const BLOCKED_CANCELLED = 'cancelled';
+
     /**
      * Quality gates run before the paywall on purpose: never ask someone to pay
      * for a CV that is still generating or missing its contact details.
@@ -33,6 +35,13 @@ final class CvExportGuard
             throw new HttpException(
                 409,
                 'CV generation is still running. Export is blocked until it finishes.',
+            );
+        }
+
+        if ($reason === self::BLOCKED_CANCELLED) {
+            throw new HttpException(
+                422,
+                'CV generation was cancelled. Retry generation or edit the CV to continue.',
             );
         }
 
@@ -57,8 +66,17 @@ final class CvExportGuard
      */
     public static function blockedReason(GeneratedCv $generatedCv): ?string
     {
-        if (in_array(self::status($generatedCv), [AiStatus::Queued, AiStatus::Processing], true)) {
+        $status = self::status($generatedCv);
+
+        if (in_array($status, [AiStatus::Queued, AiStatus::Processing], true)) {
             return self::BLOCKED_GENERATING;
+        }
+
+        if ($status === AiStatus::Cancelled) {
+            $document = $generatedCv->cvDocument();
+            if (! $document->hasStructuredExperience() || $generatedCv->ai_output === null) {
+                return self::BLOCKED_CANCELLED;
+            }
         }
 
         return self::qualityGap($generatedCv);
@@ -88,6 +106,7 @@ final class CvExportGuard
             self::BLOCKED_GENERATING => 'serverCvExportGenerating',
             self::BLOCKED_MISSING_CONTACT => 'serverCvExportMissingContact',
             self::BLOCKED_UNSTRUCTURED_EXPERIENCE => 'serverCvExportUnstructuredExperience',
+            self::BLOCKED_CANCELLED => 'serverCvExportCancelled',
         ][$reason];
 
         return ServerText::t($key, [], $language);

@@ -15,6 +15,30 @@ final class AiProviderFallback
 {
     private static int $depth = 0;
 
+    public static function isInFallback(): bool
+    {
+        return self::$depth > 0;
+    }
+
+    /**
+     * Execute a fallback closure while holding the shared fallback-depth guard,
+     * preventing cross-provider bounce-back across HTTP and truncation fallbacks.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    public static function runAsFallback(callable $callback): mixed
+    {
+        self::$depth++;
+        try {
+            return $callback();
+        } finally {
+            self::$depth--;
+        }
+    }
+
     /**
      * @template T
      *
@@ -33,14 +57,11 @@ final class AiProviderFallback
                 throw $exception;
             }
 
-            self::$depth++;
-            try {
+            return self::runAsFallback(static function () use ($secondary, $warning, $exception) {
                 Log::warning($warning, ['error' => $exception->getMessage()]);
 
                 return $secondary();
-            } finally {
-                self::$depth--;
-            }
+            });
         }
     }
 }

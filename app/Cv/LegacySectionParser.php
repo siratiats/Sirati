@@ -78,7 +78,7 @@ final class LegacySectionParser
 
             foreach ($rows as $row) {
                 $headerLine = trim(preg_replace('/^[-*•]\s+/u', '', $row[0]) ?? $row[0]);
-                $header = self::splitHeader($headerLine);
+                $header = self::splitHeader($headerLine, allowCommaSplit: false);
                 $date = $header['end'] ?? $header['start'];
                 // "Name | Issuer | 2021": a lone year lands in the location slot.
                 if ($date === null && preg_match('/^'.self::DATE_POINT.'$/iu', $header['location']) === 1) {
@@ -110,7 +110,10 @@ final class LegacySectionParser
     public static function languages(string $blob, string $language): array
     {
         $blob = self::stripEditorial($blob);
-        $items = preg_split('/\R|\s+\|\s+|\s*[;؛]\s*/u', $blob) ?: [];
+        $items = preg_split(
+            '/\R|\s+\|\s+|\s*[;؛]\s*|,\s*(?=[^,،:：]+[:：])|،\s*(?=[^,،:：]+[:：])/u',
+            $blob,
+        ) ?: [];
         $entries = [];
 
         foreach ($items as $item) {
@@ -320,7 +323,8 @@ final class LegacySectionParser
             institution: LocalizedText::forLanguage($language, $header['subtitle']),
             degree: LocalizedText::forLanguage($language, $header['title']),
             startDate: $header['start'],
-            endDate: $header['end'],
+            endDate: $header['is_current'] ? null : $header['end'],
+            isCurrent: $header['is_current'],
             narrative: LocalizedText::forLanguage($language, $extra),
         );
     }
@@ -367,7 +371,7 @@ final class LegacySectionParser
     /**
      * @return array{title: string, subtitle: string, location: string, start: ?string, end: ?string, is_current: bool}
      */
-    private static function splitHeader(string $line): array
+    private static function splitHeader(string $line, bool $allowCommaSplit = true): array
     {
         $line = trim($line);
         $dates = self::extractDates($line);
@@ -378,7 +382,11 @@ final class LegacySectionParser
         $subtitle = '';
         $location = '';
 
-        foreach ([' | ', ' — ', ' – ', '، ', ', ', ' لدى '] as $separator) {
+        $separators = $allowCommaSplit
+            ? [' | ', ' — ', ' – ', '، ', ', ', ' لدى ']
+            : [' | ', ' — ', ' – ', ' لدى '];
+
+        foreach ($separators as $separator) {
             if (! str_contains($withoutDates, $separator)) {
                 continue;
             }

@@ -21,6 +21,15 @@ interface CvAiProvider
     public function generateCv(array $data): array;
 
     /**
+     * Dedicated CV enhancement driven by an existing ATS analysis and optional
+     * user-supplied gap answers.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function enhanceFromAnalysis(array $data): array;
+
+    /**
      * @return array<string, mixed>
      */
     /**

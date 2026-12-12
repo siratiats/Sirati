@@ -52,6 +52,9 @@ return [
         // New CV generations allowed per calendar day. Null disables the quota.
         'daily_cv_generations' => (int) env('FREE_DAILY_CV_GENERATIONS', 1),
 
+        // Regenerations on an existing CV's content allowed per calendar day. Null disables the quota.
+        'daily_cv_edit_regenerations' => (int) env('FREE_DAILY_CV_EDIT_REGENERATIONS', 2),
+
         // New analyses allowed per calendar day. Null disables the quota.
         'daily_analyses' => (int) env('FREE_DAILY_ANALYSES', 2),
 

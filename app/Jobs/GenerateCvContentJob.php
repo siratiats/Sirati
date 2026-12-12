@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Contracts\CvAiProvider;
+use App\Cv\CvDocument;
 use App\Enums\AiStatus;
 use App\Exceptions\AiRefusalException;
 use App\Exceptions\AiTruncationException;
@@ -10,6 +11,8 @@ use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Services\Ai\AiTimeouts;
 use App\Services\Ai\CachedCvAiProvider;
+use App\Services\Ai\PostGenerationInvariantChecker;
+use App\Services\Ats\ScoreInput;
 use App\Services\AtsScoringService;
 use App\Services\ErrorReporter;
 use App\Support\CvMarkdownIdentityBlock;
@@ -17,6 +20,7 @@ use App\Support\NotificationText;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
@@ -48,7 +52,7 @@ class GenerateCvContentJob implements ShouldQueue
             return;
         }
 
-        if ($this->isSuperseded($generatedCv)) {
+        if (! in_array($this->status($generatedCv), [AiStatus::Queued, AiStatus::Processing], true) || $this->isSuperseded($generatedCv)) {
             return;
         }
 
@@ -81,13 +85,78 @@ class GenerateCvContentJob implements ShouldQueue
         }
 
         try {
-            $output = $provider->generateCv($generatedCv->form_payload ?? []);
-            $markdown = (string) ($output['cv_markdown'] ?? '');
+            $payload = $generatedCv->form_payload ?? [];
+            $isEnhanceFromAnalysis = ($payload['mode'] ?? null) === 'enhance_from_analysis';
+
+            if ($isEnhanceFromAnalysis) {
+                $output = $provider->enhanceFromAnalysis($payload);
+                $markdown = (string) ($output['cv_markdown'] ?? '');
+                if (trim($markdown) !== '') {
+                    $check = (new PostGenerationInvariantChecker)->check($markdown, $payload);
+                    if (! $check['passed']) {
+                        $midFlight = GeneratedCv::find($this->generatedCvId);
+                        if ($midFlight === null || $this->status($midFlight) !== AiStatus::Processing || $this->isSuperseded($midFlight)) {
+                            return;
+                        }
+                        Log::warning('ai.enhance_from_analysis.invariant_retry', [
+                            'generated_cv_id' => $generatedCv->id,
+                            'missing_count' => count($check['all_missing']),
+                        ]);
+                        try {
+                            $retryOutput = $provider->enhanceFromAnalysis([
+                                ...$payload,
+                                '_invariant_corrections' => $check['all_missing'],
+                            ]);
+                            if (trim((string) ($retryOutput['cv_markdown'] ?? '')) !== '') {
+                                $output = $retryOutput;
+                                $markdown = (string) $output['cv_markdown'];
+                            }
+                        } catch (Throwable $retryException) {
+                            Log::warning('ai.enhance_from_analysis.invariant_retry_failed', [
+                                'generated_cv_id' => $generatedCv->id,
+                                'error_class' => $retryException::class,
+                            ]);
+                        }
+                    }
+                }
+            } else {
+                $output = $provider->generateCv($payload);
+                $markdown = (string) ($output['cv_markdown'] ?? '');
+                if (trim($markdown) !== '') {
+                    $check = (new PostGenerationInvariantChecker)->checkGeneratedCv($markdown, $payload);
+                    if (! $check['passed']) {
+                        $midFlight = GeneratedCv::find($this->generatedCvId);
+                        if ($midFlight === null || $this->status($midFlight) !== AiStatus::Processing || $this->isSuperseded($midFlight)) {
+                            return;
+                        }
+                        Log::warning('ai.generate_cv.invariant_retry', [
+                            'generated_cv_id' => $generatedCv->id,
+                            'fabricated_count' => count($check['fabricated_metrics']),
+                            'missing_count' => count($check['missing_source_metrics']),
+                        ]);
+                        try {
+                            $retryOutput = $provider->generateCv([
+                                ...$payload,
+                                '_invariant_corrections' => $check['all_issues'],
+                            ]);
+                            if (trim((string) ($retryOutput['cv_markdown'] ?? '')) !== '') {
+                                $output = $retryOutput;
+                                $markdown = (string) $output['cv_markdown'];
+                            }
+                        } catch (Throwable $retryException) {
+                            Log::warning('ai.generate_cv.invariant_retry_failed', [
+                                'generated_cv_id' => $generatedCv->id,
+                                'error_class' => $retryException::class,
+                            ]);
+                        }
+                    }
+                }
+            }
+
             if (trim($markdown) === '') {
                 // Never mark an empty/echoed reply as a completed CV; retry instead.
                 throw new UnexpectedValueException('AI provider returned no cv_markdown.');
             }
-            $payload = $generatedCv->form_payload ?? [];
             $markdown = CvMarkdownIdentityBlock::strip(
                 $markdown,
                 (string) ($payload['full_name'] ?? $generatedCv->full_name ?? ''),
@@ -98,24 +167,46 @@ class GenerateCvContentJob implements ShouldQueue
                     (string) ($payload['linkedin'] ?? $generatedCv->linkedin ?? ''),
                 ],
             );
-            $score = $scorer->score($markdown, $generatedCv->target_job_title);
+            $score = $scorer->scoreInput(ScoreInput::fromMarkdownWithIdentity(
+                bodyMarkdown: $markdown,
+                targetJobTitle: (string) ($payload['target_job_title'] ?? $generatedCv->target_job_title ?? ''),
+                fullName: (string) ($payload['full_name'] ?? $generatedCv->full_name ?? ''),
+                email: $payload['email'] ?? $generatedCv->email,
+                phone: $payload['phone'] ?? $generatedCv->phone,
+                linkedin: $payload['linkedin'] ?? $generatedCv->linkedin,
+                location: $payload['location'] ?? $generatedCv->location,
+                jobDescription: $payload['job_description_input'] ?? $generatedCv->job_description_input,
+            ));
             $language = ($generatedCv->language ?? 'ar') === 'en' ? 'en' : 'ar';
-            $document = $generatedCv->cvDocument()->overlayGeneratedMarkdown(
+            $baseDocument = $generatedCv->ai_output !== null && is_array($generatedCv->form_payload) && $generatedCv->form_payload !== []
+                ? CvDocument::fromLegacy([
+                    ...$generatedCv->form_payload,
+                    'full_name' => $generatedCv->full_name,
+                    'email' => $generatedCv->email,
+                    'phone' => $generatedCv->phone,
+                    'linkedin' => $generatedCv->linkedin,
+                    'location' => $generatedCv->location,
+                    'target_job_title' => $generatedCv->target_job_title,
+                    'language' => $language,
+                ])
+                : $generatedCv->cvDocument();
+            $document = $baseDocument->overlayGeneratedMarkdown(
                 $markdown,
                 $language,
                 isset($output['headline']) ? (string) $output['headline'] : null,
                 $generatedCv->form_payload,
             );
 
-            // Re-check before saving: if a newer edit superseded this job while
+            // Re-check before saving: if cancelled, restored, or superseded while
             // the LLM call was in flight, discard stale output.
             $fresh = GeneratedCv::find($this->generatedCvId);
-            if ($fresh === null || $this->isSuperseded($fresh)) {
+            if ($fresh === null || $this->status($fresh) !== AiStatus::Processing || $this->isSuperseded($fresh)) {
                 return;
             }
 
             if ($this->expectedUpdatedAt !== null) {
                 $affected = GeneratedCv::whereKey($fresh->id)
+                    ->where('ai_status', AiStatus::Processing->value)
                     ->where('updated_at', $fresh->getRawOriginal('updated_at'))
                     ->update([
                         'generated_markdown' => $markdown,
@@ -125,29 +216,39 @@ class GenerateCvContentJob implements ShouldQueue
                         'ai_error' => null,
                         'score_total' => $score['total'],
                         'grade' => $score['grade'],
+                        'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
                         'criteria' => json_encode($score['criteria'], JSON_UNESCAPED_UNICODE),
                     ]);
                 if ($affected === 0) {
                     return;
                 }
             } else {
-                $fresh->update([
-                    'generated_markdown' => $markdown,
-                    'document' => $document->toArray(),
-                    'ai_status' => AiStatus::Completed,
-                    'ai_output' => $output,
-                    'ai_error' => null,
-                    'score_total' => $score['total'],
-                    'grade' => $score['grade'],
-                    'criteria' => $score['criteria'],
-                ]);
+                $affected = GeneratedCv::whereKey($fresh->id)
+                    ->where('ai_status', AiStatus::Processing->value)
+                    ->update([
+                        'generated_markdown' => $markdown,
+                        'document' => json_encode($document->toArray(), JSON_UNESCAPED_UNICODE),
+                        'ai_status' => AiStatus::Completed->value,
+                        'ai_output' => json_encode($output, JSON_UNESCAPED_UNICODE),
+                        'ai_error' => null,
+                        'score_total' => $score['total'],
+                        'grade' => $score['grade'],
+                        'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
+                        'criteria' => json_encode($score['criteria'], JSON_UNESCAPED_UNICODE),
+                    ]);
+                if ($affected === 0) {
+                    return;
+                }
+                $fresh->refresh();
             }
 
             $this->notifyUser($fresh, completed: true);
         } catch (AiRefusalException|AiTruncationException $exception) {
             $fresh = GeneratedCv::find($this->generatedCvId);
-            if ($fresh !== null && ! $this->isSuperseded($fresh)) {
-                $query = GeneratedCv::whereKey($fresh->id)->toBase();
+            if ($fresh !== null && $this->status($fresh) === AiStatus::Processing && ! $this->isSuperseded($fresh)) {
+                $query = GeneratedCv::whereKey($fresh->id)
+                    ->where('ai_status', AiStatus::Processing->value)
+                    ->toBase();
                 if ($this->expectedUpdatedAt !== null) {
                     $query->where('updated_at', $fresh->getRawOriginal('updated_at'));
                 }
@@ -174,13 +275,15 @@ class GenerateCvContentJob implements ShouldQueue
     public function failed(?Throwable $exception): void
     {
         $generatedCv = GeneratedCv::query()
-            ->select(['id', 'user_id', 'updated_at'])
+            ->select(['id', 'user_id', 'ai_status', 'updated_at'])
             ->find($this->generatedCvId);
-        if ($generatedCv === null || $this->isSuperseded($generatedCv)) {
+        if ($generatedCv === null || ! in_array($this->status($generatedCv), [AiStatus::Queued, AiStatus::Processing], true) || $this->isSuperseded($generatedCv)) {
             return;
         }
 
-        $query = GeneratedCv::whereKey($generatedCv->id)->toBase();
+        $query = GeneratedCv::whereKey($generatedCv->id)
+            ->whereIn('ai_status', [AiStatus::Queued->value, AiStatus::Processing->value])
+            ->toBase();
         if ($this->expectedUpdatedAt !== null) {
             $query->where('updated_at', $generatedCv->getRawOriginal('updated_at'));
         }
@@ -219,6 +322,13 @@ class GenerateCvContentJob implements ShouldQueue
         } catch (Throwable $exception) {
             report($exception);
         }
+    }
+
+    private function status(GeneratedCv $generatedCv): ?AiStatus
+    {
+        return $generatedCv->ai_status instanceof AiStatus
+            ? $generatedCv->ai_status
+            : AiStatus::tryFrom((string) $generatedCv->ai_status);
     }
 
     private function isSuperseded(GeneratedCv $generatedCv): bool

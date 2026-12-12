@@ -14,6 +14,7 @@ class GeneratedCv extends Model
 {
     protected $fillable = [
         'user_id',
+        'source_analysis_id',
         'idempotency_key',
         'full_name',
         'email',
@@ -36,6 +37,7 @@ class GeneratedCv extends Model
         'ai_error',
         'score_total',
         'grade',
+        'scorer_version',
         'criteria',
     ];
 
@@ -78,6 +80,7 @@ class GeneratedCv extends Model
             }
             DB::table('cv_creations')->insert([
                 'user_id' => $cv->user_id,
+                'generated_cv_id' => $cv->id,
                 'created_at' => $cv->created_at ?? now(),
             ]);
         });
@@ -143,5 +146,10 @@ class GeneratedCv extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function sourceAnalysis(): BelongsTo
+    {
+        return $this->belongsTo(CvAnalysis::class, 'source_analysis_id');
     }
 }

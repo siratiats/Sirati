@@ -4,6 +4,7 @@ namespace App\Services\Subscriptions;
 
 use App\Exceptions\SubscriptionRequiredException;
 use App\Models\CvAnalysis;
+use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Services\I18n\ServerText;
 use App\Support\FailClosed;
@@ -118,6 +119,13 @@ class SubscriptionGate
         return $limit === null ? null : max(0, (int) $limit);
     }
 
+    public function dailyCvEditLimit(): ?int
+    {
+        $limit = config('monetization.free.daily_cv_edit_regenerations');
+
+        return $limit === null ? null : max(0, (int) $limit);
+    }
+
     public function dailyAnalysisLimit(): ?int
     {
         $limit = config('monetization.free.daily_analyses');
@@ -143,13 +151,72 @@ class SubscriptionGate
         return 20;
     }
 
-    /** CVs created today, including ones deleted since (`cv_creations`). */
+    /** CVs created today, including ones deleted since (`cv_creations`), excluding refunded ones. */
     public function cvGenerationsUsedToday(User $user): int
     {
         return DB::table('cv_creations')
             ->where('user_id', $user->id)
             ->where('created_at', '>=', now()->startOfDay())
+            ->whereNull('refunded_at')
             ->count();
+    }
+
+    /** Content edit regenerations used today, excluding refunded ones. */
+    public function cvEditRegenerationsUsedToday(User $user): int
+    {
+        return DB::table('cv_edit_regenerations')
+            ->where('user_id', $user->id)
+            ->where('created_at', '>=', now()->startOfDay())
+            ->whereNull('refunded_at')
+            ->count();
+    }
+
+    public function recordCvCreation(User $user, GeneratedCv $cv): void
+    {
+        DB::table('cv_creations')->insert([
+            'user_id' => $user->id,
+            'generated_cv_id' => $cv->id,
+            'created_at' => now(),
+        ]);
+    }
+
+    public function recordEditRegeneration(User $user, GeneratedCv $cv): void
+    {
+        DB::table('cv_edit_regenerations')->insert([
+            'user_id' => $user->id,
+            'generated_cv_id' => $cv->id,
+            'created_at' => now(),
+        ]);
+    }
+
+    /**
+     * Refunds the latest un-refunded quota row from today for the given CV.
+     * Idempotent across repeat calls once the row is marked refunded.
+     */
+    public function refundQuotaForCv(GeneratedCv $cv, bool $isEditRegeneration = false): bool
+    {
+        if ($cv->user_id === null) {
+            return false;
+        }
+
+        $table = $isEditRegeneration ? 'cv_edit_regenerations' : 'cv_creations';
+
+        $rowId = DB::table($table)
+            ->where('user_id', $cv->user_id)
+            ->where('generated_cv_id', $cv->id)
+            ->where('created_at', '>=', now()->startOfDay())
+            ->whereNull('refunded_at')
+            ->orderByDesc('id')
+            ->value('id');
+
+        if ($rowId === null) {
+            return false;
+        }
+
+        return DB::table($table)
+            ->where('id', $rowId)
+            ->whereNull('refunded_at')
+            ->update(['refunded_at' => now()]) > 0;
     }
 
     public function analysesUsedToday(User $user): int
@@ -255,51 +322,63 @@ class SubscriptionGate
 
     public function assertCanGenerateCv(?User $user): void
     {
-        if ($this->hasFullAccess($user)) {
-            return;
-        }
-
-        $limit = $this->dailyCvLimit();
-        if ($user === null || $limit === null) {
-            return;
-        }
-
-        $used = $this->cvGenerationsUsedToday($user);
-        if ($used < $limit) {
-            return;
-        }
-
-        throw new SubscriptionRequiredException(
+        $this->assertDailyFreeQuota(
+            user: $user,
+            limit: $this->dailyCvLimit(),
+            usedToday: fn (User $u): int => $this->cvGenerationsUsedToday($u),
             feature: 'daily_cv_quota',
             messageKey: 'serverPaywallDailyCvLimit',
-            params: ['limit' => $limit],
-            meta: [
-                'limit' => $limit,
-                'used' => $used,
-                'resets_at' => now()->addDay()->startOfDay()->toISOString(),
-            ],
+        );
+    }
+
+    public function assertCanRegenerateCv(?User $user): void
+    {
+        $this->assertDailyFreeQuota(
+            user: $user,
+            limit: $this->dailyCvEditLimit(),
+            usedToday: fn (User $u): int => $this->cvEditRegenerationsUsedToday($u),
+            feature: 'daily_cv_edit_quota',
+            messageKey: 'serverPaywallDailyCvEditLimit',
         );
     }
 
     public function assertCanAnalyze(?User $user): void
     {
+        $this->assertDailyFreeQuota(
+            user: $user,
+            limit: $this->dailyAnalysisLimit(),
+            usedToday: fn (User $u): int => $this->analysesUsedToday($u),
+            feature: 'daily_analysis_quota',
+            messageKey: 'serverPaywallDailyAnalysisLimit',
+        );
+    }
+
+    /**
+     * @param  callable(User): int  $usedToday
+     */
+    private function assertDailyFreeQuota(
+        ?User $user,
+        ?int $limit,
+        callable $usedToday,
+        string $feature,
+        string $messageKey,
+    ): void {
         if ($this->hasFullAccess($user)) {
             return;
         }
 
-        $limit = $this->dailyAnalysisLimit();
         if ($user === null || $limit === null) {
             return;
         }
 
-        $used = $this->analysesUsedToday($user);
+        $used = $usedToday($user);
         if ($used < $limit) {
             return;
         }
 
         throw new SubscriptionRequiredException(
-            feature: 'daily_analysis_quota',
-            messageKey: 'serverPaywallDailyAnalysisLimit',
+            feature: $feature,
+            messageKey: $messageKey,
             params: ['limit' => $limit],
             meta: [
                 'limit' => $limit,
@@ -421,6 +500,10 @@ class SubscriptionGate
             'cv' => [
                 'limit' => $full ? null : $this->dailyCvLimit(),
                 'used' => $user !== null && ! $full ? $this->cvGenerationsUsedToday($user) : 0,
+            ],
+            'cv_edit' => [
+                'limit' => $full ? null : $this->dailyCvEditLimit(),
+                'used' => $user !== null && ! $full ? $this->cvEditRegenerationsUsedToday($user) : 0,
             ],
             'analysis' => [
                 'limit' => $full ? null : $this->dailyAnalysisLimit(),

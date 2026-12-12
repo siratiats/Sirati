@@ -11,6 +11,8 @@ use App\Jobs\GenerateCvAdviceJob;
 use App\Models\CvAnalysis;
 use App\Models\User;
 use App\Services\Ai\CachedCvAiProvider;
+use App\Services\Ats\EnhancementGapsBuilder;
+use App\Services\Ats\ScoreInput;
 use App\Services\AtsScoringService;
 use App\Services\CvTextExtractor;
 use App\Services\ErrorReporter;
@@ -124,6 +126,15 @@ class CvAnalysisController extends Controller
         return new CvAnalysisResource($analysis);
     }
 
+    public function enhancementGapsApi(Request $request, CvAnalysis $analysis, EnhancementGapsBuilder $builder)
+    {
+        $this->authorizeApiAccess($request, $analysis);
+
+        return response()->json([
+            'data' => $builder->build($analysis),
+        ]);
+    }
+
     private function createAnalysis(
         StoreCvAnalysisRequest $request,
         CvTextExtractor $extractor,
@@ -170,7 +181,11 @@ class CvAnalysisController extends Controller
         }
 
         $jobDescription = $validated['job_description'] ?? null;
-        $score = $scorer->score($extracted['text'], $validated['target_job_title'], null, $jobDescription);
+        $score = $scorer->scoreInput(new ScoreInput(
+            resumeText: $extracted['text'],
+            targetJobTitle: $validated['target_job_title'],
+            jobDescription: $jobDescription,
+        ));
         $aiStatus = AiStatus::NotConfigured;
         $aiFeedback = null;
         $aiError = null;
@@ -210,6 +225,7 @@ class CvAnalysisController extends Controller
             'resume_text' => $extracted['text'],
             'score_total' => $score['total'],
             'grade' => $score['grade'],
+            'scorer_version' => $score['scorer_version'] ?? AtsScoringService::SCORER_VERSION,
             'job_match' => $score['job_match'],
             'keyword_source' => $score['keyword_source'],
             'category' => $score['category'] ?? 'general',

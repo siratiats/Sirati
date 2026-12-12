@@ -104,7 +104,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/cv-analyses', [CvAnalysisController::class, 'storeApi'])
             ->middleware('throttle:ai-heavy');
         Route::get('/cv-analyses/{analysis}', [CvAnalysisController::class, 'showApi']);
+        Route::get('/cv-analyses/{analysis}/enhancement-gaps', [CvAnalysisController::class, 'enhancementGapsApi']);
         Route::post('/cv-analyses/{analysis}/generated-cv', [GeneratedCvController::class, 'storeFromAnalysisApi'])
+            ->middleware('throttle:ai-heavy');
+        Route::get('/analyses/{analysis}/enhancement-gaps', [CvAnalysisController::class, 'enhancementGapsApi']);
+        Route::post('/analyses/{analysis}/generate-cv', [GeneratedCvController::class, 'storeFromAnalysisApi'])
             ->middleware('throttle:ai-heavy');
 
         Route::middleware('throttle:ai-heavy')->group(function () {
@@ -128,6 +132,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/generated-cvs/{generatedCv}/template-switch', [GeneratedCvController::class, 'previewTemplateSwitch']);
         Route::get('/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'showApi']);
         Route::match(['put', 'patch'], '/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'updateApi'])
+            ->middleware('throttle:ai-heavy');
+        Route::post('/generated-cvs/{generatedCv}/cancel', [GeneratedCvController::class, 'cancelApi']);
+        Route::post('/generated-cvs/{generatedCv}/retry', [GeneratedCvController::class, 'retryApi'])
             ->middleware('throttle:ai-heavy');
         Route::delete('/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'destroyApi']);
         Route::post('/generated-cvs/{generatedCv}/duplicate', [GeneratedCvController::class, 'duplicateApi']);

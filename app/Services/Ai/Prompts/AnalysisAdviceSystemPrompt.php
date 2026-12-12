@@ -2,7 +2,10 @@
 
 namespace App\Services\Ai\Prompts;
 
+use App\Exceptions\AiTruncationException;
+use App\Services\Ai\AiProviderFallback;
 use App\Services\AtsScoringService;
+use Illuminate\Support\Facades\Log;
 use Yethee\Tiktoken\EncoderProvider;
 
 /**
@@ -34,7 +37,33 @@ final class AnalysisAdviceSystemPrompt
      * explanations, few-shots, register guidance, or runtime-rendered scorer
      * metadata layout).
      */
-    public const VERSION = '1';
+    public const VERSION = '2';
+
+    public const MAX_EXECUTIVE_SUMMARY_WORDS = 45;
+
+    public const MAX_TOP_PRIORITIES = 4;
+
+    public const MAX_TOP_PRIORITY_WORDS = 18;
+
+    public const MAX_REWRITTEN_SUMMARY_WORDS = 55;
+
+    public const MAX_KEYWORD_RECOMMENDATIONS = 6;
+
+    public const MAX_BULLET_IMPROVEMENTS = 4;
+
+    public const MAX_BULLET_AFTER_WORDS = 22;
+
+    public const MAX_BULLET_REASON_WORDS = 14;
+
+    public const MAX_WARNINGS = 3;
+
+    public const MAX_WARNING_WORDS = 16;
+
+    public const CONCISE_RETRY_MAX_PRIORITIES = 3;
+
+    public const CONCISE_RETRY_MAX_BULLET_IMPROVEMENTS = 2;
+
+    public const CONCISE_RETRY_MAX_ITEM_WORDS = 12;
 
     /**
      * Existing role instruction — keep VERBATIM; do not paraphrase.
@@ -181,6 +210,7 @@ final class AnalysisAdviceSystemPrompt
     {
         return implode("\n\n", [
             $this->roleSection(),
+            $this->outputBudgetSection(),
             $this->rubricSection(),
             $this->keywordBanksSection(),
             $this->fewShotSection(),
@@ -212,9 +242,92 @@ Deterministic ATS score JSON:
 ".json_encode($score, JSON_UNESCAPED_UNICODE)."
 
 CV text:
-".mb_substr($resumeText, 0, 7000)."
+".mb_substr($resumeText, 0, 7000).'
 
-Return JSON with keys: executive_summary string, top_priorities array of strings, rewritten_summary string|null, keyword_recommendations array of strings, bullet_improvements array of objects {before:string|null, after:string, reason:string}, warnings array of strings.";
+Return JSON with keys:
+- executive_summary (string): concise 2-3 sentences (<= '.self::MAX_EXECUTIVE_SUMMARY_WORDS.' words).
+- top_priorities (array of strings): max '.self::MAX_TOP_PRIORITIES.' high-impact items (<= '.self::MAX_TOP_PRIORITY_WORDS.' words each).
+- rewritten_summary (string|null): concise 2-3 sentences (<= '.self::MAX_REWRITTEN_SUMMARY_WORDS.' words) or null.
+- keyword_recommendations (array of strings): max '.self::MAX_KEYWORD_RECOMMENDATIONS.' items.
+- bullet_improvements (array of objects {before:string|null, after:string, reason:string}): max '.self::MAX_BULLET_IMPROVEMENTS.' high-impact items; concise before, after (<= '.self::MAX_BULLET_AFTER_WORDS.' words), reason (<= '.self::MAX_BULLET_REASON_WORDS.' words).
+- warnings (array of strings): max '.self::MAX_WARNINGS.' items (<= '.self::MAX_WARNING_WORDS.' words each; [] when none).';
+    }
+
+    /**
+     * Append an explicit ultra-concise cap for a single automatic retry after
+     * an AiTruncationException.
+     */
+    public static function conciseRetryUserMessage(string $userMessage): string
+    {
+        return $userMessage."\n\nIMPORTANT — ULTRA-CONCISE RETRY (previous output exceeded token limit): "
+            .'Return strictly valid JSON with at most '
+            .self::CONCISE_RETRY_MAX_PRIORITIES.' top_priorities, at most '
+            .self::CONCISE_RETRY_MAX_BULLET_IMPROVEMENTS.' bullet_improvements, at most '
+            .self::MAX_KEYWORD_RECOMMENDATIONS.' keyword_recommendations, at most '
+            .self::MAX_WARNINGS.' warnings, and <= '
+            .self::CONCISE_RETRY_MAX_ITEM_WORDS.' words per item. Keep executive_summary and rewritten_summary to 1-2 short sentences (<= 30 words).';
+    }
+
+    /**
+     * Execute an analysis_advice provider call with one ultra-concise retry on
+     * AiTruncationException, falling back to the secondary provider only if the
+     * concise retry also truncates (guarded against cross-provider recursion).
+     *
+     * @param  callable(string): array<string, mixed>  $requestWithUserPrompt
+     * @param  (callable(): array<string, mixed>)|null  $fallback
+     * @return array<string, mixed>
+     */
+    public static function attemptWithTruncationRecovery(
+        string $provider,
+        string $model,
+        string $userPrompt,
+        callable $requestWithUserPrompt,
+        ?callable $fallback,
+        string $fallbackWarning,
+    ): array {
+        $runWithConciseRetry = static function () use ($provider, $model, $userPrompt, $requestWithUserPrompt): array {
+            try {
+                return $requestWithUserPrompt($userPrompt);
+            } catch (AiTruncationException) {
+                Log::warning('ai.analysis_advice.truncation_retry', [
+                    'provider' => $provider,
+                    'model' => $model,
+                ]);
+
+                return $requestWithUserPrompt(self::conciseRetryUserMessage($userPrompt));
+            }
+        };
+
+        $fallbackInvoked = false;
+        $trackedFallback = $fallback !== null
+            ? static function () use ($fallback, &$fallbackInvoked): array {
+                $fallbackInvoked = true;
+
+                return $fallback();
+            }
+            : null;
+
+        try {
+            return AiProviderFallback::attempt(
+                $runWithConciseRetry,
+                $trackedFallback,
+                $fallbackWarning,
+            );
+        } catch (AiTruncationException $exception) {
+            if ($fallback === null || $fallbackInvoked || AiProviderFallback::isInFallback()) {
+                throw $exception;
+            }
+
+            return AiProviderFallback::runAsFallback(static function () use ($fallback, $fallbackWarning, $provider, $model): array {
+                Log::warning($fallbackWarning, [
+                    'provider' => $provider,
+                    'model' => $model,
+                    'reason' => 'truncated_after_concise_retry',
+                ]);
+
+                return $fallback();
+            });
+        }
     }
 
     /**
@@ -232,6 +345,20 @@ Return JSON with keys: executive_summary string, top_priorities array of strings
     private function roleSection(): string
     {
         return self::ROLE_INSTRUCTION;
+    }
+
+    private function outputBudgetSection(): string
+    {
+        return implode("\n", [
+            '## Strict output token budget',
+            'Keep every JSON field concise and high-signal; never write verbose filler or long paragraphs:',
+            '- executive_summary: concise 2-3 sentences (<= '.self::MAX_EXECUTIVE_SUMMARY_WORDS.' words).',
+            '- top_priorities: max '.self::MAX_TOP_PRIORITIES.' high-impact items (<= '.self::MAX_TOP_PRIORITY_WORDS.' words each).',
+            '- rewritten_summary: concise 2-3 sentences (<= '.self::MAX_REWRITTEN_SUMMARY_WORDS.' words) or null.',
+            '- keyword_recommendations: max '.self::MAX_KEYWORD_RECOMMENDATIONS.' items.',
+            '- bullet_improvements: max '.self::MAX_BULLET_IMPROVEMENTS.' high-impact items with concise before, after (<= '.self::MAX_BULLET_AFTER_WORDS.' words), and reason (<= '.self::MAX_BULLET_REASON_WORDS.' words).',
+            '- warnings: max '.self::MAX_WARNINGS.' items (<= '.self::MAX_WARNING_WORDS.' words each; [] when none).',
+        ]);
     }
 
     private function rubricSection(): string

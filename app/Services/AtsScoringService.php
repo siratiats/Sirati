@@ -3,9 +3,12 @@
 namespace App\Services;
 
 use App\Cv\CvDocument;
+use App\Services\Ats\ScoreInput;
 
 class AtsScoringService
 {
+    public const SCORER_VERSION = '2.2';
+
     /**
      * Shared criteria metadata (max scores + Arabic labels).
      * Used by scoring and by AI prompt builders — do not duplicate elsewhere.
@@ -133,6 +136,7 @@ class AtsScoringService
         'trained', 'supervised', 'directed', 'designed', 'automated', 'saved', 'negotiated', 'delivered', 'administered', 'resolved', 'instructed', 'coordinated', 'monitored',
         'قدت', 'أدرت', 'طورت', 'أنشأت', 'رفعت', 'خفضت', 'حسنت', 'أطلقت', 'نفذت', 'حللت',
         'دربت', 'أشرفت', 'وجهت', 'صممت', 'أتمتت', 'وفرت', 'فاوضت', 'سلمت', 'أعددت', 'نسقت', 'راقبت', 'حققت', 'ساعدت', 'نظمت',
+        'تطوير', 'إدارة', 'تصميم', 'قيادة', 'تحليل', 'تنفيذ', 'بناء', 'تحسين', 'تأسيس', 'إطلاق', 'تدريب', 'تنظيم', 'تنسيق', 'إشراف', 'أتمتة', 'توفير', 'رفع', 'خفض', 'تقديم',
     ];
 
     /**
@@ -198,20 +202,28 @@ class AtsScoringService
      */
     public function scoreDocument(CvDocument $document, ?string $categoryHint = null, ?string $jobDescription = null): array
     {
-        $resolved = $document->resolve();
-        $jobTitle = $resolved->headline !== '' ? $resolved->headline : $resolved->fullName;
-        $header = array_filter([
-            $resolved->fullName,
-            $resolved->headline,
-            implode(' | ', array_filter([$resolved->email, $resolved->phone, $resolved->linkedin, $resolved->location])),
-        ]);
-        $text = implode("\n\n", array_merge($header, [$resolved->toMarkdown()]));
-
-        return $this->score($text, $jobTitle, $categoryHint, $jobDescription);
+        return $this->scoreInput(
+            ScoreInput::fromCvDocument($document, $categoryHint, $jobDescription),
+        );
     }
 
     public function score(string $resumeText, string $jobTitle, ?string $categoryHint = null, ?string $jobDescription = null): array
     {
+        return $this->scoreInput(new ScoreInput(
+            resumeText: $resumeText,
+            targetJobTitle: $jobTitle,
+            categoryHint: $categoryHint,
+            jobDescription: $jobDescription,
+        ));
+    }
+
+    public function scoreInput(ScoreInput $input): array
+    {
+        $resumeText = $input->resumeText;
+        $jobTitle = $input->targetJobTitle;
+        $categoryHint = $input->categoryHint;
+        $jobDescription = $input->jobDescription;
+
         $text = mb_strtolower($resumeText);
         $lines = array_values(array_filter(preg_split('/\R/u', $resumeText) ?: [], fn ($line) => trim($line) !== ''));
         $category = $this->jobCategory($jobTitle, $categoryHint);
@@ -238,6 +250,8 @@ class AtsScoringService
             $sections,
             $quantifiedCount,
             $lines,
+            $extractedSections,
+            $keywordSource,
         );
 
         $scoresByKey = [
@@ -272,6 +286,7 @@ class AtsScoringService
         return [
             'total' => $total,
             'grade' => $grade,
+            'scorer_version' => $input->scorerVersion,
             'job_match' => $jobMatch,
             'category' => $category,
             'category_label' => self::categoryLabel($category),
@@ -310,25 +325,25 @@ class AtsScoringService
         $title = mb_strtolower($jobTitle).' '.$normalizedTitle;
 
         return match (true) {
-            (bool) preg_match('/ecommerce|e-commerce|متجر|تجارة/u', $title) => 'ecommerce',
+            (bool) preg_match('/ecommerce|e-commerce|متجر|تجار[ةه]/u', $title) => 'ecommerce',
             (bool) preg_match('/market|brand|content|social|seo|ppc|advertis|تسويق/u', $title) => 'marketing',
             // Pharmacy before healthcare ("medical representative"); software before engineering
             // ("solutions architect"); engineering before healthcare ("biomedical engineer").
-            (bool) preg_match('/pharma|drug|regulatory affairs|medical rep|صيدل|دواء|دوائي|أدوية|ادويه|دعاية طبية|شؤون تنظيمية/u', $title) => 'pharmacy',
-            (bool) preg_match('/software|developer|programmer|frontend|backend|fullstack|laravel|flutter|devops|solutions? architect|cloud|network|cyber|qa engineer|qa automation|test automation|helpdesk|help desk|technical support|\bit\s+(?:manager|support|specialist|technician|director|officer)|information technology|database|\bdba\b|systems? administrator|sysadmin|ui\/ux|\bux\b|ui designer|\berp\b|\bsap\b|odoo|برمجة|مبرمج|مطور|مهندس\s+برمجيات|حلول تقنية|سحاب|شبكات|سيبراني|ضمان جودة|دعم فني|قواعد بيانات|تجربة مستخدم|تقنية المعلومات|مسؤول أنظمة|استشاري أنظمة/u', $title) => 'software',
-            (bool) preg_match('/civil|structural|mechanical|electrical|chemical|industrial engineer|petroleum|biomedical|\bmep\b|hvac|architect|site engineer|project engineer|\bhse\b|safety engineer|qa\/qc|مدني|إنشائي|انشائي|ميكانيك|كهرب|كيميائي|بترول|معماري|مهندس\s+(?:موقع|سلامة|ضبط|مشاريع|أجهزة|تكييف|صناعي)/u', $title) => 'engineering',
-            (bool) preg_match('/doctor|physician|practitioner|nurs|medical|clinic|hospital(?!ity)|dentist|dental|radiolog|therap|dietitian|nutrition|infection|laborator|paramedic|patient|health(?!\s*(?:and|&)\s*safety)|ممرض|تمريض|(?<!\p{L})(?:ال)?طبي|مستشفى|أسنان|اسنان|أشعة|اشعه|علاج|تغذية|عدوى|مختبر|صحي|إسعاف|اسعاف|مسعف/u', $title) => 'healthcare',
-            (bool) preg_match('/\blawyer\b|legal|counsel|\bgrc\b|compliance|contracts?\s*(?:&|and)?\s*tenders?|محام|قانون|حوكمة|حوكمه|امتثال|عقود ومناقصات/u', $title) => 'legal',
-            (bool) preg_match('/procurement|supply chain|logistics|warehouse|customs clearance|مشتريات|سلاسل إمداد|سلاسل امداد|لوجست|مستودعات|مخلّص جمركي|مخلص جمركي/u', $title) => 'supply_chain',
-            (bool) preg_match('/hospitality|hotel|events?\s*(?:&|and)?\s*conferences?|tourism|travel|\bchef\b|ضيافة|ضيافه|فندق|فعاليات|مؤتمرات|سياحة|سياحه|سفر|شيف/u', $title) => 'hospitality',
-            (bool) preg_match('/secretary|administrative assistant|government relations|\bgro\b|customer service|call center|data entry|سكرتير|مساعد إداري|مساعد اداري|علاقات حكومية|علاقات حكوميه|خدمة عملاء|خدمه عملاء|مركز اتصال|مدخل بيانات|إدخال بيانات|ادخال بيانات/u', $title) => 'administration',
-            (bool) preg_match('/teacher|trainer|lecturer|instructional designer|translator|معلم|مدرب|محاضر|مصمم تعليمي|مترجم/u', $title) => 'education',
-            (bool) preg_match('/graphic designer|motion graphics|video editor|photographer|videographer|copywriter|جرافيك|موشن جرافيك|مونتير|مصور|محتوى إعلاني|محتوى اعلاني/u', $title) => 'creative',
-            (bool) preg_match('/data|analyst|analytics|machine learning|\bml\b|\bai\b|artificial intelligence|تحليل|بيانات|(?<!\p{L})محلل|ذكاء اصطناعي|ذكاء أعمال|تعلم آلي/u', $title) => 'data',
-            (bool) preg_match('/manager|director|head|lead|رئيس|مدير|إدارة/u', $title) => 'management',
+            (bool) preg_match('/pharma|drug|regulatory affairs|medical rep|صيدي?ل|دواء|دوائي|أدوية|ادويه|دعاي[ةه]\s*طبي[ةه]|ش[ؤو]ون\s*تنظيمي[ةه]/u', $title) => 'pharmacy',
+            (bool) preg_match('/software|developer|programmer|frontend|backend|fullstack|laravel|flutter|devops|solutions? architect|cloud|network|cyber|qa engineer|qa automation|test automation|helpdesk|help desk|technical support|\bit\s+(?:manager|support|specialist|technician|director|officer)|information technology|database|\bdba\b|systems? administrator|sysadmin|ui\/ux|\bux\b|ui designer|\berp\b|\bsap\b|odoo|برمج[ةه]|مبرمج|مطور|مهندس\s+برمجيات|حلول\s+تقني[ةه]|سحاب|شبكات|سيبراني|ضمان\s+جود[ةه]|دعم\s+فني|قواعد\s+بيانات|تجرب[ةه]\s+مستخدم|تقني[ةه]\s+المعلومات|مس[ؤو]ول\s+[أا]نظم[ةه]|استشاري\s+[أا]نظم[ةه]/u', $title) => 'software',
+            (bool) preg_match('/civil|structural|mechanical|electrical|chemical|industrial engineer|petroleum|biomedical|\bmep\b|hvac|architect|site engineer|project engineer|\bhse\b|safety engineer|qa\/qc|مدني|إنشائي|انشائي|ميكانيك|كهرب|كيميائي|بترول|معماري|مهندس\s+(?:موقع|سلام[ةه]|ضبط|مشاريع|[أا]جهز[ةه]|تكييف|صناعي)/u', $title) => 'engineering',
+            (bool) preg_match('/doctor|physician|practitioner|nurs|medical|clinic|hospital(?!ity)|dentist|dental|radiolog|therap|dietitian|nutrition|infection|laborator|paramedic|patient|health(?!\s*(?:and|&)\s*safety)|ممرض|تمريض|(?<!\p{L})(?:ال)?طبي|مستشفى|أسنان|اسنان|أشعة|اشعه|علاج|تغذي[ةه]|عدوى|مختبر|صحي|إسعاف|اسعاف|مسعف/u', $title) => 'healthcare',
+            (bool) preg_match('/\blawyer\b|legal|counsel|\bgrc\b|compliance|contracts?\s*(?:&|and)?\s*tenders?|محام[يى]?|قانون|حوكم[ةه]|امتثال|عقود\s+ومناقصات/u', $title) => 'legal',
+            (bool) preg_match('/procurement|supply chain|logistics|warehouse|customs clearance|مشتريات|سلاسل\s+[إا]مداد|لوجست|مستودعات|مخلّص\s+جمركي|مخلص\s+جمركي/u', $title) => 'supply_chain',
+            (bool) preg_match('/hospitality|hotel|events?\s*(?:&|and)?\s*conferences?|tourism|travel|\bchef\b|ضياف[ةه]|فندق|فعاليات|م[ؤو]تمرات|سياح[ةه]|سفر|شيف/u', $title) => 'hospitality',
+            (bool) preg_match('/secretary|administrative assistant|government relations|\bgro\b|customer service|call center|data entry|سكرتير|مساعد\s+[إا]داري|علاقات\s+حكومي[ةه]|خدم[ةه]\s+عملاء|مركز\s+اتصال|مدخل\s+بيانات|[إا]دخال\s+بيانات/u', $title) => 'administration',
+            (bool) preg_match('/teacher|trainer|lecturer|instructional designer|translator|معلم|مدرب|محاضر|مصمم\s+تعليمي|مترجم/u', $title) => 'education',
+            (bool) preg_match('/graphic designer|motion graphics|video editor|photographer|videographer|copywriter|جرافيك|موشن\s+جرافيك|مونتير|مصور|محتوى\s+[إا]علاني/u', $title) => 'creative',
+            (bool) preg_match('/data|analyst|analytics|machine learning|\bml\b|\bai\b|artificial intelligence|تحليل|بيانات|(?<!\p{L})محلل|ذكاء\s+اصطناعي|ذكاء\s+[أا]عمال|تعلم\s+[آا]لي/u', $title) => 'data',
             (bool) preg_match('/finance|financial|accountant|محاسب|مالي/u', $title) => 'finance',
-            (bool) preg_match('/hr|human resources|talent|recruiter|بشرية|موارد/u', $title) => 'hr',
+            (bool) preg_match('/\bhr\b|human resources|talent|recruiter|بشري[ةه]|موارد/u', $title) => 'hr',
             (bool) preg_match('/sales|business development|مبيعات/u', $title) => 'sales',
+            (bool) preg_match('/manager|director|head|lead|رئيس|مدير|[إا]دار[ةه]/u', $title) => 'management',
             default => 'general',
         };
     }
@@ -370,7 +385,7 @@ class AtsScoringService
         $hasBullets = false;
         foreach ($lines as $line) {
             $t = trim($line);
-            if (preg_match('/^[\-\•\*\–\—\d+\.]\s+/u', $t)) {
+            if (preg_match('/^(?:[\-\•\*\–\—]|\d+[.)])\s+/u', $t)) {
                 $hasBullets = true;
                 break;
             }
@@ -398,17 +413,21 @@ class AtsScoringService
         array $sections = [],
         int $quantifiedCount = 0,
         array $lines = [],
+        array $extractedSections = [],
+        string $keywordSource = 'category',
     ): array {
         $normalizedText = self::normalizeArabic($resumeText);
-        $hasArabic = (bool) preg_match('/\p{Arabic}/u', $resumeText);
-        $hasLatin = (bool) preg_match('/[a-z]/i', $resumeText);
 
-        // For 'general', filter keywords by language so English CVs are not scored against Arabic tokens denominator
+        // For 'general' category keywords, filter by dominant body script so predominantly English CVs
+        // (even with an Arabic target job title or name) are not penalized by Arabic tokens,
+        // and predominantly Arabic CVs (even with Latin emails/URLs) are not penalized by English tokens.
+        // Never filter user-supplied job description terms.
         $effectiveKeywords = $keywords;
-        if ($category === 'general') {
-            if ($hasLatin && ! $hasArabic) {
+        if ($category === 'general' && $keywordSource === 'category') {
+            $script = $this->dominantScript($resumeText, $jobTitle);
+            if ($script === 'latin') {
                 $effectiveKeywords = array_values(array_filter($keywords, fn ($kw) => ! preg_match('/\p{Arabic}/u', $kw)));
-            } elseif ($hasArabic && ! $hasLatin) {
+            } elseif ($script === 'arabic') {
                 $effectiveKeywords = array_values(array_filter($keywords, fn ($kw) => (bool) preg_match('/\p{Arabic}/u', $kw)));
             }
         }
@@ -424,10 +443,12 @@ class AtsScoringService
         $missing = array_values(array_diff($effectiveKeywords, $found));
 
         $ratio = count($effectiveKeywords) > 0 ? (count($found) / count($effectiveKeywords)) : 0;
-        // Preserve the raw coverage BEFORE any bonuses are added, so the caller can report
-        // a clean "you matched X% of terms" number as job_match (SIRATI-91).
+        // Preserve the raw coverage BEFORE any bonuses or curve are applied, so the caller can
+        // report a clean "you matched X% of terms" number as job_match (SIRATI-91).
         $rawCoverage = $ratio;
-        $score = (int) round($ratio * 18);
+        // Smooth concave/diminishing-returns curve on ratio for the base 18 keyword points.
+        $concaveRatio = $ratio > 0 ? (1 - exp(-2.2 * $ratio)) / (1 - exp(-2.2)) : 0.0;
+        $score = (int) round(18 * $concaveRatio);
 
         $titleWords = preg_split('/\s+/u', mb_strtolower($jobTitle)) ?: [];
         $titleMatch = collect($titleWords)->contains(fn ($word) => mb_strlen($word) > 3 && str_contains($text, $word));
@@ -450,16 +471,44 @@ class AtsScoringService
         $foundCount = count($found);
         $density = $totalWords > 0 ? ($foundCount / $totalWords) : 0;
 
-        // Anti-stuffing & ungrounded keywords guard (SIRATI-87):
-        // 1. If candidate has ZERO quantified achievements in experience:
-        if ($quantifiedCount === 0) {
-            // Unproven keywords without measurable metrics cannot earn top marks (max 8)
-            $score = min(8, (int) round($score * 0.45));
+        // Anti-stuffing & keyword placement guard (SIRATI-87, v2.1):
+        // Decoupled from quantifiedCount === 0 so missing metrics are penalized once in
+        // experienceScore() rather than double-penalizing keywords.
+        $hasValidExperience = (bool) ($sections['experience'] ?? false);
+        $inExperience = 0;
 
-            // 2. High keyword density with absent achievements (blatant stuffing):
-            if ($density > 0.055 || ($totalWords < 130 && $foundCount >= 7) || count($lines) <= 5) {
-                $score = min(4, $score);
+        if ($hasValidExperience) {
+            $expContent = trim((string) ($extractedSections['experience']['content'] ?? ''));
+            if ($expContent !== '') {
+                $expLower = mb_strtolower($expContent);
+                $expNormalized = self::normalizeArabic($expContent);
+
+                foreach ($found as $kw) {
+                    if ($this->matchKeyword($expContent, $expLower, $expNormalized, $kw)) {
+                        $inExperience++;
+                    }
+                }
             }
+        }
+
+        // 1. Placement check: if a valid experience section exists and >= 4 keywords were found
+        //    globally, but ZERO of them appear in experience (skills/summary-only dump), cap score.
+        if ($hasValidExperience && $foundCount >= 4 && $inExperience === 0) {
+            $score = min(12, $score);
+        }
+
+        // 2. Blatant density / stub stuffing check:
+        //    - Ultra-short stub (<= 5 lines),
+        //    - Extreme keyword density (> 0.14 distinct matched keywords per word), or
+        //    - Compact keyword-heavy text (< 120 words, >= 7 keywords) lacking grounded experience
+        //      or carrying a stuffed summary.
+        $summaryContent = trim((string) ($extractedSections['summary']['content'] ?? ''));
+        $isUngroundedCompactStuffing = $totalWords < 120
+            && $foundCount >= 7
+            && (! $hasValidExperience || $inExperience === 0 || $this->isStuffedSummary($summaryContent));
+
+        if ($density > 0.14 || $isUngroundedCompactStuffing || count($lines) <= 5) {
+            $score = min(6, $score);
         }
 
         return [min(30, max(0, $score)), $found, $missing, $rawCoverage];
@@ -660,7 +709,7 @@ class AtsScoringService
             default => null,
         };
 
-        if ($stemPattern !== null && preg_match('/(?:\b|^)'.$stemPattern.'(?:\b|$)/iu', $rawText)) {
+        if ($stemPattern !== null && preg_match('/(?:\b|^)(?:'.$stemPattern.')(?:\b|$)/iu', $rawText)) {
             return true;
         }
 
@@ -728,12 +777,7 @@ class AtsScoringService
 
         // Check if summary is substantive and not a run-on keyword dump
         if (isset($extractedSections['summary']) && mb_strlen($summaryContent) >= 15) {
-            preg_match_all('/\b(and|و)\b/iu', $summaryContent, $conjMatches);
-            $conjunctionCount = count($conjMatches[0] ?? []);
-            $sentenceCount = max(1, count(preg_split('/[.!?؛\n]+/u', $summaryContent) ?: []));
-            $wordCount = max(1, count(preg_split('/\s+/u', $summaryContent) ?: []));
-
-            if (! ($conjunctionCount >= 4 && ($conjunctionCount / $sentenceCount >= 3 || ($conjunctionCount / $wordCount) > 0.12))) {
+            if (! $this->isStuffedSummary($summaryContent)) {
                 $sections['summary'] = true;
                 $score += 2;
             }
@@ -753,8 +797,19 @@ class AtsScoringService
 
         // Logical ordering: experience before education
         $normalizedResume = self::normalizeArabic($resumeText);
-        $expPos = mb_strpos($text, 'experience') !== false ? mb_strpos($text, 'experience') : (mb_strpos($normalizedResume, 'خبر') ?: false);
-        $eduPos = mb_strpos($text, 'education') !== false ? mb_strpos($text, 'education') : (mb_strpos($normalizedResume, 'م[ؤو]هل') ?: (mb_strpos($normalizedResume, 'تعليم') ?: false));
+        $expCandidates = array_filter([
+            mb_strpos($text, 'experience'),
+            mb_strpos($normalizedResume, 'خبر'),
+        ], static fn (int|false $pos): bool => $pos !== false);
+        $expPos = $expCandidates !== [] ? min($expCandidates) : false;
+
+        $eduCandidates = array_filter([
+            mb_strpos($text, 'education'),
+            mb_strpos($normalizedResume, 'مؤهل'),
+            mb_strpos($normalizedResume, 'موهل'),
+            mb_strpos($normalizedResume, 'تعليم'),
+        ], static fn (int|false $pos): bool => $pos !== false);
+        $eduPos = $eduCandidates !== [] ? min($eduCandidates) : false;
 
         if (isset($sections['experience']) && isset($sections['education']) && $expPos !== false && $eduPos !== false && $expPos < $eduPos) {
             $score += 2;
@@ -944,12 +999,8 @@ class AtsScoringService
             return 1;
         }
 
-        // Check for keyword-stuffed run-on sentences in summary (SIRATI-87)
-        preg_match_all('/\b(and|و)\b/iu', $summaryContent, $conjMatches);
-        $conjunctionCount = count($conjMatches[0] ?? []);
-        $sentenceCount = max(1, count(preg_split('/[.!?؛\n]+/u', $summaryContent) ?: []));
-
-        if ($conjunctionCount >= 4 && ($conjunctionCount / $sentenceCount >= 3 || ($conjunctionCount / $wordCount) > 0.12)) {
+        // Check for keyword-stuffed run-on sentences or bare keyword lists in summary (SIRATI-87)
+        if ($this->isStuffedSummary($summaryContent)) {
             return 1; // Stuffed keyword list masquerading as a summary
         }
 
@@ -1064,6 +1115,108 @@ class AtsScoringService
         return array_key_last(self::GRADE_THRESHOLDS);
     }
 
+    /**
+     * Detect whether a summary is a stuffed keyword dump rather than natural prose (SIRATI-87).
+     *
+     * Distinguishes real multi-sentence prose (which may naturally contain 4+ conjunctions)
+     * from run-on conjunction chains ("A and B and C and D...") and bare comma-delimited keyword dumps.
+     */
+    private function isStuffedSummary(string $summaryContent): bool
+    {
+        $trimmed = trim($summaryContent);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        // 1. Conjunction chain: 3+ conjunctions separated only by 1-3 word items ("X and Y and Z and W")
+        if (preg_match('/\b(?:and|و)\b(?:\s+\S+){1,3}\s+\b(?:and|و)\b(?:\s+\S+){1,3}\s+\b(?:and|و)\b/iu', $trimmed)) {
+            return true;
+        }
+
+        // 2. Extreme conjunction density across the summary
+        $sentences = array_values(array_filter(
+            preg_split('/[.!?؛\n]+/u', $trimmed) ?: [],
+            static fn (string $s): bool => trim($s) !== '',
+        ));
+        $sentenceCount = max(1, count($sentences));
+        $words = preg_split('/\s+/u', $trimmed) ?: [];
+        $wordCount = max(1, count($words));
+
+        preg_match_all('/\b(?:and|و)\b/iu', $trimmed, $conjMatches);
+        $conjunctionCount = count($conjMatches[0] ?? []);
+
+        if ($conjunctionCount >= 5 && ($conjunctionCount / $sentenceCount >= 3.5 || ($conjunctionCount / $wordCount) >= 0.22)) {
+            return true;
+        }
+
+        // 3. Bare comma/delimiter keyword dump: 6+ short delimiter-separated fragments with no prose sentence
+        $segments = array_values(array_filter(
+            preg_split('/[,،|•]+/u', $trimmed) ?: [],
+            static fn (string $s): bool => trim($s) !== '',
+        ));
+        if (count($segments) >= 6) {
+            $segmentWordCounts = array_map(
+                static fn (string $s): int => count(preg_split('/\s+/u', trim($s)) ?: []),
+                $segments,
+            );
+            $avgSegmentWords = array_sum($segmentWordCounts) / count($segmentWordCounts);
+            $maxSegmentWords = max($segmentWordCounts);
+
+            if ($avgSegmentWords <= 2.5 && $maxSegmentWords <= 4) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Detect dominant script ('latin', 'arabic', or 'mixed') of the CV body.
+     *
+     * Excludes emails, URLs, and standalone target job title lines so a single
+     * foreign-script title or Latin email address does not distort script detection.
+     */
+    private function dominantScript(string $resumeText, string $jobTitle = ''): string
+    {
+        $titleLower = mb_strtolower(trim($jobTitle));
+        $lines = preg_split('/\R/u', $resumeText) ?: [];
+        $bodyLines = [];
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '') {
+                continue;
+            }
+            if ($titleLower !== '' && mb_strtolower($trimmed) === $titleLower) {
+                continue;
+            }
+            $bodyLines[] = $trimmed;
+        }
+
+        $body = implode("\n", $bodyLines);
+        $body = preg_replace('/https?:\/\/\S+/iu', ' ', $body) ?? $body;
+        $body = preg_replace('/(?:www\.|linkedin\.com|github\.com)\/\S+/iu', ' ', $body) ?? $body;
+        $body = preg_replace('/[\w.+-]+@[\w-]+\.\w+/u', ' ', $body) ?? $body;
+
+        $latinCount = preg_match_all('/[a-zA-Z]/u', $body) ?: 0;
+        $arabicCount = preg_match_all('/\p{Arabic}/u', $body) ?: 0;
+        $totalLetters = $latinCount + $arabicCount;
+
+        if ($totalLetters === 0) {
+            return 'mixed';
+        }
+
+        if (($latinCount / $totalLetters) >= 0.75) {
+            return 'latin';
+        }
+
+        if (($arabicCount / $totalLetters) >= 0.75) {
+            return 'arabic';
+        }
+
+        return 'mixed';
+    }
+
     private function hasEmail(string $text): bool
     {
         return (bool) preg_match('/[\w.+-]+@[\w-]+\.\w+/u', $text);
@@ -1071,6 +1224,33 @@ class AtsScoringService
 
     private function hasPhone(string $text): bool
     {
-        return (bool) preg_match('/(\+?\d[\d\s\-().]{7,}\d)/u', $text);
+        // Strip month-year, ISO, DMY, and year ranges before matching phone shapes.
+        $cleaned = preg_replace([
+            '/(?<!\d)(?:0?[1-9]|1[0-2])[.\/-](?:19|20)\d{2}\s*[-–—\/]\s*(?:0?[1-9]|1[0-2])[.\/-](?:19|20)\d{2}(?!\d)/u',
+            '/(?<!\d)(?:19|20)\d{2}[.\/-](?:0?[1-9]|1[0-2])\s*[-–—\/]\s*(?:19|20)\d{2}[.\/-](?:0?[1-9]|1[0-2])(?!\d)/u',
+            '/(?<!\d)(?:19|20)\d{2}[.\/-](?:0?[1-9]|1[0-2])[.\/-](?:0?[1-9]|[12]\d|3[01])(?!\d)/u',
+            '/(?<!\d)(?:0?[1-9]|[12]\d|3[01])[.\/-](?:0?[1-9]|1[0-2])[.\/-](?:19|20)\d{2}(?!\d)/u',
+            '/(?<!\d)(?:19|20)\d{2}\s*[-–—\/]\s*(?:19|20)\d{2}(?!\d)/u',
+        ], ' ', $text) ?? $text;
+
+        if (! preg_match_all('/(?<!\d)(\+?\d[\d\s\-().]{7,18}\d)(?!\d)/u', $cleaned, $matches)) {
+            return false;
+        }
+
+        foreach ($matches[1] as $candidate) {
+            if (preg_match('/^\s*(?:19|20)\d{2}\s*[-–—\/]\s*(?:19|20)\d{2}\s*$/u', $candidate)) {
+                continue;
+            }
+
+            $digits = preg_replace('/\D/', '', $candidate) ?? '';
+            $digitCount = strlen($digits);
+            $minDigits = str_starts_with(trim($candidate), '+') ? 8 : 9;
+
+            if ($digitCount >= $minDigits && $digitCount <= 15) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

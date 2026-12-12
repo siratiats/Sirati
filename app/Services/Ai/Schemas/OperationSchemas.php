@@ -17,6 +17,7 @@ final class OperationSchemas
         return match ($operation) {
             AnalysisAdviceSchema::NAME => AnalysisAdviceSchema::responseFormat(),
             GenerateCvSchema::NAME => GenerateCvSchema::responseFormat(),
+            EnhanceFromAnalysisSchema::NAME => EnhanceFromAnalysisSchema::responseFormat(),
             EnhanceJobDescriptionSchema::NAME => EnhanceJobDescriptionSchema::responseFormat(),
             EnhanceCvFieldSchema::NAME => EnhanceCvFieldSchema::responseFormat(),
             ClassifyDocumentSchema::NAME => ClassifyDocumentSchema::responseFormat(),
@@ -30,6 +31,7 @@ final class OperationSchemas
         return match ($operation) {
             AnalysisAdviceSchema::NAME => AnalysisAdviceSchema::MAX_TOKENS,
             GenerateCvSchema::NAME => GenerateCvSchema::MAX_TOKENS,
+            EnhanceFromAnalysisSchema::NAME => EnhanceFromAnalysisSchema::MAX_TOKENS,
             EnhanceJobDescriptionSchema::NAME => EnhanceJobDescriptionSchema::MAX_TOKENS,
             EnhanceCvFieldSchema::NAME => EnhanceCvFieldSchema::MAX_TOKENS,
             ClassifyDocumentSchema::NAME => ClassifyDocumentSchema::MAX_TOKENS,
@@ -48,6 +50,7 @@ final class OperationSchemas
         $schema = match ($operation) {
             AnalysisAdviceSchema::NAME => AnalysisAdviceSchema::schema(),
             GenerateCvSchema::NAME => GenerateCvSchema::schema(),
+            EnhanceFromAnalysisSchema::NAME => EnhanceFromAnalysisSchema::schema(),
             EnhanceJobDescriptionSchema::NAME => EnhanceJobDescriptionSchema::schema(),
             EnhanceCvFieldSchema::NAME => EnhanceCvFieldSchema::schema(),
             ClassifyDocumentSchema::NAME => ClassifyDocumentSchema::schema(),
@@ -71,6 +74,7 @@ final class OperationSchemas
         return [
             AnalysisAdviceSchema::class,
             GenerateCvSchema::class,
+            EnhanceFromAnalysisSchema::class,
             EnhanceJobDescriptionSchema::class,
             EnhanceCvFieldSchema::class,
             ClassifyDocumentSchema::class,

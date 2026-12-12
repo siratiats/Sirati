@@ -417,6 +417,52 @@ class CachedCvAiProviderTest extends TestCase
         $this->assertTrue($stored, 'Expected serialized payload to persist in the cache table.');
     }
 
+    public function test_gemini_and_google_providers_resolve_canonical_identity_model_and_cache_hits(): void
+    {
+        config([
+            'services.openai.model' => 'gpt-4.1-mini',
+            'gemini.model' => 'gemini-2.5-pro',
+        ]);
+
+        foreach (['gemini', 'GEMINI', 'google', 'Google'] as $alias) {
+            config(['services.cv_ai.provider' => $alias]);
+            $this->assertSame('gemini', CachedCvAiProvider::activeProvider());
+        }
+
+        $this->assertSame('gemini-2.5-pro', CachedCvAiProvider::modelForProvider('gemini'));
+
+        config(['services.cv_ai.provider' => 'openai']);
+        $openAiKey = (new CachedCvAiProvider(Mockery::mock(CvAiProvider::class)))
+            ->cacheKey('analysis_advice', 'same input');
+
+        config(['services.cv_ai.provider' => 'gemini']);
+        $geminiKey = (new CachedCvAiProvider(Mockery::mock(CvAiProvider::class)))
+            ->cacheKey('analysis_advice', 'same input');
+
+        $this->assertNotSame($openAiKey, $geminiKey);
+
+        $payload = $this->sampleGenerateResult();
+        /** @var CvAiProvider&MockInterface $inner */
+        $inner = Mockery::mock(CvAiProvider::class);
+        $inner->shouldReceive('generateCv')
+            ->once()
+            ->andReturnUsing(function () use ($payload): array {
+                AiCallContext::record('gemini', 'gemini-2.5-pro');
+
+                return $payload;
+            });
+
+        $cached = new CachedCvAiProvider($inner);
+        $data = ['full_name' => 'Noura Al-Harbi', 'target_job_title' => 'Product Manager'];
+
+        $this->assertSame($payload, $cached->generateCv($data));
+        $this->assertSame($payload, $cached->generateCv($data));
+
+        $hit = AiCallLog::query()->where('was_response_cache_hit', true)->firstOrFail();
+        $this->assertSame('gemini', $hit->provider);
+        $this->assertSame('gemini-2.5-pro', $hit->model);
+    }
+
     /**
      * @return array<string, mixed>
      */

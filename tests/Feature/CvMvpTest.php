@@ -647,7 +647,6 @@ class CvMvpTest extends TestCase
             'ats-cv-checker' => 'ats',
             'cv-templates' => 'templates',
             'cv-builder' => 'templates',
-            'jobs' => 'services',
         ];
 
         foreach (['' => '/', 'en/' => '/en/'] as $prefix => $home) {

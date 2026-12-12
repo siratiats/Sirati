@@ -14,6 +14,7 @@ use App\Services\ErrorReporter;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -115,11 +116,20 @@ class GenerateCvAdviceJob implements ShouldQueue
     private function reportAiFailure(Throwable $exception, int $startedAt, ?int $userId): void
     {
         $provider = CachedCvAiProvider::activeProvider();
+        $model = CachedCvAiProvider::modelForProvider($provider);
+
+        Log::error('ai.analysis_advice.failed', [
+            'analysis_id' => $this->analysisId,
+            'provider' => $provider,
+            'model' => $model,
+            'error_class' => $exception::class,
+            'truncated' => $exception instanceof AiTruncationException,
+        ]);
 
         app(ErrorReporter::class)->captureAiFailure(
             exception: $exception,
             operation: 'analysis_advice',
-            model: CachedCvAiProvider::modelForProvider($provider),
+            model: $model,
             durationMs: (int) max(0, round((hrtime(true) - $startedAt) / 1_000_000)),
             userId: $userId,
         );

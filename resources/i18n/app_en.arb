@@ -1714,5 +1714,14 @@
         "type": "String"
       }
     }
-  }
+  },
+  "serverPaywallDailyCvEditLimit": "You reached the daily AI edit limit ({limit} edits per day). Subscribe for unlimited edits.",
+  "serverCvExportCancelled": "CV generation was cancelled. Retry generation or edit the CV to continue.",
+  "cvGenerationCancelledRefunded": "Generation cancelled and your quota was refunded.",
+  "cvGenerationCancelledBackground": "Stopped waiting — your CV will still finish in the background and appear in My CVs.",
+  "cvCancelGenerationTitle": "Cancel CV generation?",
+  "cvCancelGenerationBody": "AI is currently generating your CV. If you cancel now, generation will stop.",
+  "cvKeepWaiting": "Keep waiting",
+  "cvCancelGenerationConfirm": "Cancel generation",
+  "cvEditUnchanged": "No changes to save."
 }

@@ -88,6 +88,8 @@ final readonly class CvDocument implements JsonSerializable
         $experienceBlob = trim((string) ($cv['experience_input'] ?? ''));
         $educationBlob = trim((string) ($cv['education_input'] ?? ''));
         $certificationsBlob = trim((string) ($cv['certifications_input'] ?? ''));
+        $languagesBlob = trim((string) ($cv['languages_input'] ?? ''));
+        $projectsBlob = trim((string) ($cv['projects_input'] ?? ''));
 
         return new self(
             schemaVersion: self::SCHEMA_VERSION,
@@ -104,11 +106,15 @@ final readonly class CvDocument implements JsonSerializable
             experience: LegacySectionParser::experience($experienceBlob, $language),
             education: LegacySectionParser::education($educationBlob, $language),
             skills: self::skillsFromBlob((string) ($cv['skills_input'] ?? ''), $language),
-            languages: null,
+            languages: $languagesBlob === ''
+                ? null
+                : LegacySectionParser::languages($languagesBlob, $language),
             certifications: $certificationsBlob === ''
                 ? null
                 : LegacySectionParser::certifications($certificationsBlob, $language),
-            projects: null,
+            projects: $projectsBlob === ''
+                ? null
+                : LegacySectionParser::projects($projectsBlob, $language),
             customSections: null,
         );
     }
@@ -256,6 +262,45 @@ final readonly class CvDocument implements JsonSerializable
         return false;
     }
 
+    public function withPersonalDetails(PersonalDetails $personal, ?string $exportLanguage = null): self
+    {
+        $language = ($exportLanguage ?? $this->exportLanguage) === 'en' ? 'en' : 'ar';
+
+        $mergeLocalized = static function (LocalizedText $existing, LocalizedText $incoming, string $lang): LocalizedText {
+            $ar = $lang === 'ar'
+                ? $incoming->ar
+                : ($incoming->ar !== '' ? $incoming->ar : $existing->ar);
+            $en = $lang === 'en'
+                ? $incoming->en
+                : ($incoming->en !== '' ? $incoming->en : $existing->en);
+
+            return new LocalizedText(ar: $ar, en: $en);
+        };
+
+        $mergedPersonal = new PersonalDetails(
+            fullName: $mergeLocalized($this->personal->fullName, $personal->fullName, $language),
+            headline: $mergeLocalized($this->personal->headline, $personal->headline, $language),
+            email: $personal->email,
+            phone: $personal->phone,
+            linkedin: $personal->linkedin,
+            location: $mergeLocalized($this->personal->location, $personal->location, $language),
+        );
+
+        return new self(
+            schemaVersion: self::SCHEMA_VERSION,
+            exportLanguage: $language,
+            personal: $mergedPersonal,
+            summary: $this->summary,
+            experience: $this->experience,
+            education: $this->education,
+            skills: $this->skills,
+            languages: $this->languages,
+            certifications: $this->certifications,
+            projects: $this->projects,
+            customSections: $this->customSections,
+        );
+    }
+
     public function withExportLanguage(string $language): self
     {
         return new self(
@@ -396,7 +441,9 @@ final readonly class CvDocument implements JsonSerializable
                         $title = $deg;
                     }
                     $start = self::displayDate($entry->startDate, $language);
-                    $end = self::displayDate($entry->endDate, $language);
+                    $end = $entry->isCurrent
+                        ? ($isAr ? 'حتى الآن' : 'Present')
+                        : self::displayDate($entry->endDate, $language);
                     $dateRange = implode(' – ', array_filter([$start, $end], fn (?string $part): bool => $part !== null && trim($part) !== ''));
                     $desc = $entry->narrative->resolve($language);
 

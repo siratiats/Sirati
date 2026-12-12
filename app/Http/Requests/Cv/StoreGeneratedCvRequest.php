@@ -46,6 +46,9 @@ class StoreGeneratedCvRequest extends FormRequest
      */
     public function rules(): array
     {
+        $hasProjects = mb_strlen(trim((string) $this->input('projects_input', ''))) >= 40;
+        $relaxExperience = $this->boolean('is_fresh_graduate') || $hasProjects;
+
         return [
             'full_name' => ['required', 'string', 'max:160'],
             'email' => ['required', 'email', 'max:255'],
@@ -62,9 +65,14 @@ class StoreGeneratedCvRequest extends FormRequest
             'language' => ['required', 'in:ar,en'],
             'summary_input' => ['nullable', 'string', 'max:2000'],
             'skills_input' => ['required', 'string', 'max:3000'],
-            'experience_input' => ['required', 'string', 'min:80', 'max:12000'],
+            'is_fresh_graduate' => ['nullable', 'boolean'],
+            'experience_input' => $relaxExperience
+                ? ['nullable', 'string', 'max:12000']
+                : ['required', 'string', 'min:80', 'max:12000'],
             'education_input' => ['required', 'string', 'max:3000'],
             'certifications_input' => ['nullable', 'string', 'max:3000'],
+            'languages_input' => ['nullable', 'string', 'max:1000'],
+            'projects_input' => ['nullable', 'string', 'max:6000'],
             'document' => ['nullable', 'array', 'max:30'],
         ];
     }
@@ -74,6 +82,8 @@ class StoreGeneratedCvRequest extends FormRequest
      */
     public function validatedPayload(): array
     {
+        $validated = $this->validated();
+
         return array_merge([
             'email' => null,
             'phone' => null,
@@ -81,7 +91,14 @@ class StoreGeneratedCvRequest extends FormRequest
             'location' => null,
             'job_description_input' => null,
             'summary_input' => null,
+            'is_fresh_graduate' => false,
+            'experience_input' => '',
             'certifications_input' => null,
-        ], $this->validated());
+            'languages_input' => null,
+            'projects_input' => null,
+        ], $validated, [
+            'is_fresh_graduate' => (bool) ($validated['is_fresh_graduate'] ?? false),
+            'experience_input' => (string) ($validated['experience_input'] ?? ''),
+        ]);
     }
 }

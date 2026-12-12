@@ -24,6 +24,7 @@ class CvAnalysis extends Model
         'resume_text',
         'score_total',
         'grade',
+        'scorer_version',
         'job_match',
         'keyword_source',
         'category',

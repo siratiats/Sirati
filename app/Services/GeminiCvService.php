@@ -15,6 +15,7 @@ use App\Services\Ai\GenerateCvResultGuard;
 use App\Services\Ai\JobMatchResultGuard;
 use App\Services\Ai\Prompts\AnalysisAdviceSystemPrompt;
 use App\Services\Ai\Prompts\EnhanceCvFieldSystemPrompt;
+use App\Services\Ai\Prompts\EnhanceFromAnalysisPrompt;
 use App\Services\Ai\Prompts\GenerateCvPrompt;
 use App\Services\Ai\Prompts\JobMatchSystemPrompt;
 use App\Services\Ai\Schemas\JobMatchAdviceSchema;
@@ -51,18 +52,24 @@ class GeminiCvService implements CvAiProvider
     public function analysisAdvice(array $score, string $resumeText, string $jobTitle, ?string $jobDescription = null): array
     {
         $fallback = app(OpenAiCvService::class);
+        $systemPrompt = (new AnalysisAdviceSystemPrompt)->build();
+        $userPrompt = AnalysisAdviceSystemPrompt::userMessage($score, $resumeText, $jobTitle, $jobDescription);
+        $timeout = (int) config('gemini.generate_timeout', self::GENERATE_TIMEOUT);
 
-        return AiProviderFallback::attempt(
-            fn (): array => $this->requestJson(
+        return AnalysisAdviceSystemPrompt::attemptWithTruncationRecovery(
+            provider: 'gemini',
+            model: trim((string) config('gemini.model', 'gemini-2.5-flash')),
+            userPrompt: $userPrompt,
+            requestWithUserPrompt: fn (string $prompt): array => $this->requestJson(
                 'analysis_advice',
-                (new AnalysisAdviceSystemPrompt)->build(),
-                AnalysisAdviceSystemPrompt::userMessage($score, $resumeText, $jobTitle, $jobDescription),
-                (int) config('gemini.generate_timeout', self::GENERATE_TIMEOUT),
+                $systemPrompt,
+                $prompt,
+                $timeout,
             ),
-            $fallback->isConfigured()
+            fallback: $fallback->isConfigured()
                 ? fn (): array => $fallback->analysisAdvice($score, $resumeText, $jobTitle, $jobDescription)
                 : null,
-            'Gemini analysisAdvice failed, falling back to OpenAI',
+            fallbackWarning: 'Gemini analysisAdvice failed, falling back to OpenAI',
         );
     }
 
@@ -96,6 +103,30 @@ class GeminiCvService implements CvAiProvider
      * @throws AiRefusalException
      * @throws UnexpectedValueException
      */
+    public function enhanceFromAnalysis(array $data): array
+    {
+        $fallback = app(OpenAiCvService::class);
+
+        return AiProviderFallback::attempt(
+            fn (): array => (new GenerateCvResultGuard)->enforce($this->requestJson(
+                'enhance_from_analysis',
+                EnhanceFromAnalysisPrompt::systemPrompt(),
+                EnhanceFromAnalysisPrompt::userPrompt($data),
+                (int) config('gemini.generate_timeout', self::GENERATE_TIMEOUT),
+            ), 'Gemini'),
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->enhanceFromAnalysis($data)
+                : null,
+            'Gemini enhanceFromAnalysis failed, falling back to OpenAI',
+        );
+    }
+
+    /**
+     * @throws ConnectionException
+     * @throws RequestException
+     * @throws AiRefusalException
+     * @throws UnexpectedValueException
+     */
     public function enhanceCvField(string $field, string $draft, string $jobTitle, string $language): array
     {
         $languageName = $language === 'en' ? 'English' : 'Arabic';
@@ -105,7 +136,7 @@ class GeminiCvService implements CvAiProvider
             function () use ($field, $draft, $jobTitle, $language, $languageName): array {
                 $result = $this->requestJson(
                     'enhance_cv_field',
-                    EnhanceCvFieldSystemPrompt::for($field),
+                    EnhanceCvFieldSystemPrompt::for($field, $language),
                     "Rewrite the {$field} CV field in {$languageName} for the target role. Keep every fact grounded in the draft.\n\nTarget job title: {$jobTitle}\n\nDraft:\n".mb_substr($draft, 0, 12000)."\n\nReturn enhanced_text, changes_made, missing_facts, ats_keywords_added, and unverified_claims. Return unverified_claims as an empty array; server-side validation populates it.",
                 );
 
@@ -265,7 +296,22 @@ class GeminiCvService implements CvAiProvider
             AiOutputTruncation::throwIfTruncated($operation, $model, 'max_tokens');
         }
 
-        $content = data_get($response, 'candidates.0.content.parts.0.text');
+        $parts = data_get($response, 'candidates.0.content.parts');
+        $content = null;
+        if (is_array($parts)) {
+            $textChunks = [];
+            foreach ($parts as $part) {
+                if (! is_array($part) || ! empty($part['thought'])) {
+                    continue;
+                }
+                if (isset($part['text']) && is_string($part['text'])) {
+                    $textChunks[] = $part['text'];
+                }
+            }
+            if ($textChunks !== []) {
+                $content = implode('', $textChunks);
+            }
+        }
         $decoded = is_string($content) ? $this->decodeJson($content) : null;
 
         if (! is_array($decoded)) {
@@ -288,7 +334,7 @@ class GeminiCvService implements CvAiProvider
     private function decodeJson(string $raw): ?array
     {
         $trimmed = trim($raw);
-        if (preg_match('/^```(?:json)?\s*(.*?)\s*```$/s', $trimmed, $m)) {
+        if (preg_match('/^```(?:json)?\s*(.*?)\s*```$/is', $trimmed, $m)) {
             $trimmed = trim($m[1]);
         }
 

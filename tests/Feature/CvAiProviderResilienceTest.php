@@ -246,7 +246,7 @@ class CvAiProviderResilienceTest extends TestCase
 
             $this->assertStringContainsString("<= {$maxHeadline} words", $system);
             $this->assertStringContainsString("at most {$maxItems} short, high-signal items of <= {$maxWords} words", $system);
-            $this->assertStringContainsString('punchy, quantified 1-line ATS achievements', $system);
+            $this->assertStringContainsString('punchy 1-line ATS achievements based strictly on user-provided facts', $system);
 
             $this->assertStringContainsString("headline (string): concise target role headline (<= {$maxHeadline} words)", $user);
             $this->assertStringContainsString("ats_notes (array of strings): at most {$maxItems} short, high-signal items (<= {$maxWords} words each); [] when none", $user);

@@ -15,6 +15,7 @@ use App\Services\Ai\GenerateCvResultGuard;
 use App\Services\Ai\JobMatchResultGuard;
 use App\Services\Ai\Prompts\AnalysisAdviceSystemPrompt;
 use App\Services\Ai\Prompts\EnhanceCvFieldSystemPrompt;
+use App\Services\Ai\Prompts\EnhanceFromAnalysisPrompt;
 use App\Services\Ai\Prompts\GenerateCvPrompt;
 use App\Services\Ai\Prompts\JobMatchSystemPrompt;
 use App\Services\Ai\Schemas\JobMatchAdviceSchema;
@@ -49,17 +50,22 @@ class ClaudeCvService implements CvAiProvider
     public function analysisAdvice(array $score, string $resumeText, string $jobTitle, ?string $jobDescription = null): array
     {
         $fallback = app(GeminiCvService::class);
+        $systemPrompt = (new AnalysisAdviceSystemPrompt)->build();
+        $userPrompt = AnalysisAdviceSystemPrompt::userMessage($score, $resumeText, $jobTitle, $jobDescription);
 
-        return AiProviderFallback::attempt(
-            fn (): array => $this->requestJson(
+        return AnalysisAdviceSystemPrompt::attemptWithTruncationRecovery(
+            provider: 'anthropic',
+            model: (string) config('services.anthropic.model'),
+            userPrompt: $userPrompt,
+            requestWithUserPrompt: fn (string $prompt): array => $this->requestJson(
                 'analysis_advice',
-                (new AnalysisAdviceSystemPrompt)->build(),
-                AnalysisAdviceSystemPrompt::userMessage($score, $resumeText, $jobTitle, $jobDescription)
+                $systemPrompt,
+                $prompt,
             ),
-            $fallback->isConfigured()
+            fallback: $fallback->isConfigured()
                 ? fn (): array => $fallback->analysisAdvice($score, $resumeText, $jobTitle, $jobDescription)
                 : null,
-            'Claude analysisAdvice failed, falling back to Gemini',
+            fallbackWarning: 'Claude analysisAdvice failed, falling back to Gemini',
         );
     }
 
@@ -92,6 +98,29 @@ class ClaudeCvService implements CvAiProvider
      * @throws AiRefusalException
      * @throws UnexpectedValueException
      */
+    public function enhanceFromAnalysis(array $data): array
+    {
+        $fallback = app(GeminiCvService::class);
+
+        return AiProviderFallback::attempt(
+            fn (): array => (new GenerateCvResultGuard)->enforce($this->requestJson(
+                'enhance_from_analysis',
+                EnhanceFromAnalysisPrompt::systemPrompt(),
+                EnhanceFromAnalysisPrompt::userPrompt($data),
+            ), 'Claude'),
+            $fallback->isConfigured()
+                ? fn (): array => $fallback->enhanceFromAnalysis($data)
+                : null,
+            'Claude enhanceFromAnalysis failed, falling back to Gemini',
+        );
+    }
+
+    /**
+     * @throws ConnectionException
+     * @throws RequestException
+     * @throws AiRefusalException
+     * @throws UnexpectedValueException
+     */
     public function enhanceCvField(string $field, string $draft, string $jobTitle, string $language): array
     {
         $fallback = app(GeminiCvService::class);
@@ -101,7 +130,7 @@ class ClaudeCvService implements CvAiProvider
                 $languageName = $language === 'en' ? 'English' : 'Arabic';
                 $result = $this->requestJson(
                     'enhance_cv_field',
-                    EnhanceCvFieldSystemPrompt::for($field),
+                    EnhanceCvFieldSystemPrompt::for($field, $language),
                     "Rewrite the {$field} CV field in {$languageName} for the target role. Keep every fact grounded in the draft.\n\nTarget job title: {$jobTitle}\n\nDraft:\n".mb_substr($draft, 0, 12000)."\n\nReturn enhanced_text, changes_made, missing_facts, ats_keywords_added, and unverified_claims. Return unverified_claims as an empty array; server-side validation populates it.",
                 );
 

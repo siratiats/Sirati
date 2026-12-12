@@ -12,6 +12,7 @@ final readonly class EducationEntry implements JsonSerializable
         public LocalizedText $field = new LocalizedText,
         public ?string $startDate = null,
         public ?string $endDate = null,
+        public bool $isCurrent = false,
         public LocalizedText $narrative = new LocalizedText,
         public ?string $id = null,
     ) {}
@@ -21,12 +22,15 @@ final readonly class EducationEntry implements JsonSerializable
      */
     public static function fromArray(array $value): self
     {
+        $isCurrent = (bool) ($value['is_current'] ?? false);
+
         return new self(
             institution: LocalizedText::fromArray($value['institution'] ?? null),
             degree: LocalizedText::fromArray($value['degree'] ?? null),
             field: LocalizedText::fromArray($value['field_of_study'] ?? $value['field'] ?? null),
             startDate: self::nullableString($value['start_date'] ?? null),
-            endDate: self::nullableString($value['graduation_date'] ?? $value['end_date'] ?? null),
+            endDate: $isCurrent ? null : self::nullableString($value['graduation_date'] ?? $value['end_date'] ?? null),
+            isCurrent: $isCurrent,
             narrative: LocalizedText::fromArray($value['narrative'] ?? null),
             id: isset($value['id']) ? (string) $value['id'] : null,
         );
@@ -70,6 +74,7 @@ final readonly class EducationEntry implements JsonSerializable
             'start_date' => $this->startDate,
             'end_date' => $this->endDate,
             'graduation_date' => $this->endDate,
+            'is_current' => $this->isCurrent,
             'narrative' => $this->narrative->toArray(),
         ];
 

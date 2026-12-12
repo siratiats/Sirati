@@ -4,8 +4,11 @@ namespace App\Http\Resources;
 
 use App\Cv\CvExportGuard;
 use App\Enums\AiStatus;
+use App\Models\CvAnalysis;
+use App\Services\AtsScoringService;
 use App\Services\I18n\ServerText;
 use App\Services\Subscriptions\SubscriptionGate;
+use App\Support\SafeAiError;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\URL;
@@ -37,6 +40,9 @@ class GeneratedCvResource extends JsonResource
             'experience_input' => $this->experience_input,
             'education_input' => $this->education_input,
             'certifications_input' => $this->certifications_input,
+            'is_fresh_graduate' => (bool) ($this->form_payload['is_fresh_graduate'] ?? false),
+            'languages_input' => $this->form_payload['languages_input'] ?? null,
+            'projects_input' => $this->form_payload['projects_input'] ?? null,
             'document' => $this->cvDocument()->toArray(),
             'missing_translations' => $this->cvDocument()->missingTranslations(),
             'generated_markdown' => $this->generated_markdown,
@@ -44,9 +50,12 @@ class GeneratedCvResource extends JsonResource
                 ? $this->ai_status->value
                 : $this->ai_status,
             'ai_output' => $this->ai_output,
-            'ai_error' => $this->ai_error,
+            'ai_error' => SafeAiError::sanitize($this->ai_error, $this->language ?? 'ar'),
             'score_total' => $this->score_total,
             'grade' => $this->grade,
+            'scorer_version' => $this->scorer_version,
+            'source_analysis_id' => $this->source_analysis_id,
+            'score_comparison' => $this->scoreComparison(),
             'criteria' => $this->mobileList($this->criteria),
             'pdf_url' => $publicBaseUrl.$signedPath,
             'template_pdf_url' => $publicBaseUrl.$signedPath,
@@ -88,5 +97,91 @@ class GeneratedCvResource extends JsonResource
         }
 
         return array_is_list($value) ? $value : array_values($value);
+    }
+
+    /**
+     * Version-gated before/after score comparison against the linked source CvAnalysis.
+     * Returns null unless sourceAnalysis exists AND both records share the exact same non-empty scorer_version.
+     *
+     * @return array{
+     *     before_score: int,
+     *     after_score: int,
+     *     delta: int,
+     *     before_grade: string,
+     *     after_grade: string,
+     *     scorer_version: string,
+     *     criteria_deltas: list<array{key: string, label: string, before: int, after: int, delta: int, max: int}>
+     * }|null
+     */
+    private function scoreComparison(): ?array
+    {
+        if ($this->source_analysis_id === null || ! filled($this->scorer_version)) {
+            return null;
+        }
+
+        $source = $this->sourceAnalysis;
+        if (! $source instanceof CvAnalysis) {
+            return null;
+        }
+
+        if ((string) $this->scorer_version !== (string) $source->scorer_version) {
+            return null;
+        }
+
+        $beforeByKey = $this->indexCriteriaByKey($source->criteria);
+        $afterByKey = $this->indexCriteriaByKey($this->criteria);
+        $criteriaDeltas = [];
+
+        foreach (AtsScoringService::CRITERIA_META as $key => $meta) {
+            $beforeScore = (int) ($beforeByKey[$key]['score'] ?? 0);
+            $afterScore = (int) ($afterByKey[$key]['score'] ?? 0);
+            $label = (string) ($afterByKey[$key]['label'] ?? $beforeByKey[$key]['label'] ?? $meta['label']);
+            $max = (int) ($afterByKey[$key]['max'] ?? $beforeByKey[$key]['max'] ?? $meta['max']);
+
+            $criteriaDeltas[] = [
+                'key' => $key,
+                'label' => $label,
+                'before' => $beforeScore,
+                'after' => $afterScore,
+                'delta' => $afterScore - $beforeScore,
+                'max' => $max,
+            ];
+        }
+
+        $beforeTotal = (int) $source->score_total;
+        $afterTotal = (int) $this->score_total;
+
+        return [
+            'before_score' => $beforeTotal,
+            'after_score' => $afterTotal,
+            'delta' => $afterTotal - $beforeTotal,
+            'before_grade' => (string) $source->grade,
+            'after_grade' => (string) $this->grade,
+            'scorer_version' => (string) $this->scorer_version,
+            'criteria_deltas' => $criteriaDeltas,
+        ];
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function indexCriteriaByKey(?array $criteria): array
+    {
+        if (! is_array($criteria)) {
+            return [];
+        }
+
+        $indexed = [];
+        foreach ($criteria as $key => $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $criterionKey = (string) ($item['key'] ?? $key);
+            if ($criterionKey !== '') {
+                $indexed[$criterionKey] = $item;
+            }
+        }
+
+        return $indexed;
     }
 }
