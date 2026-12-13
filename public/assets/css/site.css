@@ -540,7 +540,7 @@ body.en .hero-headline {
 }
 
 .btn-store.android {
-  background: var(--teal);
+  background: var(--teal-dark);
   color: var(--white);
 }
 
@@ -1052,16 +1052,6 @@ footer a[href^="mailto:"]:hover,
 .site-footer a[href^="mailto:"]:hover {
   color: #59DAC9 !important;
   opacity: 0.9;
-}
-
-/* Hide store buttons that point to generic store homepages until app release */
-.btn-store[href*="apps.apple.com"],
-.btn-store[href*="play.google.com"],
-.btn-dl[href*="apps.apple.com"],
-.btn-dl[href*="play.google.com"],
-#btnAppStore,
-#btnGooglePlay {
-  display: none !important;
 }
 
 /* Nav Coming Soon Badge */

@@ -36,8 +36,8 @@ return [
         'service_id' => env('APPLE_SERVICE_ID', 'com.sirati.signin'),
         'redirect_uri' => env('APPLE_REDIRECT_URI', 'https://siratie.com/api/auth/apple/callback'),
         'android_package' => env('APPLE_ANDROID_PACKAGE', 'com.sirati.sirati'),
-        'app_store_id' => env('IOS_APP_STORE_ID', ''),
-        'app_store_url' => env('IOS_APP_STORE_URL', 'https://apps.apple.com/app/siratie'),
+        'app_store_id' => env('IOS_APP_STORE_ID', '6800760606'),
+        'app_store_url' => env('IOS_APP_STORE_URL', 'https://apps.apple.com/app/siratie/id6800760606'),
     ],
 
     'resend' => [
@@ -156,8 +156,8 @@ return [
         'android_sha256_fingerprints' => array_values(array_filter(array_map('trim', explode(',', (string) env('ANDROID_APP_SHA256_CERT_FINGERPRINTS', ''))))),
         'ios_bundle_id' => env('IOS_BUNDLE_ID', 'com.sirati.sirati'),
         'ios_team_id' => env('APPLE_TEAM_ID', ''),
-        'ios_app_store_id' => env('IOS_APP_STORE_ID', ''),
-        'ios_app_store_url' => env('IOS_APP_STORE_URL', 'https://apps.apple.com/app/siratie'),
+        'ios_app_store_id' => env('IOS_APP_STORE_ID', '6800760606'),
+        'ios_app_store_url' => env('IOS_APP_STORE_URL', 'https://apps.apple.com/app/siratie/id6800760606'),
     ],
 
     'pdf' => [
