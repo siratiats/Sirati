@@ -111,7 +111,7 @@ final class LegacySectionParser
     {
         $blob = self::stripEditorial($blob);
         $items = preg_split(
-            '/\R|\s+\|\s+|\s*[;؛]\s*|,\s*(?=[^,،:：]+[:：])|،\s*(?=[^,،:：]+[:：])/u',
+            '/(?:\R|\s*\|\s*|\s*[;؛]\s*|\s*[,،]\s*(?![^()]*\)))/u',
             $blob,
         ) ?: [];
         $entries = [];
@@ -123,7 +123,10 @@ final class LegacySectionParser
             }
             $parts = preg_split('/\s*[:：]\s*|\s+[–—-]\s+|\s*\(\s*/u', $item, 2) ?: [$item];
             $name = trim($parts[0]);
-            $level = trim(rtrim($parts[1] ?? '', ') '));
+            $rawLevel = trim($parts[1] ?? '');
+            $level = ! str_contains($rawLevel, '(') && str_ends_with($rawLevel, ')')
+                ? trim(substr($rawLevel, 0, -1))
+                : $rawLevel;
             // "Language: Arabic native" — the label is generic, the language leads the value.
             if (preg_match('/^(?:language|lang|اللغة|لغة)$/iu', $name) === 1) {
                 $words = preg_split('/\s+/u', $level, 2) ?: [$level];

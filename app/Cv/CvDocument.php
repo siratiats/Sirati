@@ -150,6 +150,10 @@ final readonly class CvDocument implements JsonSerializable
             );
         }
 
+        $aiLanguages = isset($sections['languages'])
+            ? LegacySectionParser::languages($sections['languages'], $language)
+            : [];
+
         return new self(
             schemaVersion: $this->schemaVersion,
             exportLanguage: $language,
@@ -166,8 +170,8 @@ final readonly class CvDocument implements JsonSerializable
             skills: isset($sections['skills'])
                 ? self::skillsFromBlob($sections['skills'], $language)
                 : $this->skills,
-            languages: isset($sections['languages']) && empty($this->languages)
-                ? LegacySectionParser::languages($sections['languages'], $language)
+            languages: $aiLanguages !== [] && (empty($this->languages) || ($fromForm('languages') && count($aiLanguages) >= count($this->languages)))
+                ? $aiLanguages
                 : $this->languages,
             certifications: isset($sections['certifications']) && (! $this->hasStructuredCertifications() || $fromForm('certifications'))
                 ? LegacySectionParser::certifications($sections['certifications'], $language)
