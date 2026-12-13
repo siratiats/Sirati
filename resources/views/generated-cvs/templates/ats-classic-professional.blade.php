@@ -17,6 +17,19 @@
             ? array_map(fn ($l) => preg_replace('/^[-*•]\s+/u', '', $l), $lines)
             : [];
     };
+    $contactHref = static function (string $value): ?string {
+        $mailto = \App\Services\Cv\TypstCvPdfRenderer::normalizeMailtoUri($value);
+        if ($mailto !== null) {
+            return $mailto;
+        }
+
+        $url = \App\Services\Cv\TypstCvPdfRenderer::normalizeHttpUrl($value);
+        if ($url !== null) {
+            return $url;
+        }
+
+        return \App\Services\Cv\TypstCvPdfRenderer::normalizeTelUri($value);
+    };
 @endphp
 <!DOCTYPE html>
 <html lang="{{ $cv['language'] }}" dir="{{ $cv['direction'] }}">
@@ -50,6 +63,7 @@
         }
         .headline { font-weight: bold; color: {{ $s['muted_color'] }}; font-size: {{ $s['font_size'] - 0.5 }}pt; margin-top: 2pt; }
         .contact { color: {{ $s['muted_color'] }}; font-size: {{ $s['font_size'] - 0.5 }}pt; margin-top: 2pt; }
+        .contact a { color: inherit; text-decoration: none; }
         .contact-item { direction: ltr; unicode-bidi: embed; }
         .content { direction: {{ $cv['direction'] }}; }
         h2.section-title, .content h2 {
@@ -97,7 +111,8 @@
         @if ($cv['candidate']['contacts'])
             <div class="contact">
                 @foreach ($cv['candidate']['contacts'] as $contact)
-                    @if (! $loop->first)<span>&nbsp;&nbsp;&nbsp;{{ $s['show_contact_separator'] ? '•' : '|' }}&nbsp;&nbsp; </span>@endif<span class="contact-item">{{ $contact }}</span>
+                    @php($href = $contactHref((string) $contact))
+                    @if (! $loop->first)<span>&nbsp;&nbsp;&nbsp;{{ $s['show_contact_separator'] ? '•' : '|' }}&nbsp;&nbsp; </span>@endif<span class="contact-item">@if ($href !== null)<a href="{{ $href }}">{{ $contact }}</a>@else{{ $contact }}@endif</span>
                 @endforeach
             </div>
         @endif

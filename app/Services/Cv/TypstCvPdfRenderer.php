@@ -209,16 +209,23 @@ class TypstCvPdfRenderer
         ?string $language = null,
         bool $watermark = false,
         ?array $arrangedSections = null,
+        ?string $avatarPath = null,
     ): string {
+        $safeAvatar = $this->resolveSafeAvatar($avatarPath);
+
         $typstSource = $this->renderTypstSource(
             document: $document,
             template: $template,
             language: $language,
             watermark: $watermark,
             arrangedSections: $arrangedSections,
+            avatarPath: $safeAvatar !== null ? $safeAvatar['path'] : null,
         );
 
-        return $this->compileTypstToPdf($typstSource);
+        return $this->compileTypstToPdf(
+            typstSource: $typstSource,
+            avatarPath: $safeAvatar !== null ? $safeAvatar['path'] : null,
+        );
     }
 
     /**
@@ -232,6 +239,7 @@ class TypstCvPdfRenderer
         ?string $language = null,
         bool $watermark = false,
         ?array $arrangedSections = null,
+        ?string $avatarPath = null,
     ): string {
         $lang = ($language ?? $document->language) === 'en' ? 'en' : 'ar';
         $isRtl = $lang === 'ar';
@@ -240,6 +248,8 @@ class TypstCvPdfRenderer
 
         $slug = $template instanceof CvTemplate ? $template->slug : trim($template);
         $profile = $this->resolveProfile($slug, $template instanceof CvTemplate ? $template : null);
+        $safeAvatar = $this->resolveSafeAvatar($avatarPath);
+        $avatarFilename = $safeAvatar !== null ? $safeAvatar['filename'] : null;
 
         $docTitle = trim($document->fullName.($document->headline !== '' ? ' - '.$document->headline : ''));
         $docTitleLiteral = $this->escapeTypstString($docTitle !== '' ? $docTitle : 'Curriculum Vitae');
@@ -275,7 +285,7 @@ class TypstCvPdfRenderer
         $lines[] = '#set list(indent: 8pt, body-indent: 5pt, spacing: 3.5pt)';
         $lines[] = '';
 
-        $lines[] = $this->renderHeader($document, $profile, $lang, $isRtl, $startSide, $endSide);
+        $lines[] = $this->renderHeader($document, $profile, $lang, $isRtl, $startSide, $endSide, $avatarFilename);
         $lines[] = '';
 
         $sections = $arrangedSections ?? $this->resolveSections($document, $lang);
@@ -291,9 +301,9 @@ class TypstCvPdfRenderer
     }
 
     /**
-     * Compile Typst markup to PDF bytes in a sandboxed empty --root directory.
+     * Compile Typst markup to PDF bytes in a sandboxed --root directory.
      */
-    public function compileTypstToPdf(string $typstSource): string
+    public function compileTypstToPdf(string $typstSource, ?string $avatarPath = null): string
     {
         if (! filter_var(config('services.typst.enabled', true), FILTER_VALIDATE_BOOL)) {
             throw new RuntimeException('Typst PDF rendering is disabled via configuration.');
@@ -308,6 +318,14 @@ class TypstCvPdfRenderer
         $timeout = max(0.5, (float) config('services.typst.timeout', 5));
 
         try {
+            $safeAvatar = $this->resolveSafeAvatar($avatarPath);
+            if ($safeAvatar !== null) {
+                $dest = $sandboxDir.DIRECTORY_SEPARATOR.$safeAvatar['filename'];
+                if (! @copy($safeAvatar['path'], $dest)) {
+                    throw new RuntimeException('Unable to stage avatar image into Typst sandbox.');
+                }
+            }
+
             $command = [$executable, 'compile', '--root', $sandboxDir];
             foreach ($this->configuredFontPaths() as $fontPath) {
                 $command[] = '--font-path';
@@ -408,6 +426,8 @@ class TypstCvPdfRenderer
             .'|(?:https?:\/\/|www\.|(?:linkedin|github)\.com\/)[^\s<>()\[\]،؛؟]+'
             .'|(?:\+|00)\d[\d\h\-().]{5,}\d'
             .'|\b05\d[\d\h\-]{6,}\d\b'
+            .'|\((?:A[12]|B[12]|C[12])(?:\s*\/\s*[A-Za-z][A-Za-z\h\-]*)?\)'
+            .'|(?<![A-Za-z0-9])(?:[A-Za-z][A-Za-z0-9]*(?:\+\+|#)[0-9.]*|\.[A-Za-z][A-Za-z0-9_.\-]*)'
             .')/u';
 
         $parts = preg_split($pattern, $logical, -1, PREG_SPLIT_DELIM_CAPTURE);
@@ -453,6 +473,170 @@ class TypstCvPdfRenderer
         return $language === 'ar'
             ? '#text(dir: ltr)['.$escaped.']'
             : $escaped;
+    }
+
+    /**
+     * Normalize an email address into an ATS-safe `mailto:` URI, or null if invalid.
+     */
+    public static function normalizeMailtoUri(?string $email): ?string
+    {
+        $clean = trim((string) preg_replace('/[\x00-\x1F\x7F\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', (string) $email));
+        if ($clean === '' || preg_match('/[\s?#&\/]/u', $clean) === 1) {
+            return null;
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+            return null;
+        }
+
+        return 'mailto:'.$clean;
+    }
+
+    /**
+     * Normalize a phone number into an RFC 3966 `tel:` URI (converting KSA 05xxxxxxxx -> +9665xxxxxxxx).
+     */
+    public static function normalizeTelUri(?string $phone): ?string
+    {
+        $clean = trim((string) preg_replace('/[\x00-\x1F\x7F\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', (string) $phone));
+        if ($clean === '') {
+            return null;
+        }
+
+        // Convert Arabic-Indic and Extended Arabic-Indic numerals to ASCII digits.
+        $ascii = strtr($clean, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
+
+        // Strip visual separators while rejecting alphabetic/unexpected characters.
+        $compact = (string) preg_replace('/[\h\-.()\/]+/u', '', $ascii);
+        if (preg_match('/^\+?\d+$/', $compact) !== 1) {
+            return null;
+        }
+
+        if (preg_match('/^05\d{8}$/', $compact) === 1) {
+            $normalized = '+966'.substr($compact, 1);
+        } elseif (preg_match('/^00(\d{7,15})$/', $compact, $matches) === 1) {
+            $normalized = '+'.$matches[1];
+        } elseif (preg_match('/^9665\d{8}$/', $compact) === 1) {
+            $normalized = '+'.$compact;
+        } elseif (preg_match('/^\+?\d{7,15}$/', $compact) === 1) {
+            $normalized = $compact;
+        } else {
+            return null;
+        }
+
+        return 'tel:'.$normalized;
+    }
+
+    /**
+     * Normalize an HTTP(S) URL (auto-prefixing bare `linkedin.com/...`, `www....`, or `host.tld/path` with `https://`)
+     * and strictly enforce the `http://` / `https://` scheme allowlist.
+     */
+    public static function normalizeHttpUrl(?string $url): ?string
+    {
+        $clean = trim((string) preg_replace('/[\x00-\x1F\x7F\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', (string) $url));
+        if ($clean === '' || preg_match('/[\s<>"\'\\\\]/u', $clean) === 1) {
+            return null;
+        }
+
+        if (preg_match('/^([a-z][a-z0-9+.\-]*):/i', $clean, $schemeMatch) === 1) {
+            $scheme = strtolower($schemeMatch[1]);
+            if (! in_array($scheme, ['http', 'https'], true)) {
+                return null;
+            }
+            if (preg_match('/^https?:\/\//i', $clean) !== 1) {
+                return null;
+            }
+            $candidate = $scheme.substr($clean, strlen($schemeMatch[1]));
+        } else {
+            if (str_starts_with($clean, '//')) {
+                return null;
+            }
+            $isBareUrl = preg_match('/^www\.[a-z0-9\-]+(?:\.[a-z0-9\-]+)+(?:\/[^\s]*)?$/i', $clean) === 1
+                || preg_match('/^(?:linkedin|github)\.com(?:\/[^\s]*)?$/i', $clean) === 1
+                || preg_match('/^[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?)+\.[a-z]{2,}\/[^\s]*$/i', $clean) === 1
+                || preg_match('/^[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.[a-z]{2,}\/[^\s]*$/i', $clean) === 1;
+
+            if (! $isBareUrl) {
+                return null;
+            }
+
+            $candidate = 'https://'.$clean;
+        }
+
+        $parts = parse_url($candidate);
+        if (! is_array($parts)) {
+            return null;
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = (string) ($parts['host'] ?? '');
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '' || ! str_contains($host, '.')) {
+            return null;
+        }
+
+        if (filter_var($candidate, FILTER_VALIDATE_URL) === false) {
+            return null;
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Render a clickable ATS-safe Typst `#link("href")[#text(dir: ltr)[display]]`.
+     */
+    private function formatTypstLink(string $href, string $displayText): string
+    {
+        return sprintf(
+            '#link("%s")[#text(dir: ltr)[%s]]',
+            $this->escapeTypstString($href),
+            $this->escapeTypst($displayText),
+        );
+    }
+
+    private function formatEmailLink(?string $email, string $language): string
+    {
+        $trimmed = trim((string) $email);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        $uri = self::normalizeMailtoUri($trimmed);
+
+        return $uri !== null
+            ? $this->formatTypstLink($uri, $trimmed)
+            : $this->formatLtrToken($trimmed, $language);
+    }
+
+    private function formatPhoneLink(?string $phone, string $language): string
+    {
+        $trimmed = trim((string) $phone);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        $uri = self::normalizeTelUri($trimmed);
+
+        return $uri !== null
+            ? $this->formatTypstLink($uri, $trimmed)
+            : $this->formatLtrToken($trimmed, $language);
+    }
+
+    private function formatUrlLink(?string $url, string $language): string
+    {
+        $trimmed = trim((string) $url);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        $uri = self::normalizeHttpUrl($trimmed);
+
+        return $uri !== null
+            ? $this->formatTypstLink($uri, $trimmed)
+            : $this->formatLtrToken($trimmed, $language);
     }
 
     /**
@@ -528,6 +712,7 @@ class TypstCvPdfRenderer
         bool $isRtl,
         string $startSide,
         string $endSide,
+        ?string $avatarFilename = null,
     ): string {
         $rawName = trim($document->fullName);
         if (! $isRtl && ! empty($profile['uppercase_name'])) {
@@ -537,9 +722,9 @@ class TypstCvPdfRenderer
         $headlineMarkup = $this->formatText(trim($document->headline), $lang);
 
         $contacts = array_values(array_filter([
-            $this->formatLtrToken($document->phone, $lang),
-            $this->formatLtrToken($document->email, $lang),
-            $this->formatLtrToken($document->linkedin, $lang),
+            $this->formatPhoneLink($document->phone, $lang),
+            $this->formatEmailLink($document->email, $lang),
+            $this->formatUrlLink($document->linkedin, $lang),
             $this->formatText(trim($document->location), $lang),
         ], fn (string $item): bool => $item !== ''));
 
@@ -551,6 +736,13 @@ class TypstCvPdfRenderer
         $primary = (string) $profile['primary_color'];
         $muted = (string) $profile['muted_color'];
         $rule = (string) $profile['rule_color'];
+
+        $avatarBox = $avatarFilename !== null
+            ? sprintf(
+                '#box(width: 22mm, height: 22mm, radius: 11mm, clip: true)[#image("%s", width: 22mm, height: 22mm, fit: "cover")]',
+                $this->escapeTypstString($avatarFilename),
+            )
+            : null;
 
         $identityLines = [];
         if ($nameMarkup !== '') {
@@ -575,13 +767,21 @@ class TypstCvPdfRenderer
         $layout = (string) $profile['header_layout'];
 
         if ($layout === 'split_two_column') {
-            $leftCell = implode("\n", $identityLines);
+            $leftIdentity = implode("\n", $identityLines);
+            $leftCell = $avatarBox !== null
+                ? sprintf(
+                    '#grid(columns: (auto, 1fr), column-gutter: 8pt, align: (horizon, %s), [%s], [%s])',
+                    $startSide,
+                    $avatarBox,
+                    $leftIdentity,
+                )
+                : $leftIdentity;
             $rightCell = $contacts !== []
                 ? sprintf(
                     '#text(size: %spt, fill: rgb("%s"))[%s]',
                     $subSize,
                     $muted,
-                    implode('#linebreak()', $contacts),
+                    implode('#linebreak();', $contacts),
                 )
                 : '';
 
@@ -604,6 +804,14 @@ class TypstCvPdfRenderer
             if ($contactLine !== '') {
                 $stack[] = sprintf('#v(2.5pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
             }
+            $inner = $avatarBox !== null
+                ? sprintf(
+                    '#grid(columns: (auto, 1fr), column-gutter: 10pt, align: (horizon, %s), [%s], [%s])',
+                    $startSide,
+                    $avatarBox,
+                    implode("\n", $stack),
+                )
+                : implode("\n  ", $stack);
 
             return implode("\n", [
                 sprintf(
@@ -612,7 +820,7 @@ class TypstCvPdfRenderer
                     $profile['accent_color'],
                     $startSide,
                 ),
-                '  '.implode("\n  ", $stack),
+                '  '.$inner,
                 ']',
             ]);
         }
@@ -622,11 +830,19 @@ class TypstCvPdfRenderer
             if ($contactLine !== '') {
                 $stack[] = sprintf('#v(3pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
             }
+            $inner = $avatarBox !== null
+                ? sprintf(
+                    '#grid(columns: (auto, 1fr), column-gutter: 10pt, align: (horizon, %s), [%s], [%s])',
+                    $startSide,
+                    $avatarBox,
+                    implode("\n", $stack),
+                )
+                : implode("\n    ", $stack);
 
             return implode("\n", [
                 '#block(width: 100%, breakable: false, below: 8pt)[',
                 '  #align('.$startSide.')[',
-                '    '.implode("\n    ", $stack),
+                '    '.$inner,
                 '  ]',
                 ']',
             ]);
@@ -634,6 +850,9 @@ class TypstCvPdfRenderer
 
         if ($layout === 'executive_framed') {
             $stack = $identityLines;
+            if ($avatarBox !== null) {
+                array_unshift($stack, $avatarBox.'#v(3pt)');
+            }
             if ($contactLine !== '') {
                 $stack[] = sprintf('#v(1.5pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
             }
@@ -653,6 +872,9 @@ class TypstCvPdfRenderer
 
         // Centered classic & corporate formal
         $stack = $identityLines;
+        if ($avatarBox !== null) {
+            array_unshift($stack, $avatarBox.'#v(3pt)');
+        }
         if ($contactLine !== '') {
             $stack[] = sprintf('#v(2pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
         }
@@ -722,7 +944,7 @@ class TypstCvPdfRenderer
                 array_map('trim', preg_split('/\R+/u', $content) ?: []),
                 fn (string $line): bool => $line !== '',
             ));
-            $formattedBody = implode('#linebreak()', array_map(fn (string $p): string => $this->formatText($p, $lang), $paragraphs));
+            $formattedBody = implode('#linebreak();', array_map(fn (string $p): string => $this->formatText($p, $lang), $paragraphs));
 
             if (mb_strlen($content, 'UTF-8') <= 600) {
                 return implode("\n", [
@@ -939,37 +1161,44 @@ class TypstCvPdfRenderer
                 )
                 : $roleCell;
 
-            $headBlock = [];
-            $aboveAttr = $idx === 0 ? '' : sprintf(', above: %s', $entryGap);
-            $headBlock[] = sprintf('#block(width: 100%%, breakable: false%s)[', $aboveAttr);
-            if ($idx === 0) {
-                $headBlock[] = '  '.$heading;
-            }
-            if ($headerRow !== '') {
-                $headBlock[] = '  '.$headerRow;
-            }
+            $companyLine = '';
             if ($subtitle !== '' || $location !== '') {
-                $subFormatted = $key === 'projects' && preg_match('/^(?:https?:\/\/|www\.|(?:github|linkedin)\.com\/)/i', $subtitle)
-                    ? $this->formatLtrToken($subtitle, $lang)
+                $subFormatted = $key === 'projects' && self::normalizeHttpUrl($subtitle) !== null
+                    ? $this->formatUrlLink($subtitle, $lang)
                     : $this->formatText($subtitle, $lang);
                 $locFormatted = $this->formatText($location, $lang);
                 $companyLine = $subFormatted.($subFormatted !== '' && $locFormatted !== '' ? $escapedSep : '').$locFormatted;
-                $headBlock[] = '  #v(1pt)#strong['.$companyLine.']';
             }
+
+            if ($idx === 0) {
+                $out[] = $heading;
+            }
+
+            // Keep only the entry header (title/dates + company/subtitle/location) non-breakable & sticky
+            // so long multi-paragraph descriptions and bullets flow naturally across page breaks.
+            if ($headerRow !== '' || $companyLine !== '') {
+                $headBlock = [];
+                $aboveAttr = $idx === 0 ? '' : sprintf(', above: %s', $entryGap);
+                $stickyAttr = ($description !== '' || $bullets !== []) ? ', sticky: true' : '';
+                $headBlock[] = sprintf('#block(width: 100%%, breakable: false%s%s)[', $stickyAttr, $aboveAttr);
+                if ($headerRow !== '') {
+                    $headBlock[] = '  '.$headerRow;
+                }
+                if ($companyLine !== '') {
+                    $headBlock[] = '  #v(1pt)#strong['.$companyLine.']';
+                }
+                $headBlock[] = ']';
+                $out[] = implode("\n", $headBlock);
+            }
+
             if ($description !== '') {
                 $descParts = array_values(array_filter(array_map('trim', preg_split('/\R+/u', $description) ?: []), fn (string $s): bool => $s !== ''));
-                $descMarkup = implode('#linebreak()', array_map(fn (string $p): string => $this->formatText($p, $lang), $descParts));
+                $descMarkup = implode('#linebreak();', array_map(fn (string $p): string => $this->formatText($p, $lang), $descParts));
                 $italicAttr = ! $isRtl ? ', style: "italic"' : '';
-                $headBlock[] = sprintf('  #v(1pt)#text(size: %spt, fill: rgb("%s")%s)[%s]', $subSize, $muted, $italicAttr, $descMarkup);
+                $out[] = sprintf('#block(width: 100%%, above: 1pt, below: 2pt)[#text(size: %spt, fill: rgb("%s")%s)[%s]]', $subSize, $muted, $italicAttr, $descMarkup);
             }
-            if ($bullets !== []) {
-                $headBlock[] = '  - '.$this->formatText($bullets[0], $lang);
-            }
-            $headBlock[] = ']';
 
-            $out[] = implode("\n", $headBlock);
-
-            foreach (array_slice($bullets, 1) as $bullet) {
+            foreach ($bullets as $bullet) {
                 $out[] = '- '.$this->formatText($bullet, $lang);
             }
         }
@@ -1001,7 +1230,7 @@ class TypstCvPdfRenderer
 
         if ($style === 'accent_side_stroke') {
             return sprintf(
-                '#block(width: 100%%, above: %s, below: 4pt, stroke: (%s: 2.5pt + rgb("%s")), inset: (%s: 6pt, y: 1pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
+                '#block(width: 100%%, sticky: true, above: %s, below: 4pt, stroke: (%s: 2.5pt + rgb("%s")), inset: (%s: 6pt, y: 1pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
                 $sectionGap,
                 $startSide,
                 $profile['accent_color'],
@@ -1015,7 +1244,7 @@ class TypstCvPdfRenderer
 
         if ($style === 'corporate_boxed') {
             return sprintf(
-                '#block(width: 100%%, above: %s, below: 4pt, fill: rgb("#f3f4f6"), stroke: (bottom: 0.8pt + rgb("%s")), inset: (x: 5pt, y: 2.5pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
+                '#block(width: 100%%, sticky: true, above: %s, below: 4pt, fill: rgb("#f3f4f6"), stroke: (bottom: 0.8pt + rgb("%s")), inset: (x: 5pt, y: 2.5pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
                 $sectionGap,
                 $divider,
                 $titleSize,
@@ -1032,7 +1261,7 @@ class TypstCvPdfRenderer
         };
 
         return sprintf(
-            '#block(width: 100%%, above: %s, below: 3.5pt)[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]#v(1.5pt)#line(length: 100%%, stroke: %s + rgb("%s"))]',
+            '#block(width: 100%%, sticky: true, above: %s, below: 3.5pt)[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]#v(1.5pt)#line(length: 100%%, stroke: %s + rgb("%s"))]',
             $sectionGap,
             $titleSize,
             $primary,
@@ -1150,6 +1379,40 @@ class TypstCvPdfRenderer
         }
 
         return $existing;
+    }
+
+    /**
+     * Validate a candidate avatar path by magic bytes and return a fixed sandbox filename.
+     *
+     * @return array{path: string, filename: string}|null
+     */
+    private function resolveSafeAvatar(?string $avatarPath): ?array
+    {
+        if ($avatarPath === null) {
+            return null;
+        }
+
+        $trimmed = trim($avatarPath);
+        if ($trimmed === '' || ! @is_file($trimmed) || ! @is_readable($trimmed)) {
+            return null;
+        }
+
+        $header = @file_get_contents($trimmed, false, null, 0, 12);
+        if (! is_string($header) || strlen($header) < 3) {
+            return null;
+        }
+
+        if (str_starts_with($header, "\xFF\xD8\xFF")) {
+            return ['path' => $trimmed, 'filename' => 'avatar.jpg'];
+        }
+
+        if (str_starts_with($header, "\x89PNG\r\n\x1a\n")) {
+            return ['path' => $trimmed, 'filename' => 'avatar.png'];
+        }
+
+        // WebP is only supported in Typst >= 0.14.0; skip safely on older binaries
+        // rather than failing PDF compilation.
+        return null;
     }
 
     private function createEmptySandboxDirectory(): string

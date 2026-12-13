@@ -12,6 +12,7 @@ use App\Services\Cv\CvMarkdownRenderer;
 use App\Services\Cv\LogicalTextMpdf;
 use App\Services\Cv\TypstCvPdfRenderer;
 use App\Support\CvMarkdownIdentityBlock;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -20,6 +21,8 @@ use League\Flysystem\UnableToReadFile;
 use Mpdf\Config\ConfigVariables;
 use Mpdf\Config\FontVariables;
 use Mpdf\HTMLParserMode;
+use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 class CvTemplateRenderer
 {
@@ -142,14 +145,51 @@ class CvTemplateRenderer
         [$pdfContent, $metrics] = $this->pdfArtifact($generatedCv, $template, $language);
         Log::info('CV PDF download', ['cv_id' => $generatedCv->id, ...$metrics, 'bytes' => strlen($pdfContent)]);
 
-        $slug = Str::slug($generatedCv->full_name) ?: 'candidate';
-        $filename = 'sirati-cv-'.$slug.'-'.$generatedCv->id.'.pdf';
+        [$utf8Filename, $asciiFallback] = $this->downloadFilenames($generatedCv);
 
         return response($pdfContent, 200, [
             'Content-Type' => 'application/pdf',
             'Content-Length' => (string) strlen($pdfContent),
-            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Content-Disposition' => HeaderUtils::makeDisposition(
+                HeaderUtils::DISPOSITION_ATTACHMENT,
+                $utf8Filename,
+                $asciiFallback,
+            ),
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    /**
+     * Build sanitized UTF-8 and ASCII-fallback download filenames for RFC 5987 Content-Disposition.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function downloadFilenames(GeneratedCv $generatedCv): array
+    {
+        $rawName = (string) $generatedCv->full_name;
+        $cleaned = preg_replace(
+            '/[\x00-\x1F\x7F\/\\\\:*?"<>|\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]+/u',
+            ' ',
+            $rawName,
+        );
+        $cleaned = preg_replace('/\s+/u', '-', trim((string) $cleaned));
+        $cleaned = trim((string) $cleaned, " .-\t\n\r\0\x0B");
+
+        if (strlen($cleaned) > 140) {
+            $cleaned = trim(mb_strcut($cleaned, 0, 140, 'UTF-8'), " .-\t\n\r\0\x0B");
+        }
+
+        $utf8Segment = $cleaned !== '' ? $cleaned : 'candidate';
+        $asciiSlug = Str::slug($rawName) ?: 'candidate';
+        if (strlen($asciiSlug) > 140) {
+            $asciiSlug = trim(substr($asciiSlug, 0, 140), '-') ?: 'candidate';
+        }
+
+        return [
+            'sirati-cv-'.$utf8Segment.'-'.$generatedCv->id.'.pdf',
+            'sirati-cv-'.$asciiSlug.'-'.$generatedCv->id.'.pdf',
+        ];
     }
 
     public function renderPdfBlob(
@@ -162,11 +202,18 @@ class CvTemplateRenderer
 
     public function deletePdfArtifacts(int $generatedCvId): void
     {
-        Cache::lock('cv-pdf-files:'.$generatedCvId, 180)->block(180, function () use ($generatedCvId): void {
-            if (! Storage::disk('cv_pdfs')->deleteDirectory('cv-pdfs/'.$generatedCvId)) {
-                throw new \RuntimeException('Unable to delete CV PDF artifacts.');
-            }
-        });
+        try {
+            Cache::lock('cv-pdf-files:'.$generatedCvId, 60)->block(15, function () use ($generatedCvId): void {
+                if (! Storage::disk('cv_pdfs')->deleteDirectory('cv-pdfs/'.$generatedCvId)) {
+                    throw new \RuntimeException('Unable to delete CV PDF artifacts.');
+                }
+            });
+        } catch (LockTimeoutException $e) {
+            Log::warning('Timed out waiting for CV PDF delete lock; leaving artifacts for next cleanup.', [
+                'generated_cv_id' => $generatedCvId,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /** @return array{string, array{cache: string, render_ms?: float}} */
@@ -181,46 +228,54 @@ class CvTemplateRenderer
             return [$cached, ['cache' => 'hit']];
         }
 
-        return Cache::lock('cv-pdf:'.$generatedCv->id.':'.$fingerprint, 180)->block(180, function () use ($generatedCv, $template, $language, $disk, $directory, $path, $fingerprint): array {
-            // A second waiter must recheck after the first renderer publishes.
-            $cached = $this->readStoredPdf($path);
-            if ($cached !== null) {
-                return [$cached, ['cache' => 'hit']];
-            }
+        try {
+            return Cache::lock('cv-pdf:'.$generatedCv->id.':'.$fingerprint, 60)->block(15, function () use ($generatedCv, $template, $language, $disk, $directory, $path, $fingerprint): array {
+                // A second waiter must recheck after the first renderer publishes.
+                $cached = $this->readStoredPdf($path);
+                if ($cached !== null) {
+                    return [$cached, ['cache' => 'hit']];
+                }
 
-            $started = hrtime(true);
-            $rendered = $this->renderPdfBlobUncached($generatedCv, $template, $language);
-            $pdf = $rendered['bytes'];
-            $renderMs = (hrtime(true) - $started) / 1_000_000;
+                $started = hrtime(true);
+                $rendered = $this->renderPdfBlobUncached($generatedCv, $template, $language);
+                $pdf = $rendered['bytes'];
+                $renderMs = (hrtime(true) - $started) / 1_000_000;
 
-            if ($rendered['cacheable']) {
-                $group = explode('-', $fingerprint, 2)[0];
+                if ($rendered['cacheable']) {
+                    $group = explode('-', $fingerprint, 2)[0];
 
-                // Publish atomically, then prune only this template/language group.
-                Cache::lock('cv-pdf-files:'.$generatedCv->id, 180)->block(180, function () use ($generatedCv, $template, $language, $fingerprint, $disk, $directory, $path, $group, $pdf): void {
-                    // An edit during rendering must not evict its replacement.
-                    $currentCv = $generatedCv->exists ? $generatedCv->fresh() : $generatedCv;
-                    $currentTemplate = $template->exists ? $template->fresh() : $template;
-                    if ($currentCv === null || $currentTemplate === null || $this->pdfFingerprint($currentCv, $currentTemplate, $language) !== $fingerprint) {
-                        return;
-                    }
-                    $temporary = $path.'.'.Str::uuid().'.tmp';
-                    try {
-                        $disk->put($temporary, $pdf, ['visibility' => 'private']);
-                        $disk->move($temporary, $path);
-                    } finally {
-                        $disk->delete($temporary);
-                    }
-                    foreach ($disk->files($directory) as $older) {
-                        if ($older !== $path && str_starts_with(basename($older), $group.'-') && str_ends_with($older, '.pdf')) {
-                            $disk->delete($older);
+                    // Publish atomically, then prune only this template/language group.
+                    Cache::lock('cv-pdf-files:'.$generatedCv->id, 60)->block(15, function () use ($generatedCv, $template, $language, $fingerprint, $disk, $directory, $path, $group, $pdf): void {
+                        // An edit during rendering must not evict its replacement.
+                        $currentCv = $generatedCv->exists ? $generatedCv->fresh() : $generatedCv;
+                        $currentTemplate = $template->exists ? $template->fresh() : $template;
+                        if ($currentCv === null || $currentTemplate === null || $this->pdfFingerprint($currentCv, $currentTemplate, $language) !== $fingerprint) {
+                            return;
                         }
-                    }
-                });
-            }
+                        $temporary = $path.'.'.Str::uuid().'.tmp';
+                        try {
+                            $disk->put($temporary, $pdf, ['visibility' => 'private']);
+                            $disk->move($temporary, $path);
+                        } finally {
+                            $disk->delete($temporary);
+                        }
+                        foreach ($disk->files($directory) as $older) {
+                            if ($older !== $path && str_starts_with(basename($older), $group.'-') && str_ends_with($older, '.pdf')) {
+                                $disk->delete($older);
+                            }
+                        }
+                    });
+                }
 
-            return [$pdf, ['cache' => $rendered['cacheable'] ? 'miss' : 'bypass', 'render_ms' => $renderMs]];
-        });
+                return [$pdf, ['cache' => $rendered['cacheable'] ? 'miss' : 'bypass', 'render_ms' => $renderMs]];
+            });
+        } catch (LockTimeoutException $exception) {
+            throw new ServiceUnavailableHttpException(
+                5,
+                'PDF generation is temporarily busy. Please try again shortly.',
+                $exception,
+            );
+        }
     }
 
     private function readStoredPdf(string $path): ?string
@@ -243,20 +298,27 @@ class CvTemplateRenderer
         CvTemplate $template,
         string $language,
     ): array {
-        $cv = $this->viewModel($generatedCv, $template, false, $language, true);
         $typstFallback = false;
 
         if (filter_var(config('services.typst.enabled', true), FILTER_VALIDATE_BOOL)) {
             $typst = $this->typstRenderer();
             if ($typst::isAvailable()) {
                 try {
+                    $document = $this->resolvedDocumentForTypst($generatedCv, $language);
+                    $arrangedSections = $this->arrangeSections(
+                        $this->stripEditorialFromSections($document->toStructuredSections()),
+                        $template,
+                        $language,
+                    );
+
                     return [
                         'bytes' => $typst->renderPdf(
-                            document: $this->resolvedDocumentForTypst($generatedCv, $language),
+                            document: $document,
                             template: $template,
                             language: $language,
                             watermark: false,
-                            arrangedSections: ! empty($cv['structured_sections']) ? $cv['structured_sections'] : null,
+                            arrangedSections: $arrangedSections !== [] ? $arrangedSections : null,
+                            avatarPath: $this->resolveAvatarFilePath($generatedCv),
                         ),
                         'cacheable' => true,
                     ];
@@ -278,6 +340,9 @@ class CvTemplateRenderer
                 ]);
             }
         }
+
+        // Lazily build HTML viewModel (CommonMark + base64 avatar) only when mPDF fallback runs.
+        $cv = $this->viewModel($generatedCv, $template, false, $language, true);
 
         try {
             $html = $this->renderView($generatedCv, $template, $cv);
@@ -481,16 +546,23 @@ class CvTemplateRenderer
      */
     public function pdfFingerprint(GeneratedCv $generatedCv, CvTemplate $template, string $language): string
     {
-        $photoPath = $generatedCv->user?->avatar_path;
+        $photoPath = $this->sanitizedAvatarPath($generatedCv);
         $photo = ['path' => $photoPath];
         $disk = Storage::disk('public');
         clearstatcache();
-        if ($photoPath !== null && $disk->exists($photoPath)) {
-            $photo['size'] = $disk->size($photoPath);
-            $photo['mtime'] = $disk->lastModified($photoPath);
-            // Detect replacements even at the same size within one timestamp tick.
-            if ($photo['size'] <= 2 * 1024 * 1024) {
-                $photo['sha256'] = hash('sha256', $disk->get($photoPath));
+        if ($photoPath !== null) {
+            try {
+                if ($disk->fileExists($photoPath)) {
+                    $photo['size'] = $disk->size($photoPath);
+                    $photo['mtime'] = $disk->lastModified($photoPath);
+                }
+            } catch (\League\Flysystem\FilesystemException|\RuntimeException $e) {
+                Log::warning('Unable to read avatar metadata for PDF fingerprint.', [
+                    'generated_cv_id' => $generatedCv->id,
+                    'path' => $photoPath,
+                    'error' => $e->getMessage(),
+                ]);
+                $photo['error'] = 'unreadable';
             }
         }
 
@@ -542,15 +614,64 @@ class CvTemplateRenderer
     }
 
     /**
+     * Resolve the owner's avatar to a readable absolute local file path for Typst
+     * without reading or base64-encoding the file bytes in PHP.
+     */
+    private function sanitizedAvatarPath(GeneratedCv $generatedCv): ?string
+    {
+        $path = $generatedCv->user?->avatar_path;
+        if (! is_string($path)) {
+            return null;
+        }
+
+        $trimmed = trim($path);
+        if ($trimmed === '' || str_contains($trimmed, '..') || str_contains($trimmed, "\0")) {
+            return null;
+        }
+
+        return $trimmed;
+    }
+
+    private function resolveAvatarFilePath(GeneratedCv $generatedCv): ?string
+    {
+        $path = $this->sanitizedAvatarPath($generatedCv);
+        if ($path === null) {
+            return null;
+        }
+
+        $disk = Storage::disk('public');
+        try {
+            if (! $disk->fileExists($path) || $disk->size($path) > 2 * 1024 * 1024) {
+                return null;
+            }
+        } catch (\League\Flysystem\FilesystemException|\RuntimeException) {
+            return null;
+        }
+
+        $absolutePath = $disk->path($path);
+
+        return is_file($absolutePath) && is_readable($absolutePath) ? $absolutePath : null;
+    }
+
+    /**
      * The owner's profile photo, inline so both the HTML preview and mPDF can
      * show it without fetching a URL. Null without a photo, or when the file
      * is gone or too large to embed.
      */
     private function photoDataUri(GeneratedCv $generatedCv): ?string
     {
-        $path = $generatedCv->user?->avatar_path;
+        $path = $this->sanitizedAvatarPath($generatedCv);
+        if ($path === null) {
+            return null;
+        }
+
         $disk = Storage::disk('public');
-        if ($path === null || ! $disk->exists($path) || $disk->size($path) > 2 * 1024 * 1024) {
+        try {
+            if (! $disk->fileExists($path) || $disk->size($path) > 2 * 1024 * 1024) {
+                return null;
+            }
+            $bytes = (string) $disk->get($path);
+        } catch (\League\Flysystem\FilesystemException|\RuntimeException) {
             return null;
         }
 
@@ -560,7 +681,7 @@ class CvTemplateRenderer
             default => 'image/jpeg',
         };
 
-        return 'data:'.$mime.';base64,'.base64_encode((string) $disk->get($path));
+        return 'data:'.$mime.';base64,'.base64_encode($bytes);
     }
 
     private function viewFor(CvTemplate $template): string

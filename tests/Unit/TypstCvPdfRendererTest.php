@@ -165,7 +165,14 @@ class TypstCvPdfRendererTest extends TestCase
                 $this->assertDoesNotMatchRegularExpression('/(?<!\\\\)#include\b/', $cleanSource);
                 $this->assertStringContainsString('\\#include "/etc/passwd"', $cleanSource);
                 $this->assertStringContainsString('\\$100,000 + 25%', $cleanSource);
-                $this->assertStringContainsString('C\\# / .NET\\_Core \\*Lead\\* \\<Admin\\> \\[2020\\~2026\\]', $cleanSource);
+                if ($language === 'ar') {
+                    $this->assertStringContainsString(
+                        '#text(dir: ltr)[C\\#] \\/ #text(dir: ltr)[.NET\\_Core] \\*Lead\\* \\<Admin\\> \\[2020\\~2026\\]',
+                        $cleanSource,
+                    );
+                } else {
+                    $this->assertStringContainsString('C\\# / .NET\\_Core \\*Lead\\* \\<Admin\\> \\[2020\\~2026\\]', $cleanSource);
+                }
 
                 $this->assertBalancedTypstDocument($cleanSource, "{$slug} [{$language}] clean");
                 $this->assertBalancedTypstDocument($watermarkedSource, "{$slug} [{$language}] watermarked");

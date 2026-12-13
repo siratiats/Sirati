@@ -57,6 +57,7 @@ Route::middleware('throttle:60,1,mobile-public-content')->group(function () {
     Route::get('/mobile/job-news/{jobNews}', [MobileContentController::class, 'jobNewsShow']);
 });
 Route::get('/generated-cvs/{generatedCv}/pdf', [GeneratedCvController::class, 'downloadPdf'])
+    ->middleware('throttle:pdf')
     ->name('api.generated-cvs.pdf');
 
 Route::middleware('auth:sanctum')->group(function () {
@@ -127,8 +128,10 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middleware('throttle:ai-light');
         Route::post('/generated-cvs/enhance-field', [GeneratedCvController::class, 'enhanceField'])
             ->middleware('throttle:ai-light');
-        Route::get('/generated-cvs/{generatedCv}/download', [GeneratedCvController::class, 'downloadPdfApi']);
-        Route::get('/generated-cvs/{generatedCv}/preview', [GeneratedCvController::class, 'previewHtmlApi']);
+        Route::get('/generated-cvs/{generatedCv}/download', [GeneratedCvController::class, 'downloadPdfApi'])
+            ->middleware('throttle:pdf');
+        Route::get('/generated-cvs/{generatedCv}/preview', [GeneratedCvController::class, 'previewHtmlApi'])
+            ->middleware('throttle:pdf');
         Route::get('/generated-cvs/{generatedCv}/template-switch', [GeneratedCvController::class, 'previewTemplateSwitch']);
         Route::get('/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'showApi']);
         Route::match(['put', 'patch'], '/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'updateApi'])

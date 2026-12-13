@@ -3,7 +3,9 @@
 namespace App\Http\Requests\Cv;
 
 use App\Models\GeneratedCv;
+use App\Services\Cv\TypstCvPdfRenderer;
 use App\Services\Subscriptions\SubscriptionGate;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreGeneratedCvRequest extends FormRequest
@@ -25,15 +27,26 @@ class StoreGeneratedCvRequest extends FormRequest
     {
         $merge = [];
 
-        if ($this->has('email')) {
-            $merge['email'] = strtolower(trim((string) $this->input('email')));
+        if ($this->has('email') && is_string($this->input('email'))) {
+            $merge['email'] = strtolower(trim(str_replace("\0", '', $this->input('email'))));
         }
-        if ($this->has('full_name')) {
-            $merge['full_name'] = trim((string) $this->input('full_name'));
+        if ($this->has('full_name') && is_string($this->input('full_name'))) {
+            $merge['full_name'] = trim(str_replace("\0", '', $this->input('full_name')));
         }
         if ($this->has('linkedin')) {
             $raw = $this->input('linkedin');
-            $merge['linkedin'] = is_string($raw) && trim($raw) !== '' ? trim($raw) : null;
+            if (is_string($raw)) {
+                $trimmed = trim(str_replace("\0", '', $raw));
+                if ($trimmed === '') {
+                    $merge['linkedin'] = null;
+                } elseif (preg_match('/^[a-z][a-z0-9+.\-]*:/i', $trimmed) !== 1) {
+                    $normalized = TypstCvPdfRenderer::normalizeHttpUrl($trimmed);
+                    $merge['linkedin'] = $normalized ?? $trimmed;
+                } else {
+                    $merge['linkedin'] = $trimmed;
+                }
+            }
+            // Leave non-string values (e.g., arrays) untouched so Laravel's `string` rule returns 422.
         }
 
         if ($merge !== []) {
@@ -46,7 +59,8 @@ class StoreGeneratedCvRequest extends FormRequest
      */
     public function rules(): array
     {
-        $hasProjects = mb_strlen(trim((string) $this->input('projects_input', ''))) >= 40;
+        $projectsRaw = $this->input('projects_input', '');
+        $hasProjects = is_string($projectsRaw) && mb_strlen(trim($projectsRaw)) >= 40;
         $relaxExperience = $this->boolean('is_fresh_graduate') || $hasProjects;
 
         return [
@@ -57,7 +71,18 @@ class StoreGeneratedCvRequest extends FormRequest
                 'nullable',
                 'string',
                 'max:255',
-                'not_regex:/^\s*(javascript|data|vbscript|file):/i',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (! is_string($value) || $value === '') {
+                        return;
+                    }
+
+                    if (
+                        preg_match('/^https?:\/\//i', $value) !== 1
+                        || TypstCvPdfRenderer::normalizeHttpUrl($value) === null
+                    ) {
+                        $fail('The :attribute must be a valid http or https URL.');
+                    }
+                },
             ],
             'location' => ['nullable', 'string', 'max:160'],
             'target_job_title' => ['required', 'string', 'max:160'],

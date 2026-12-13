@@ -188,5 +188,14 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('landing-leads', static function (Request $request): Limit {
             return Limit::perMinute(5)->by('landing-leads:'.$request->ip());
         });
+
+        RateLimiter::for('pdf', static function (Request $request): Limit {
+            $userId = $request->user()?->id;
+            if ($userId !== null) {
+                return Limit::perMinute(20)->by('pdf:user:'.$userId);
+            }
+
+            return Limit::perMinute(20)->by('pdf:ip:'.$request->ip());
+        });
     }
 }

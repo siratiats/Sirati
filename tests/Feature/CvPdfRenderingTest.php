@@ -37,7 +37,7 @@ class CvPdfRenderingTest extends TestCase
 
         $this->assertStringContainsString('candidate@example.com', $html);
         $this->assertMatchesRegularExpression(
-            '/<div class="contact">\s*<span class="contact-item">candidate@example\.com<\/span>\s*<\/div>/',
+            '/<div class="contact">\s*<span class="contact-item"><a href="mailto:candidate@example\.com">candidate@example\.com<\/a><\/span>\s*<\/div>/',
             $html,
         );
         $this->assertStringNotContainsString('<span class="contact-separator">', $html);
@@ -72,7 +72,8 @@ class CvPdfRenderingTest extends TestCase
         $contentHtml = (string) data_get($renderer->viewModel($cv, $template), 'contentHtml');
 
         $this->assertSame(1, substr_count($html, '<h1 class="name">Ahmed Ali</h1>'));
-        $this->assertSame(1, substr_count($html, 'candidate@example.com'));
+        $this->assertSame(1, substr_count(strip_tags($html), 'candidate@example.com'));
+        $this->assertStringNotContainsString('candidate@example.com', $contentHtml);
         $this->assertStringStartsWith('<h2>Experience</h2>', trim($contentHtml));
         $this->assertStringNotContainsString('<h1>Ahmed Ali</h1>', $contentHtml);
     }

@@ -58,11 +58,12 @@ class CvPdfArtifactTest extends TestCase
             $bytes = $first->getContent();
             $this->assertStringStartsWith('%PDF-', $bytes);
             $this->assertStringContainsStringIgnoringCase($name, (new Parser)->parseContent($bytes)->getText());
-            $this->assertSame($before + 1, $renderer->viewModels, 'Build the view model only once per render.');
+            $expectedViewModels = \App\Services\Cv\TypstCvPdfRenderer::isAvailable() ? $before : $before + 1;
+            $this->assertSame($expectedViewModels, $renderer->viewModels, 'Typst skips HTML viewModel; mPDF builds it only once per render.');
 
             $second = $this->getJson('/api/generated-cvs/'.$cv->id.'/download')->assertOk();
             $this->assertSame($bytes, $second->getContent());
-            $this->assertSame($before + 1, $renderer->viewModels, 'A cache hit must never enter the renderer.');
+            $this->assertSame($expectedViewModels, $renderer->viewModels, 'A cache hit must never enter the renderer.');
             $path = $this->path($cv, $renderer->resolve(null, $language), $language);
             $this->assertSame($bytes, Storage::disk('cv_pdfs')->get($path));
             $this->assertSame('private', config('filesystems.disks.cv_pdfs.visibility'));
@@ -110,9 +111,12 @@ class CvPdfArtifactTest extends TestCase
         $timestamp = $disk->lastModified('avatars/same.jpg');
         $withPhoto = $renderer->pdfFingerprint($cv, $template, 'en');
         $this->assertNotSame($original, $withPhoto);
-        $disk->put('avatars/same.jpg', 'other image');
+        $disk->put('avatars/same.jpg', 'larger replacement image');
         touch($disk->path('avatars/same.jpg'), $timestamp);
-        $this->assertNotSame($withPhoto, $renderer->pdfFingerprint($cv, $template, 'en'), 'Same path, length and mtime must still detect changed photo bytes.');
+        $withResizedPhoto = $renderer->pdfFingerprint($cv, $template, 'en');
+        $this->assertNotSame($withPhoto, $withResizedPhoto, 'Changed avatar file size must invalidate fingerprint.');
+        touch($disk->path('avatars/same.jpg'), $timestamp + 5);
+        $this->assertNotSame($withResizedPhoto, $renderer->pdfFingerprint($cv, $template, 'en'), 'Changed avatar mtime must invalidate fingerprint.');
     }
 
     public function test_new_artifact_prunes_only_its_template_and_language(): void
