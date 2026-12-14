@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\I18nController;
 use App\Http\Controllers\Api\SubscriptionPlanController;
 use App\Http\Controllers\Api\SubscriptionWebhookController;
 use App\Http\Controllers\Api\TelemetryController;
+use App\Http\Controllers\Api\VaultController;
 use App\Http\Controllers\CvAnalysisController;
 use App\Http\Controllers\FcmTokenController;
 use App\Http\Controllers\GeneratedCvController;
@@ -141,5 +142,18 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middleware('throttle:ai-heavy');
         Route::delete('/generated-cvs/{generatedCv}', [GeneratedCvController::class, 'destroyApi']);
         Route::post('/generated-cvs/{generatedCv}/duplicate', [GeneratedCvController::class, 'duplicateApi']);
+
+        // Document Vault ("ملفاتي / مخزن الملفات" — Pro-only storage + 1-year retention)
+        Route::get('/vault/overview', [VaultController::class, 'overview']);
+        Route::post('/vault/folders', [VaultController::class, 'storeFolder']);
+        Route::patch('/vault/folders/{folder}', [VaultController::class, 'updateFolder']);
+        Route::delete('/vault/folders/{folder}', [VaultController::class, 'destroyFolder']);
+        Route::get('/vault/folders/{folder}/files', [VaultController::class, 'listFiles']);
+        Route::post('/vault/folders/{folder}/files', [VaultController::class, 'storeFile'])
+            ->middleware('throttle:30,1,vault-upload');
+        Route::patch('/vault/files/{file}', [VaultController::class, 'updateFile']);
+        Route::get('/vault/files/{file}/download', [VaultController::class, 'downloadFile'])
+            ->middleware('throttle:60,1,vault-download');
+        Route::delete('/vault/files/{file}', [VaultController::class, 'destroyFile']);
     });
 });

@@ -25,6 +25,20 @@ return [
         'daily_limit' => env('JOB_MATCH_DAILY_LIMIT', 20),
     ],
 
+    // Document Vault ("ملفاتي / مخزن الملفات"): Pro-only storage with 1-year
+    // post-expiry retention (after a 3-day billing retry grace window) followed
+    // by automatic deletion. Disk-agnostic (`VAULT_DISK=vault_local` -> `s3`/R2).
+    'vault' => [
+        'disk' => env('VAULT_DISK', 'vault_local'),
+        'max_storage_bytes' => (int) env('VAULT_MAX_STORAGE_BYTES', 150 * 1024 * 1024), // 150 MB
+        'max_file_bytes' => (int) env('VAULT_MAX_FILE_BYTES', 10 * 1024 * 1024), // 10 MB
+        'max_files' => (int) env('VAULT_MAX_FILES', 100),
+        'max_folders' => (int) env('VAULT_MAX_FOLDERS', 20),
+        'retention_days' => (int) env('VAULT_RETENTION_DAYS', 365),
+        'billing_grace_days' => (int) env('VAULT_BILLING_GRACE_DAYS', 3),
+        'min_free_disk_bytes' => (int) env('VAULT_MIN_FREE_DISK_BYTES', 5 * 1024 * 1024 * 1024), // 5 GB floor
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | What the free tier keeps

@@ -359,6 +359,7 @@ class MobileAuthController extends Controller
         // Hard-delete owned content first. CV tables use nullOnDelete FKs, so
         // without this step rows would remain with user_id = null (privacy risk).
         $user->cvAnalyses()->delete();
+        app(\App\Services\Vault\VaultStorageService::class)->purgeUserVault($user);
         $pdfRenderer = app(CvTemplateRenderer::class);
         $cvIds = $user->generatedCvs()->pluck('id');
         foreach ($cvIds as $cvId) {

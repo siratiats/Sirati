@@ -38,6 +38,14 @@ return [
             'throw' => true,
         ],
 
+        'vault_local' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/vault'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => true,
+        ],
+
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),

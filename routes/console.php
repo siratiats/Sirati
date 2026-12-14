@@ -30,3 +30,9 @@ Schedule::command('jobs:check-dead-links --limit=150')
 Schedule::command('notifications:plan-daily')
     ->everyFifteenMinutes()
     ->withoutOverlapping();
+
+// Freeze expired Pro document vaults (after 3-day billing grace), send 30d/7d warnings,
+// and permanently auto-delete files after 365 days of inactivity.
+Schedule::command('vault:prune-expired')
+    ->dailyAt('04:00')
+    ->withoutOverlapping();

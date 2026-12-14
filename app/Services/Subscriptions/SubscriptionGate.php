@@ -86,6 +86,26 @@ class SubscriptionGate
         return $this->hasFullAccess($user) || $this->freeAllowsEnhancements();
     }
 
+    /**
+     * Document Vault ("ملفاتي / مخزن الملفات"): Pro-only for creating folders,
+     * uploading/scanning new files, renaming, and downloading stored files.
+     * Fails closed when monetization config is missing/malformed.
+     */
+    public function allowsVault(?User $user): bool
+    {
+        return $this->hasFullAccess($user);
+    }
+
+    public function assertCanUseVault(?User $user): void
+    {
+        if (! $this->allowsVault($user)) {
+            throw new SubscriptionRequiredException(
+                feature: 'vault',
+                messageKey: 'serverPaywallDownload',
+            );
+        }
+    }
+
     private function freeAllowsDownload(): bool
     {
         return (bool) config('monetization.free.download', false);

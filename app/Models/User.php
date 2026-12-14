@@ -58,6 +58,10 @@ class User extends Authenticatable implements MustVerifyEmail
             'is_premium' => 'boolean',
             'premium_until' => 'datetime',
             'admin_premium_until' => 'datetime',
+            'vault_frozen_since' => 'datetime',
+            'vault_delete_after' => 'datetime',
+            'vault_warned_30d_at' => 'datetime',
+            'vault_warned_7d_at' => 'datetime',
         ];
     }
 
@@ -133,6 +137,11 @@ class User extends Authenticatable implements MustVerifyEmail
             'subscription_plan_id' => $planId,
             'subscription_provider' => $provider,
             'subscription_external_id' => $externalId,
+            // Renewing immediately unfreezes the user's Document Vault and clears deletion timers.
+            'vault_frozen_since' => null,
+            'vault_delete_after' => null,
+            'vault_warned_30d_at' => null,
+            'vault_warned_7d_at' => null,
         ])->save();
     }
 
@@ -240,6 +249,16 @@ class User extends Authenticatable implements MustVerifyEmail
     public function generatedCvs(): HasMany
     {
         return $this->hasMany(GeneratedCv::class);
+    }
+
+    public function vaultFolders(): HasMany
+    {
+        return $this->hasMany(VaultFolder::class);
+    }
+
+    public function vaultFiles(): HasMany
+    {
+        return $this->hasMany(VaultFile::class);
     }
 
     public function mobileNotifications(): HasMany
