@@ -94,18 +94,43 @@ class HealthMonitor
     }
 
     /**
+     * All queues actively processed by Supervisor workers (default, pdf, ai, notifications).
+     *
+     * @return list<string>
+     */
+    private function monitoredQueues(array $connection): array
+    {
+        $candidates = [
+            (string) ($connection['queue'] ?? 'default'),
+            (string) config('cv_pdf.queue', 'pdf'),
+            (string) config('services.cv_ai.queue', 'ai'),
+            'notifications',
+        ];
+
+        $unique = [];
+        foreach ($candidates as $name) {
+            $trimmed = trim($name);
+            if ($trimmed !== '' && ! in_array($trimmed, $unique, true)) {
+                $unique[] = $trimmed;
+            }
+        }
+
+        return $unique !== [] ? $unique : ['default'];
+    }
+
+    /**
      * @return array{0: int, 1: int} [queue size, oldest pending job age in seconds]
      */
     private function databaseQueueAge(array $connection): array
     {
         $table = (string) ($connection['table'] ?? 'jobs');
-        $queue = (string) ($connection['queue'] ?? 'default');
+        $queues = $this->monitoredQueues($connection);
         $dbConnection = $connection['connection'] ?? null;
 
         // Pending only, mirroring the Redis list: reserved rows are running
         // (up to the 180s job timeout) and future rows are delayed, not stuck.
         $query = DB::connection($dbConnection)->table($table)
-            ->where('queue', $queue)
+            ->whereIn('queue', $queues)
             ->whereNull('reserved_at')
             ->where('available_at', '<=', now()->getTimestamp());
 
@@ -130,31 +155,39 @@ class HealthMonitor
     private function redisQueueAge(array $connection): array
     {
         $redisConnection = (string) ($connection['connection'] ?? 'default');
-        $queue = (string) ($connection['queue'] ?? 'default');
-        $key = 'queues:'.$queue;
-
         $redis = Redis::connection($redisConnection);
+        $totalSize = 0;
+        $maxAge = 0;
 
-        $queueSize = (int) $redis->llen($key);
+        foreach ($this->monitoredQueues($connection) as $queue) {
+            $key = 'queues:'.$queue;
+            $queueSize = (int) $redis->llen($key);
 
-        if ($queueSize <= 0) {
-            return [0, 0];
+            if ($queueSize <= 0) {
+                continue;
+            }
+
+            $totalSize += $queueSize;
+            $payload = $redis->lindex($key, 0);
+
+            if (! is_string($payload) || $payload === '') {
+                throw new RuntimeException("Queue health check: Redis queue [{$queue}] is non-empty but its oldest job payload was not readable.");
+            }
+
+            $decoded = json_decode($payload, true);
+            $createdAt = is_array($decoded) ? ($decoded['createdAt'] ?? null) : null;
+
+            if (! is_numeric($createdAt)) {
+                throw new RuntimeException("Queue health check: Redis queue [{$queue}] oldest job payload has no push time (createdAt).");
+            }
+
+            $age = max(0, now()->getTimestamp() - (int) $createdAt);
+            if ($age > $maxAge) {
+                $maxAge = $age;
+            }
         }
 
-        $payload = $redis->lindex($key, 0);
-
-        if (! is_string($payload) || $payload === '') {
-            throw new RuntimeException('Queue health check: Redis queue is non-empty but its oldest job payload was not readable.');
-        }
-
-        $decoded = json_decode($payload, true);
-        $createdAt = is_array($decoded) ? ($decoded['createdAt'] ?? null) : null;
-
-        if (! is_numeric($createdAt)) {
-            throw new RuntimeException('Queue health check: Redis queue oldest job payload has no push time (createdAt).');
-        }
-
-        return [$queueSize, max(0, now()->getTimestamp() - (int) $createdAt)];
+        return [$totalSize, $maxAge];
     }
 
     /**

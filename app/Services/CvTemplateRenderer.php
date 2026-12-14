@@ -358,13 +358,7 @@ class CvTemplateRenderer
         }
 
         $tempDir = storage_path('app/mpdf');
-        if (! is_dir($tempDir) && ! mkdir($tempDir, 0750, true) && ! is_dir($tempDir)) {
-            throw new \RuntimeException('Unable to create mPDF temp directory.');
-        }
         $fontCacheDir = $tempDir.DIRECTORY_SEPARATOR.'ttfontdata';
-        if (! is_dir($fontCacheDir) && ! mkdir($fontCacheDir, 0750, true) && ! is_dir($fontCacheDir)) {
-            throw new \RuntimeException('Unable to create mPDF font cache directory.');
-        }
 
         $defaultFont = $language === 'ar' ? 'ibmplexsansarabic' : 'liberationsans';
 
@@ -394,13 +388,22 @@ class CvTemplateRenderer
             'BI' => 'LiberationSans-BoldItalic.ttf',
         ];
 
-        @ini_set('memory_limit', '512M');
+        $previousBacktrack = ini_get('pcre.backtrack_limit');
+        $currentMemBytes = $this->parseIniBytes((string) ini_get('memory_limit'));
+        if ($currentMemBytes > 0 && $currentMemBytes < 512 * 1024 * 1024) {
+            @ini_set('memory_limit', '512M');
+        }
         @ini_set('pcre.backtrack_limit', '10000000');
-        if (! app()->runningUnitTests()) {
+        // Never arm max_execution_time in CLI queue workers (it counts cumulative
+        // CPU time across jobs and kills long-lived daemons).
+        if (PHP_SAPI !== 'cli' && ! app()->runningUnitTests()) {
             @set_time_limit(120);
         }
 
         try {
+            $this->ensureDirectory($tempDir);
+            $this->ensureDirectory($fontCacheDir);
+
             $pdf = $this->createMpdf([
                 'mode' => 'utf-8',
                 'format' => 'A4',
@@ -450,14 +453,48 @@ class CvTemplateRenderer
                 'generated_cv_id' => $generatedCv->id,
                 'error' => $e->getMessage(),
             ]);
-            report($e);
 
             throw new ServiceUnavailableHttpException(
                 5,
-                'PDF generation is temporarily unavailable. Please try again shortly.',
+                'Service Unavailable',
                 $e,
             );
+        } finally {
+            if (is_string($previousBacktrack) && $previousBacktrack !== '') {
+                @ini_set('pcre.backtrack_limit', $previousBacktrack);
+            }
         }
+    }
+
+    private function ensureDirectory(string $path): void
+    {
+        if (is_dir($path)) {
+            return;
+        }
+
+        @mkdir($path, 0750, true);
+        clearstatcache(true, $path);
+        if (! is_dir($path)) {
+            throw new \RuntimeException('Unable to create directory: '.$path);
+        }
+    }
+
+    private function parseIniBytes(string $value): int
+    {
+        $trimmed = trim($value);
+        if ($trimmed === '' || $trimmed === '-1') {
+            return -1;
+        }
+
+        $unit = strtolower(substr($trimmed, -1));
+        $num = (int) $trimmed;
+
+        return match ($unit) {
+            'g' => $num * 1024 * 1024 * 1024,
+            'm' => $num * 1024 * 1024,
+            'k' => $num * 1024,
+            default => $num,
+        };
     }
 
     /**
@@ -619,77 +656,6 @@ class CvTemplateRenderer
         $normalized = json_decode(json_encode($inputs, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
 
         return $group.'-'.hash('sha256', json_encode($canonical($normalized), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
-    }
-
-    /**
-     * Resolve the owner's avatar to a readable absolute local file path for Typst
-     * without reading or base64-encoding the file bytes in PHP.
-     */
-    private function sanitizedAvatarPath(GeneratedCv $generatedCv): ?string
-    {
-        $path = $generatedCv->user?->avatar_path;
-        if (! is_string($path)) {
-            return null;
-        }
-
-        $trimmed = trim($path);
-        if ($trimmed === '' || str_contains($trimmed, '..') || str_contains($trimmed, "\0")) {
-            return null;
-        }
-
-        return $trimmed;
-    }
-
-    private function resolveAvatarFilePath(GeneratedCv $generatedCv): ?string
-    {
-        $path = $this->sanitizedAvatarPath($generatedCv);
-        if ($path === null) {
-            return null;
-        }
-
-        $disk = Storage::disk('public');
-        try {
-            if (! $disk->fileExists($path) || $disk->size($path) > 2 * 1024 * 1024) {
-                return null;
-            }
-        } catch (\League\Flysystem\FilesystemException|\RuntimeException) {
-            return null;
-        }
-
-        $absolutePath = $disk->path($path);
-
-        return is_file($absolutePath) && is_readable($absolutePath) ? $absolutePath : null;
-    }
-
-    /**
-     * The owner's profile photo, inline so both the HTML preview and mPDF can
-     * show it without fetching a URL. Null without a photo, or when the file
-     * is gone or too large to embed.
-     */
-    private function photoDataUri(GeneratedCv $generatedCv): ?string
-    {
-        $path = $this->sanitizedAvatarPath($generatedCv);
-        if ($path === null) {
-            return null;
-        }
-
-        $disk = Storage::disk('public');
-        try {
-            if (! $disk->fileExists($path) || $disk->size($path) > 2 * 1024 * 1024) {
-                return null;
-            }
-            $bytes = (string) $disk->get($path);
-        } catch (\League\Flysystem\FilesystemException|\RuntimeException) {
-            return null;
-        }
-
-        $mime = match (strtolower(pathinfo($path, PATHINFO_EXTENSION))) {
-            'png' => 'image/png',
-            'webp' => 'image/webp',
-            default => 'image/jpeg',
-        };
-
-        return 'data:'.$mime.';base64,'.base64_encode($bytes);
     }
 
     private function viewFor(CvTemplate $template): string

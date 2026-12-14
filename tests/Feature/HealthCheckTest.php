@@ -256,12 +256,23 @@ class HealthCheckTest extends TestCase
         Cache::put('test:health:queue-heartbeat', now()->getTimestamp(), 120);
     }
 
-    private function mockRedisQueue(int $size, ?string $headPayload): void
+    public function test_health_endpoint_detects_stale_jobs_on_dedicated_ai_and_pdf_redis_queues(): void
+    {
+        foreach (['ai', 'pdf'] as $queue) {
+            $this->configureRedisQueueHealth();
+            $this->mockRedisQueue(1, $this->redisPayload(now()->getTimestamp() - 180), $queue);
+
+            $this->get('/up')->assertStatus(500);
+        }
+    }
+
+    private function mockRedisQueue(int $size, ?string $headPayload, string $targetQueue = 'default'): void
     {
         $redis = Mockery::mock();
-        $redis->shouldReceive('llen')->with('queues:default')->andReturn($size);
+        $redis->shouldReceive('llen')->with('queues:'.$targetQueue)->andReturn($size);
+        $redis->shouldReceive('llen')->withAnyArgs()->andReturn(0);
         if ($size > 0) {
-            $redis->shouldReceive('lindex')->with('queues:default', 0)->andReturn($headPayload);
+            $redis->shouldReceive('lindex')->with('queues:'.$targetQueue, 0)->andReturn($headPayload);
         }
         Redis::shouldReceive('connection')->with('default')->andReturn($redis);
     }
