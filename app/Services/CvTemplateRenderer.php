@@ -30,7 +30,7 @@ class CvTemplateRenderer
      * Bump when template HTML, fonts, or renderer behaviour changes so a
      * stored PDF from a previous deploy cannot outlive the new code.
      */
-    public const RENDERER_VERSION = '10';
+    public const RENDERER_VERSION = '11';
 
     public function __construct(
         private readonly CvMarkdownRenderer $markdownRenderer,
@@ -318,7 +318,7 @@ class CvTemplateRenderer
                             language: $language,
                             watermark: false,
                             arrangedSections: $arrangedSections !== [] ? $arrangedSections : null,
-                            avatarPath: $this->resolveAvatarFilePath($generatedCv),
+                            avatarPath: null,
                         ),
                         'cacheable' => true,
                     ];
@@ -431,22 +431,6 @@ class CvTemplateRenderer
         if (trim($css) !== '') {
             $pdf->WriteHTML($css, HTMLParserMode::HEADER_CSS);
         }
-
-        // Move inline base64 profile photos into mPDF's binary imageVars so
-        // large avatars (up to 2 MB -> ~2.7 MB base64) never exceed mPDF's
-        // pcre.backtrack_limit (1,000,000 bytes) in WriteHTML().
-        $photoUri = $cv['candidate']['photo'] ?? null;
-        if (
-            is_string($photoUri)
-            && preg_match('/^data:image\/[a-z0-9.+-]+;base64,(.+)$/i', $photoUri, $imgMatch) === 1
-        ) {
-            $decoded = base64_decode($imgMatch[1], true);
-            if (is_string($decoded) && $decoded !== '') {
-                $pdf->imageVars['candidate_photo'] = $decoded;
-                $body = str_replace($photoUri, 'var:candidate_photo', $body);
-            }
-        }
-
         $pdf->WriteHTML($this->markdownRenderer->preparePdfHtml($body, $language), HTMLParserMode::HTML_BODY);
 
         return [
@@ -524,7 +508,7 @@ class CvTemplateRenderer
                 'linkedin' => $this->formatPdfText($linkedin, $language),
                 'location' => $this->formatPdfText($location, $language),
                 'contacts' => $contacts,
-                'photo' => $this->photoDataUri($generatedCv),
+                'photo' => null,
             ],
             'contentHtml' => $contentHtml,
             'structured_sections' => $structuredSections,
@@ -562,26 +546,6 @@ class CvTemplateRenderer
      */
     public function pdfFingerprint(GeneratedCv $generatedCv, CvTemplate $template, string $language): string
     {
-        $photoPath = $this->sanitizedAvatarPath($generatedCv);
-        $photo = ['path' => $photoPath];
-        $disk = Storage::disk('public');
-        clearstatcache();
-        if ($photoPath !== null) {
-            try {
-                if ($disk->fileExists($photoPath)) {
-                    $photo['size'] = $disk->size($photoPath);
-                    $photo['mtime'] = $disk->lastModified($photoPath);
-                }
-            } catch (\League\Flysystem\FilesystemException|\RuntimeException $e) {
-                Log::warning('Unable to read avatar metadata for PDF fingerprint.', [
-                    'generated_cv_id' => $generatedCv->id,
-                    'path' => $photoPath,
-                    'error' => $e->getMessage(),
-                ]);
-                $photo['error'] = 'unreadable';
-            }
-        }
-
         // A stable group lets pruning retain other templates and languages.
         $group = hash('sha256', $template->slug.'|'.$language);
 
@@ -610,7 +574,6 @@ class CvTemplateRenderer
             ],
             'template_defaults' => config('cv_templates'),
             'language' => $language,
-            'photo' => $photo,
         ];
 
         // Model hydration and JSON object key ordering must not change identity.

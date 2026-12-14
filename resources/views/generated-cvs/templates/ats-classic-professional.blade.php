@@ -101,9 +101,6 @@
 </head>
 <body>
     <div class="header">
-        @if (! empty($cv['candidate']['photo']))
-            <img class="photo" src="{{ $cv['candidate']['photo'] }}" alt="">
-        @endif
         <h1 class="name">{{ $cv['candidate']['name'] }}</h1>
         @if (filled($cv['candidate']['target_job_title']))
             <div class="headline">{{ $cv['candidate']['target_job_title'] }}</div>

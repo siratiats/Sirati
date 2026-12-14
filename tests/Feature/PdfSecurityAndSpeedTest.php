@@ -146,7 +146,7 @@ class PdfSecurityAndSpeedTest extends TestCase
         $this->assertNotEmpty($fingerprint);
     }
 
-    public function test_pdf_fingerprint_detects_avatar_path_size_and_mtime_changes(): void
+    public function test_pdf_fingerprint_ignores_profile_avatar_changes(): void
     {
         $cv = $this->createCv();
         $renderer = app(CvTemplateRenderer::class);
@@ -159,27 +159,8 @@ class PdfSecurityAndSpeedTest extends TestCase
         $cv->user->forceFill(['avatar_path' => 'avatars/user-1.jpg'])->save();
         $cv = $cv->fresh();
 
-        $mtime = $disk->lastModified('avatars/user-1.jpg');
         $fp1 = $renderer->pdfFingerprint($cv, $template, 'en');
-        $this->assertNotSame($withoutAvatar, $fp1, 'Adding avatar must change fingerprint.');
-
-        // Change file size at same mtime.
-        $disk->put('avatars/user-1.jpg', str_repeat('b', 128));
-        touch($disk->path('avatars/user-1.jpg'), $mtime);
-        $fp2 = $renderer->pdfFingerprint($cv, $template, 'en');
-        $this->assertNotSame($fp1, $fp2, 'Changing avatar file size must change fingerprint.');
-
-        // Change mtime at same size.
-        touch($disk->path('avatars/user-1.jpg'), $mtime + 10);
-        $fp3 = $renderer->pdfFingerprint($cv, $template, 'en');
-        $this->assertNotSame($fp2, $fp3, 'Changing avatar mtime must change fingerprint.');
-
-        // Change path with same content & mtime.
-        $disk->put('avatars/user-1-v2.jpg', str_repeat('b', 128));
-        touch($disk->path('avatars/user-1-v2.jpg'), $mtime + 10);
-        $cv->user->forceFill(['avatar_path' => 'avatars/user-1-v2.jpg'])->save();
-        $fp4 = $renderer->pdfFingerprint($cv->fresh(), $template, 'en');
-        $this->assertNotSame($fp3, $fp4, 'Changing avatar path must change fingerprint.');
+        $this->assertSame($withoutAvatar, $fp1, 'Account profile avatars must not affect ATS CV PDF fingerprints.');
     }
 
     public function test_typst_render_skips_view_model_and_mpdf_fallback_lazily_builds_it(): void
@@ -245,7 +226,7 @@ class PdfSecurityAndSpeedTest extends TestCase
         $bytes = $countingRenderer->renderPdfBlob($cv, $template, 'en');
         $this->assertStringStartsWith('%PDF-', $bytes);
         $this->assertSame(0, $countingRenderer->viewModelCalls, 'Typst path must not build HTML viewModel.');
-        $this->assertSame(Storage::disk('public')->path('avatars/typst-test.jpg'), $fakeTypst->lastAvatarPath);
+        $this->assertNull($fakeTypst->lastAvatarPath, 'ATS CV PDFs must not pass account profile avatars to Typst.');
 
         // Path 2: Typst fails -> falls back to mPDF and lazily builds viewModel() once.
         $cv2 = $this->createCv(['full_name' => 'Fallback Candidate']);
@@ -306,6 +287,7 @@ class PdfSecurityAndSpeedTest extends TestCase
         $pdf = $renderer->renderPdfBlob($cv->fresh('user'), $template, 'en');
 
         $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertStringNotContainsString('/Subtype /Image', $pdf);
         $this->assertGreaterThan(5_000, strlen($pdf));
     }
 

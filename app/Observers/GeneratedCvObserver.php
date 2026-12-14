@@ -28,13 +28,8 @@ class GeneratedCvObserver
 
     public function userUpdated(User $user): void
     {
-        if (! $user->wasChanged('avatar_path')) {
-            return;
-        }
-
-        // uploadAvatar always assigns a new UUID path, including replacements.
-        $user->generatedCvs()->where('ai_status', AiStatus::Completed->value)
-            ->each(fn (GeneratedCv $cv) => $this->dispatch($cv));
+        // Account profile avatars are intentionally excluded from ATS CV PDFs,
+        // so avatar changes do not invalidate or re-render CV artifacts.
     }
 
     private function dispatch(GeneratedCv $cv): void

@@ -106,17 +106,11 @@ class CvPdfArtifactTest extends TestCase
 
         $cv->user->forceFill(['avatar_path' => 'avatars/same.jpg'])->save();
         $cv = $cv->fresh();
-        $disk = Storage::disk('public');
-        $disk->put('avatars/same.jpg', 'first image');
-        $timestamp = $disk->lastModified('avatars/same.jpg');
-        $withPhoto = $renderer->pdfFingerprint($cv, $template, 'en');
-        $this->assertNotSame($original, $withPhoto);
-        $disk->put('avatars/same.jpg', 'larger replacement image');
-        touch($disk->path('avatars/same.jpg'), $timestamp);
-        $withResizedPhoto = $renderer->pdfFingerprint($cv, $template, 'en');
-        $this->assertNotSame($withPhoto, $withResizedPhoto, 'Changed avatar file size must invalidate fingerprint.');
-        touch($disk->path('avatars/same.jpg'), $timestamp + 5);
-        $this->assertNotSame($withResizedPhoto, $renderer->pdfFingerprint($cv, $template, 'en'), 'Changed avatar mtime must invalidate fingerprint.');
+        $this->assertSame(
+            $original,
+            $renderer->pdfFingerprint($cv, $template, 'en'),
+            'Profile avatar changes must not alter ATS CV PDF fingerprints.'
+        );
     }
 
     public function test_new_artifact_prunes_only_its_template_and_language(): void
@@ -202,7 +196,7 @@ class CvPdfArtifactTest extends TestCase
         Queue::assertPushed(RenderCvPdfJob::class, 2);
         Storage::disk('public')->put('avatars/new.jpg', 'first image');
         $cv->user->forceFill(['avatar_path' => 'avatars/new.jpg'])->save();
-        Queue::assertPushed(RenderCvPdfJob::class, 3);
+        Queue::assertPushed(RenderCvPdfJob::class, 2);
         $first->handle(app(CvTemplateRenderer::class));
         $this->assertSame([], Storage::disk('cv_pdfs')->files('cv-pdfs/'.$cv->id), 'Obsolete jobs must not publish stale artifacts.');
     }
@@ -251,11 +245,7 @@ class CvPdfArtifactTest extends TestCase
             ], ['Accept' => 'application/json'])->assertOk();
             $owner->refresh();
             $paths[] = $owner->avatar_path;
-            Queue::assertPushed(RenderCvPdfJob::class, $upload * count($cvs));
-            foreach ($cvs as $cv) {
-                Queue::assertPushed(RenderCvPdfJob::class, fn ($job) => $job->generatedCvId === $cv->id
-                    && $job->fingerprint === app(CvTemplateRenderer::class)->pdfFingerprint($cv->fresh(), app(CvTemplateRenderer::class)->resolve(null, $cv->language), $cv->language));
-            }
+            Queue::assertNotPushed(RenderCvPdfJob::class);
         }
         $this->assertCount(count($paths), array_unique($paths), 'Every upload must get a different path, even with the same filename and extension.');
 
@@ -275,7 +265,7 @@ class CvPdfArtifactTest extends TestCase
         Queue::assertNotPushed(RenderCvPdfJob::class);
         $this->app->instance(CvTemplateRenderer::class, $renderer);
         $this->deleteJson('/api/auth/avatar')->assertOk();
-        Queue::assertPushed(RenderCvPdfJob::class, count($cvs));
+        Queue::assertNotPushed(RenderCvPdfJob::class);
     }
 
     public function test_deleting_a_cv_removes_all_its_artifacts_and_preserves_other_users_files(): void

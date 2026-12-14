@@ -95,7 +95,7 @@ class ProfileAvatarTest extends TestCase
         $this->assertSame([], Storage::disk('public')->files('avatars'));
     }
 
-    public function test_the_photo_is_on_the_cv_and_its_pdf_only_when_set(): void
+    public function test_profile_avatar_is_excluded_from_ats_cv_html_and_pdf(): void
     {
         $this->seed(CvTemplateSeeder::class);
         $user = User::factory()->create();
@@ -128,12 +128,12 @@ class ProfileAvatarTest extends TestCase
         ], ['Accept' => 'application/json'])->assertOk();
 
         $with = $renderer->renderHtml($cv->fresh(), 'ats-classic-professional', forExport: true);
-        $this->assertMatchesRegularExpression('/<img class="photo" src="data:image\/png;base64,[A-Za-z0-9+\/=]+"/', $with);
+        $this->assertStringNotContainsString('class="photo"', $with);
 
-        $this->assertNotSame($keyWithout, $renderer->pdfFingerprint($cv->fresh(), $template, 'en'),
-            'a cached PDF without the photo is never served after adding one');
+        $this->assertSame($keyWithout, $renderer->pdfFingerprint($cv->fresh(), $template, 'en'),
+            'profile avatar changes must not invalidate ATS CV PDF fingerprints');
         $pdf = $renderer->renderPdfBlob($cv->fresh(), $template, 'en');
         $this->assertStringStartsWith('%PDF-', $pdf);
-        $this->assertStringContainsString('/Subtype /Image', $pdf, 'the photo is embedded in the PDF');
+        $this->assertStringNotContainsString('/Subtype /Image', $pdf, 'ATS CV PDF must never embed account profile photos');
     }
 }
