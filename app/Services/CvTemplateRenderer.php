@@ -431,6 +431,22 @@ class CvTemplateRenderer
         if (trim($css) !== '') {
             $pdf->WriteHTML($css, HTMLParserMode::HEADER_CSS);
         }
+
+        // Move inline base64 profile photos into mPDF's binary imageVars so
+        // large avatars (up to 2 MB -> ~2.7 MB base64) never exceed mPDF's
+        // pcre.backtrack_limit (1,000,000 bytes) in WriteHTML().
+        $photoUri = $cv['candidate']['photo'] ?? null;
+        if (
+            is_string($photoUri)
+            && preg_match('/^data:image\/[a-z0-9.+-]+;base64,(.+)$/i', $photoUri, $imgMatch) === 1
+        ) {
+            $decoded = base64_decode($imgMatch[1], true);
+            if (is_string($decoded) && $decoded !== '') {
+                $pdf->imageVars['candidate_photo'] = $decoded;
+                $body = str_replace($photoUri, 'var:candidate_photo', $body);
+            }
+        }
+
         $pdf->WriteHTML($this->markdownRenderer->preparePdfHtml($body, $language), HTMLParserMode::HTML_BODY);
 
         return [

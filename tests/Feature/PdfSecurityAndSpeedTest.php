@@ -277,6 +277,38 @@ class PdfSecurityAndSpeedTest extends TestCase
         $this->assertSame('5', (string) $response->headers->get('Retry-After'));
     }
 
+    public function test_mpdf_renders_large_avatar_over_1mb_without_pcre_backtrack_limit_error(): void
+    {
+        config(['services.typst.enabled' => false]);
+
+        $cv = $this->createCv();
+        // Uncompressed 700x700 PNG (~1.4 MB raw -> ~1.9 MB base64, exceeding PHP's
+        // default 1,000,000 pcre.backtrack_limit if left inline as a data URI in mPDF).
+        $big = imagecreatetruecolor(700, 700);
+        for ($y = 0; $y < 700; $y += 2) {
+            for ($x = 0; $x < 700; $x += 2) {
+                $color = imagecolorallocate($big, ($x * 13 + $y * 7) % 256, ($x * 5 + $y * 19) % 256, ($x * 23 + $y * 11) % 256);
+                imagesetpixel($big, $x, $y, $color);
+            }
+        }
+        ob_start();
+        imagepng($big, null, 0);
+        $largePng = (string) ob_get_clean();
+        imagedestroy($big);
+
+        $this->assertGreaterThan(1_000_000, strlen($largePng), 'Test fixture PNG must exceed 1 MB.');
+
+        Storage::disk('public')->put('avatars/large-avatar.png', $largePng);
+        $cv->user->forceFill(['avatar_path' => 'avatars/large-avatar.png'])->save();
+
+        $renderer = app(CvTemplateRenderer::class);
+        $template = $renderer->resolve(null, 'en');
+        $pdf = $renderer->renderPdfBlob($cv->fresh('user'), $template, 'en');
+
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertGreaterThan(5_000, strlen($pdf));
+    }
+
     private function createCv(array $overrides = []): GeneratedCv
     {
         return GeneratedCv::create(array_replace([
