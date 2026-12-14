@@ -12,7 +12,6 @@ class DashboardOverviewPresenter
     /**
      * @return array{
      *     rangeLabels: array<string, string>,
-     *     customLabel: string,
      *     rangeText: string,
      *     refreshParams: array<string, mixed>,
      *     liveMetricsUrl: ?string,
@@ -25,7 +24,7 @@ class DashboardOverviewPresenter
     {
         $customLabel = $from === $to ? $from : ($from.' → '.$to);
 
-        $rangeLabels = ['today' => 'Today', '7d' => '7d', '30d' => '30d', 'custom' => 'Custom'];
+        $rangeLabels = ['today' => 'Today', '7d' => '7d', '30d' => '30d', 'custom' => $customLabel];
         $rangeText = [
             'today' => 'today',
             '7d' => 'the last 7 days',
@@ -46,17 +45,15 @@ class DashboardOverviewPresenter
             'cv_analyses' => Route::has('admin.analyses.index') ? route('admin.analyses.index') : null,
             'generated_cvs' => Route::has('admin.generated-cvs.index') ? route('admin.generated-cvs.index') : null,
             'job_matches' => null,
-            'premium_users' => Route::has('admin.users.index') ? route('admin.users.index', ['premium' => 'yes']) : null,
         ];
 
         return [
             'rangeLabels' => $rangeLabels,
-            'customLabel' => $customLabel,
             'rangeText' => $rangeText,
             'refreshParams' => $refreshParams,
             'liveMetricsUrl' => $liveMetricsUrl,
             'secondaryKpiLinks' => $secondaryKpiLinks,
-            'secondaryOrder' => ['new_users', 'cv_analyses', 'generated_cvs', 'job_matches', 'premium_users'],
+            'secondaryOrder' => ['new_users', 'cv_analyses', 'generated_cvs', 'job_matches'],
             'attentionAlerts' => $this->buildAttentionAlerts($metrics),
         ];
     }

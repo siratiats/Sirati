@@ -17,7 +17,11 @@ final class AdminCharts
             return null;
         }
 
-        $points = self::points($values, $width, $height, $pad, max($values));
+        $min = min($values);
+        $max = max($values);
+        $span = $max - $min;
+        $floor = $span > 0 ? max(0, $min - $span * 0.25) : 0;
+        $points = self::points($values, $width, $height, $pad, $max, $floor);
         $line = self::path($points);
 
         return [
@@ -86,7 +90,7 @@ final class AdminCharts
     {
         $rawStep = max(1, $value / 4);
         $magnitude = 10 ** floor(log10($rawStep));
-        $steps = $magnitude >= 10 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10];
+        $steps = $magnitude >= 10 ? [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 10] : [1, 2, 3, 4, 5, 6, 8, 10];
 
         foreach ($steps as $step) {
             if ($step * $magnitude >= $rawStep) {
@@ -143,13 +147,16 @@ final class AdminCharts
      * @param  list<int|float>  $values
      * @return list<array{0: float, 1: float}>
      */
-    private static function points(array $values, float $width, float $height, float $pad, int|float $max): array
+    private static function points(array $values, float $width, float $height, float $pad, int|float $max, int|float $min = 0): array
     {
         $count = count($values);
+        $range = $max - $min;
         $points = [];
         foreach (array_values($values) as $i => $value) {
             $x = $width * $i / ($count - 1);
-            $y = $max > 0 ? $height - $pad - ($value / $max) * ($height - 2 * $pad) : $height - $pad;
+            $y = $range > 0
+                ? $height - $pad - (($value - $min) / $range) * ($height - 2 * $pad)
+                : ($max > 0 ? $height / 2 : $height - $pad);
             $points[] = [$x, $y];
         }
 

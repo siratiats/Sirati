@@ -545,10 +545,12 @@
 
         const formatMetric = (el, rawValue) => {
             if (rawValue === null || rawValue === undefined) return '–';
+            const suffix = el.dataset.liveSuffix || '';
             if (el.dataset.liveFormat === 'percent' && typeof rawValue === 'number') {
-                return `${rawValue.toFixed(2)}%`;
+                return `${rawValue.toFixed(2)}%${suffix}`;
             }
-            return typeof rawValue === 'number' ? numFmt.format(rawValue) : String(rawValue);
+            const base = typeof rawValue === 'number' ? numFmt.format(rawValue) : String(rawValue);
+            return `${base}${suffix}`;
         };
 
         const pollMetrics = async () => {
@@ -601,8 +603,9 @@
                     });
                     if (key === 'paid_conversion_rate' && typeof rawValue === 'number') {
                         const clamped = Math.min(100, Math.max(0, rawValue));
+                        const displayWidth = clamped > 0 ? Math.max(2, clamped) : 0;
                         document.querySelectorAll('[data-live-bar="paid_conversion_rate"]').forEach((bar) => {
-                            bar.style.width = `${clamped}%`;
+                            bar.style.width = `${displayWidth}%`;
                         });
                     }
                 });
