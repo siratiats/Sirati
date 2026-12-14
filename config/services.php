@@ -86,7 +86,7 @@ return [
         // selectable and openai is the fallback. The env() default stays openai so an
         // unset CV_AI_PROVIDER (phpunit) never calls a paid provider.
         'provider' => env('CV_AI_PROVIDER', 'openai'),
-        'queue' => env('CV_AI_QUEUE', 'default'),
+        'queue' => env('CV_AI_QUEUE', 'ai'),
         'response_cache_enabled' => filter_var(
             env('CV_AI_RESPONSE_CACHE_ENABLED', true),
             FILTER_VALIDATE_BOOL,

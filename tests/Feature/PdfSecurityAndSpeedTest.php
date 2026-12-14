@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Enums\AiStatus;
+use App\Jobs\GenerateCvContentJob;
+use App\Jobs\RenderCvPdfJob;
 use App\Models\CvTemplate;
 use App\Models\GeneratedCv;
 use App\Models\User;
@@ -14,11 +16,14 @@ use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Laravel\Sanctum\Sanctum;
+use Mpdf\Mpdf;
+use Mpdf\MpdfException;
 use Tests\TestCase;
 
 class PdfSecurityAndSpeedTest extends TestCase
@@ -289,6 +294,80 @@ class PdfSecurityAndSpeedTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $pdf);
         $this->assertStringNotContainsString('/Subtype /Image', $pdf);
         $this->assertGreaterThan(5_000, strlen($pdf));
+    }
+
+    public function test_mpdf_renders_150kb_mixed_arabic_english_emoji_and_unclosed_html_cv(): void
+    {
+        config(['services.typst.enabled' => false]);
+
+        $entryBlock = "- قيادة تطوير الأنظمة الخلفية عالية التوافر في الرياض 🚀 مع فرق متعددة التخصصات 💼 وتحسين زمن الاستجابة بنسبة 45% باستخدام Laravel و Redis و MySQL 8 📊.\n"
+            ."- Led distributed backend architecture & cloud reliability initiatives (PHP 8.3, PostgreSQL, Kubernetes) — reduced p99 latency by 38% across 12 microservices.\n";
+        $repeated = str_repeat($entryBlock, 460);
+        $markdown = "## الخبرات العملية / Experience\n\n"
+            ."<b>مهندس برمجيات أول — Senior Software Engineer 🚀\n\n"
+            .$repeated
+            ."\n## المهارات\n\nPHP, Laravel, Redis, MySQL, Arabic RTL, System Design 💼";
+
+        $this->assertGreaterThanOrEqual(150_000, strlen($markdown), 'Stress CV fixture must be at least 150 KB.');
+
+        $cv = $this->createCv([
+            'language' => 'ar',
+            'full_name' => 'خالد عبدالله الحربي',
+            'target_job_title' => 'مهندس برمجيات أول',
+            'generated_markdown' => $markdown,
+        ]);
+
+        $renderer = app(CvTemplateRenderer::class);
+        $template = $renderer->resolve(null, 'ar');
+        $pdf = $renderer->renderPdfBlob($cv, $template, 'ar');
+
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertGreaterThan(10_000, strlen($pdf));
+    }
+
+    public function test_mpdf_exception_maps_to_http_503_with_retry_after_header(): void
+    {
+        config(['services.typst.enabled' => false]);
+        Log::spy();
+
+        $cv = $this->createCv();
+        Sanctum::actingAs($cv->user);
+
+        $failingRenderer = new class(app(CvMarkdownRenderer::class)) extends CvTemplateRenderer
+        {
+            protected function createMpdf(array $config): Mpdf
+            {
+                return new class($config) extends Mpdf
+                {
+                    public function WriteHTML($html, $mode = 0, $init = true, $close = true)
+                    {
+                        throw new MpdfException('Simulated mPDF parser crash');
+                    }
+                };
+            }
+        };
+
+        $this->app->instance(CvTemplateRenderer::class, $failingRenderer);
+
+        $response = $this->getJson('/api/generated-cvs/'.$cv->id.'/download');
+
+        $response->assertStatus(503);
+        $this->assertSame('5', (string) $response->headers->get('Retry-After'));
+
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn (string $message, array $context): bool => $message === 'pdf.mpdf_failed'
+                && ($context['generated_cv_id'] ?? null) === $cv->id
+                && str_contains((string) ($context['error'] ?? ''), 'Simulated mPDF parser crash'))
+            ->once();
+    }
+
+    public function test_pdf_and_ai_jobs_route_to_dedicated_queues_by_default(): void
+    {
+        $pdfJob = new RenderCvPdfJob(1, 'fp-test');
+        $aiJob = new GenerateCvContentJob(2);
+
+        $this->assertSame('pdf', $pdfJob->queue);
+        $this->assertSame('ai', $aiJob->queue);
     }
 
     private function createCv(array $overrides = []): GeneratedCv

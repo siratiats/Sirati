@@ -22,7 +22,7 @@ class RenderCvPdfJob implements ShouldBeUnique, ShouldQueue
 
     public function __construct(public int $generatedCvId, public string $fingerprint)
     {
-        $this->onQueue(config('cv_pdf.queue', 'default'));
+        $this->onQueue(config('cv_pdf.queue', 'pdf'));
         $this->afterCommit();
     }
 

@@ -21,6 +21,7 @@ use League\Flysystem\UnableToReadFile;
 use Mpdf\Config\ConfigVariables;
 use Mpdf\Config\FontVariables;
 use Mpdf\HTMLParserMode;
+use Mpdf\Mpdf;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
@@ -357,11 +358,11 @@ class CvTemplateRenderer
         }
 
         $tempDir = storage_path('app/mpdf');
-        if (! is_dir($tempDir) && ! mkdir($tempDir, 0755, true) && ! is_dir($tempDir)) {
+        if (! is_dir($tempDir) && ! mkdir($tempDir, 0750, true) && ! is_dir($tempDir)) {
             throw new \RuntimeException('Unable to create mPDF temp directory.');
         }
         $fontCacheDir = $tempDir.DIRECTORY_SEPARATOR.'ttfontdata';
-        if (! is_dir($fontCacheDir) && ! mkdir($fontCacheDir, 0755, true) && ! is_dir($fontCacheDir)) {
+        if (! is_dir($fontCacheDir) && ! mkdir($fontCacheDir, 0750, true) && ! is_dir($fontCacheDir)) {
             throw new \RuntimeException('Unable to create mPDF font cache directory.');
         }
 
@@ -393,50 +394,78 @@ class CvTemplateRenderer
             'BI' => 'LiberationSans-BoldItalic.ttf',
         ];
 
-        $pdf = new LogicalTextMpdf([
-            'mode' => 'utf-8',
-            'format' => 'A4',
-            'tempDir' => $tempDir,
-            'fontDir' => $fontDirs,
-            'fontdata' => $fontData,
-            'default_font' => $defaultFont,
-            'margin_top' => 15,
-            'margin_bottom' => 15,
-            'margin_left' => 15,
-            'margin_right' => 15,
-            // A 10pt "•" as in the reference layout, not mPDF's larger drawn disc.
-            'list_symbol_size' => '2.6pt',
-            'list_marker_offset' => '8.9pt',
-        ]);
-        $pdf->autoScriptToLang = false;
-        $pdf->autoLangToFont = false;
-        // Liberation Sans has no Arabic glyphs; let candidate-typed Arabic in an English CV fall back to DejaVu.
-        $pdf->useSubstitutions = $language === 'en';
-        $pdf->SetDirectionality($language === 'en' ? 'ltr' : 'rtl');
-
-        // Document Metadata (SIRATI-45 AC 47)
-        $docTitle = trim($cv['candidate']['name'].' - '.$cv['candidate']['target_job_title']);
-        $pdf->SetTitle($docTitle !== '' ? $docTitle : 'Curriculum Vitae');
-        $pdf->SetAuthor($cv['candidate']['name'] ?: 'Siratie User');
-        $pdf->SetSubject('Curriculum Vitae');
-        $pdf->SetCreator('Siratie CV Platform');
-
-        $css = '';
-        $body = $html;
-        if (preg_match_all('/<style\b[^>]*>(.*?)<\/style>/is', $html, $matches) > 0) {
-            $css = implode("\n", $matches[1]);
-            $body = (string) preg_replace('/<style\b[^>]*>.*?<\/style>/is', '', $html);
+        @ini_set('memory_limit', '512M');
+        @ini_set('pcre.backtrack_limit', '10000000');
+        if (! app()->runningUnitTests()) {
+            @set_time_limit(120);
         }
 
-        if (trim($css) !== '') {
-            $pdf->WriteHTML($css, HTMLParserMode::HEADER_CSS);
-        }
-        $pdf->WriteHTML($this->markdownRenderer->preparePdfHtml($body, $language), HTMLParserMode::HTML_BODY);
+        try {
+            $pdf = $this->createMpdf([
+                'mode' => 'utf-8',
+                'format' => 'A4',
+                'tempDir' => $tempDir,
+                'fontDir' => $fontDirs,
+                'fontdata' => $fontData,
+                'default_font' => $defaultFont,
+                'margin_top' => 15,
+                'margin_bottom' => 15,
+                'margin_left' => 15,
+                'margin_right' => 15,
+                // A 10pt "•" as in the reference layout, not mPDF's larger drawn disc.
+                'list_symbol_size' => '2.6pt',
+                'list_marker_offset' => '8.9pt',
+            ]);
+            $pdf->autoScriptToLang = false;
+            $pdf->autoLangToFont = false;
+            // Liberation Sans has no Arabic glyphs; let candidate-typed Arabic in an English CV fall back to DejaVu.
+            $pdf->useSubstitutions = $language === 'en';
+            $pdf->SetDirectionality($language === 'en' ? 'ltr' : 'rtl');
 
-        return [
-            'bytes' => $pdf->Output('', 'S'),
-            'cacheable' => ! $typstFallback,
-        ];
+            // Document Metadata (SIRATI-45 AC 47)
+            $docTitle = trim($cv['candidate']['name'].' - '.$cv['candidate']['target_job_title']);
+            $pdf->SetTitle($docTitle !== '' ? $docTitle : 'Curriculum Vitae');
+            $pdf->SetAuthor($cv['candidate']['name'] ?: 'Siratie User');
+            $pdf->SetSubject('Curriculum Vitae');
+            $pdf->SetCreator('Siratie CV Platform');
+
+            $css = '';
+            $body = $html;
+            if (preg_match_all('/<style\b[^>]*>(.*?)<\/style>/is', $html, $matches) > 0) {
+                $css = implode("\n", $matches[1]);
+                $body = (string) preg_replace('/<style\b[^>]*>.*?<\/style>/is', '', $html);
+            }
+
+            if (trim($css) !== '') {
+                $pdf->WriteHTML($css, HTMLParserMode::HEADER_CSS);
+            }
+            $pdf->WriteHTML($this->markdownRenderer->preparePdfHtml($body, $language), HTMLParserMode::HTML_BODY);
+
+            return [
+                'bytes' => $pdf->Output('', 'S'),
+                'cacheable' => ! $typstFallback,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('pdf.mpdf_failed', [
+                'generated_cv_id' => $generatedCv->id,
+                'error' => $e->getMessage(),
+            ]);
+            report($e);
+
+            throw new ServiceUnavailableHttpException(
+                5,
+                'PDF generation is temporarily unavailable. Please try again shortly.',
+                $e,
+            );
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    protected function createMpdf(array $config): Mpdf
+    {
+        return new LogicalTextMpdf($config);
     }
 
     private function activePdfEngine(): string

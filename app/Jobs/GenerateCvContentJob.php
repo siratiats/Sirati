@@ -42,7 +42,7 @@ class GenerateCvContentJob implements ShouldQueue
         public readonly int $generatedCvId,
         public readonly ?string $expectedUpdatedAt = null,
     ) {
-        $this->onQueue(config('services.cv_ai.queue', 'default'));
+        $this->onQueue(config('services.cv_ai.queue', 'ai'));
     }
 
     public function handle(CvAiProvider $provider, AtsScoringService $scorer): void
