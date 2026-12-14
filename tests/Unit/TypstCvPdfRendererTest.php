@@ -444,9 +444,9 @@ class TypstCvPdfRendererTest extends TestCase
                     "{$slug}: section_gap ({$sectionGapPt}pt) must exceed entry_gap ({$entryGapPt}pt).",
                 );
                 $this->assertGreaterThan(
-                    2.5,
+                    4.0,
                     $entryGapPt,
-                    "{$slug}: entry_gap ({$entryGapPt}pt) must exceed intra-entry header stack spacing (2.5pt).",
+                    "{$slug}: entry_gap ({$entryGapPt}pt) must exceed intra-entry header spacing (4pt).",
                 );
 
                 $source = $renderer->renderTypstSource($doc, $slug, $language, watermark: false);
@@ -471,21 +471,21 @@ class TypstCvPdfRendererTest extends TestCase
                 );
 
                 // First experience entry follows its section heading with `above: 0pt`;
-                // subsequent entries separate cleanly with `above: <entry_gap>` and tight 2.5pt role-to-company block spacing.
+                // subsequent entries separate cleanly with `above: <entry_gap>` and 4pt role-to-company block spacing.
                 $this->assertStringContainsString(
-                    '#block(width: 100%, breakable: false, sticky: true, above: 0pt, below: 3.5pt)[',
+                    '#block(width: 100%, breakable: false, sticky: true, above: 0pt, below: 4.5pt)[',
                     $source,
                     "{$slug} [{$language}] first entry header",
                 );
                 $this->assertStringContainsString(
-                    '#block(width: 100%, breakable: false, sticky: true, above: '.$profile['entry_gap'].', below: 3.5pt)[',
+                    '#block(width: 100%, breakable: false, sticky: true, above: '.$profile['entry_gap'].', below: 4.5pt)[',
                     $source,
                     "{$slug} [{$language}] subsequent entry header",
                 );
                 $this->assertStringContainsString(
-                    '#block(width: 100%, above: 0pt, below: 2.5pt)[#grid(',
+                    '#block(width: 100%, above: 0pt, below: 4pt)[#grid(',
                     $source,
-                    "{$slug} [{$language}] tight full-width role-to-company block spacing",
+                    "{$slug} [{$language}] role-to-company block spacing",
                 );
             }
 
@@ -519,7 +519,7 @@ class TypstCvPdfRendererTest extends TestCase
                 ],
             );
             $this->assertBalancedTypstDocument($edgeSource, "leading-empty-entries-{$language}");
-            $this->assertStringContainsString('#block(width: 100%, breakable: false, sticky: true, above: 0pt, below: 3.5pt)[', $edgeSource);
+            $this->assertStringContainsString('#block(width: 100%, breakable: false, sticky: true, above: 0pt, below: 4.5pt)[', $edgeSource);
             $this->assertStringNotContainsString('EDUCATION', $edgeSource);
             $this->assertStringNotContainsString('Education', $edgeSource);
         }

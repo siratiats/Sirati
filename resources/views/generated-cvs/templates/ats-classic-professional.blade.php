@@ -89,7 +89,7 @@
         .entry { margin-top: 8pt; }
         .edu-row { margin-bottom: 3.5pt; }
         .keep, .entry-head { page-break-inside: avoid; }
-        .entry-company { font-weight: bold; margin-top: 1.5pt; }
+        .entry-company { font-weight: bold; margin-top: 3pt; }
         .entry-desc { @if (! $rtl) font-style: italic; @endif font-size: {{ $s['font_size'] - 0.5 }}pt; color: {{ $s['muted_color'] }}; margin: 0 0 1pt; }
         ul { margin: 2.2pt 0 0; padding-{{ $start }}: 18pt; padding-{{ $end }}: 0; }
         li { margin-bottom: 2.7pt; }

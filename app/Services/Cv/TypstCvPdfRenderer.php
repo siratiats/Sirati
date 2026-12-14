@@ -33,8 +33,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 18.0,
             'section_title_size' => 10.5,
-            'section_gap' => '11pt',
-            'entry_gap' => '8.5pt',
+            'section_gap' => '12pt',
+            'entry_gap' => '9.5pt',
             'leading' => '0.60em',
             'uppercase_name' => true,
             'uppercase_sections' => true,
@@ -54,8 +54,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 20.0,
             'section_title_size' => 10.5,
-            'section_gap' => '13pt',
-            'entry_gap' => '9.5pt',
+            'section_gap' => '13.5pt',
+            'entry_gap' => '10pt',
             'leading' => '0.72em',
             'uppercase_name' => false,
             'uppercase_sections' => true,
@@ -75,8 +75,8 @@ class TypstCvPdfRenderer
             'font_size' => 9.4,
             'name_size' => 16.5,
             'section_title_size' => 10.0,
-            'section_gap' => '8.5pt',
-            'entry_gap' => '6.5pt',
+            'section_gap' => '9.5pt',
+            'entry_gap' => '7pt',
             'leading' => '0.52em',
             'uppercase_name' => true,
             'uppercase_sections' => true,
@@ -96,8 +96,8 @@ class TypstCvPdfRenderer
             'font_size' => 9.8,
             'name_size' => 17.5,
             'section_title_size' => 10.2,
-            'section_gap' => '11pt',
-            'entry_gap' => '8pt',
+            'section_gap' => '12pt',
+            'entry_gap' => '9pt',
             'leading' => '0.58em',
             'uppercase_name' => false,
             'uppercase_sections' => true,
@@ -117,8 +117,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 19.0,
             'section_title_size' => 10.8,
-            'section_gap' => '12pt',
-            'entry_gap' => '9pt',
+            'section_gap' => '12.5pt',
+            'entry_gap' => '9.5pt',
             'leading' => '0.64em',
             'uppercase_name' => false,
             'uppercase_sections' => false,
@@ -138,8 +138,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 18.5,
             'section_title_size' => 10.5,
-            'section_gap' => '12pt',
-            'entry_gap' => '9pt',
+            'section_gap' => '12.5pt',
+            'entry_gap' => '9.5pt',
             'leading' => '0.64em',
             'uppercase_name' => true,
             'uppercase_sections' => true,
@@ -1202,12 +1202,12 @@ class TypstCvPdfRenderer
             // so long multi-paragraph descriptions and bullets flow naturally across page breaks.
             if ($headerRow !== '' || $companyLine !== '') {
                 $aboveVal = $renderedEntryIndex === 0 ? '0pt' : $entryGap;
-                $belowVal = $hasBody ? '3.5pt' : '0pt';
+                $belowVal = $hasBody ? '4.5pt' : '0pt';
                 $stickyAttr = $hasBody ? ', sticky: true' : '';
 
                 $headLines = [sprintf('#block(width: 100%%, breakable: false%s, above: %s, below: %s)[', $stickyAttr, $aboveVal, $belowVal)];
                 if ($headerRow !== '' && $companyLine !== '') {
-                    $headLines[] = '  #block(width: 100%, above: 0pt, below: 2.5pt)['.$headerRow.']';
+                    $headLines[] = '  #block(width: 100%, above: 0pt, below: 4pt)['.$headerRow.']';
                     $headLines[] = '  #block(width: 100%, above: 0pt, below: 0pt)[#strong['.$companyLine.']]';
                 } elseif ($headerRow !== '') {
                     $headLines[] = '  '.$headerRow;
