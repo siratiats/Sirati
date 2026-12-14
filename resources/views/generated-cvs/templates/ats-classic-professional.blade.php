@@ -67,8 +67,8 @@
         .contact-item { direction: ltr; unicode-bidi: embed; }
         .content { direction: {{ $cv['direction'] }}; }
         h2.section-title, .content h2 {
-            margin: 5.7pt 0 3.4pt;
-            padding-bottom: 1.4pt;
+            margin: 10pt 0 4pt;
+            padding-bottom: 2pt;
             font-size: {{ $s['section_title_size'] }}pt;
             font-weight: bold;
             color: {{ $s['heading_color'] }};
@@ -86,10 +86,10 @@
         .row { width: 100%; border-collapse: collapse; }
         .row td { padding: 0; vertical-align: top; }
         .row td.date { text-align: {{ $end }}; white-space: nowrap; font-weight: bold; font-size: {{ $s['font_size'] - 0.5 }}pt; color: {{ $s['muted_color'] }}; direction: ltr; unicode-bidi: embed; padding-{{ $start }}: 8pt; }
-        .entry { margin-top: 4.6pt; }
-        .edu-row { margin-bottom: 2pt; }
+        .entry { margin-top: 8pt; }
+        .edu-row { margin-bottom: 3.5pt; }
         .keep, .entry-head { page-break-inside: avoid; }
-        .entry-company { font-weight: bold; }
+        .entry-company { font-weight: bold; margin-top: 1.5pt; }
         .entry-desc { @if (! $rtl) font-style: italic; @endif font-size: {{ $s['font_size'] - 0.5 }}pt; color: {{ $s['muted_color'] }}; margin: 0 0 1pt; }
         ul { margin: 2.2pt 0 0; padding-{{ $start }}: 18pt; padding-{{ $end }}: 0; }
         li { margin-bottom: 2.7pt; }

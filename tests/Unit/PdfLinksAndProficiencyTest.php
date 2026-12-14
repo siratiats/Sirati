@@ -334,7 +334,7 @@ class PdfLinksAndProficiencyTest extends TestCase
 
             // Experience entry header must be in a non-breakable sticky block,
             // while description and bullets must appear OUTSIDE that block.
-            $headerPos = strpos($source, '#block(width: 100%, breakable: false, sticky: true)[');
+            $headerPos = strpos($source, '#block(width: 100%, breakable: false, sticky: true');
             $this->assertNotFalse($headerPos, "Expected non-breakable sticky entry header in {$slug}");
 
             $headerClosePos = strpos($source, "\n]", $headerPos);

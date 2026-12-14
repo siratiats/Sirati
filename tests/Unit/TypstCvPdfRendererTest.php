@@ -375,6 +375,156 @@ class TypstCvPdfRendererTest extends TestCase
         }
     }
 
+    public function test_typst_layout_enforces_clean_section_and_entry_spacing_hierarchy_across_all_templates(): void
+    {
+        $renderer = new TypstCvPdfRenderer;
+
+        foreach (['en', 'ar'] as $language) {
+            $doc = CvDocument::fromArray([
+                'schema_version' => 1,
+                'export_language' => $language,
+                'personal' => [
+                    'full_name' => ['ar' => 'سارة القحطاني', 'en' => 'Sara Al-Qahtani'],
+                    'headline' => ['ar' => 'مهندسة برمجيات أولى', 'en' => 'Senior Software Engineer'],
+                    'email' => 'sara@example.com',
+                    'phone' => '+966501234567',
+                    'location' => ['ar' => 'الرياض', 'en' => 'Riyadh'],
+                ],
+                'summary' => [
+                    'ar' => 'ملخص مهني واضح ومتكامل.',
+                    'en' => 'Clear and concise professional summary.',
+                ],
+                'skills' => [
+                    ['name' => ['ar' => 'Laravel', 'en' => 'Laravel'], 'category' => ['ar' => 'الواجهات الخلفية', 'en' => 'Backend']],
+                    ['name' => ['ar' => 'React', 'en' => 'React'], 'category' => ['ar' => 'الواجهات الأمامية', 'en' => 'Frontend']],
+                ],
+                'experience' => [
+                    [
+                        'title' => ['ar' => 'مهندسة برمجيات أولى', 'en' => 'Senior Software Engineer'],
+                        'company' => ['ar' => 'شركة أ', 'en' => 'Company A'],
+                        'location' => ['ar' => 'الخبر', 'en' => 'Khobar'],
+                        'start_date' => '2023-09',
+                        'is_current' => true,
+                        'bullets' => [
+                            ['ar' => 'تصميم معمارية النظام.', 'en' => 'Designed system architecture.'],
+                            ['ar' => 'قيادة فريق التطوير.', 'en' => 'Led engineering delivery.'],
+                        ],
+                    ],
+                    [
+                        'title' => ['ar' => 'مطورة برمجيات', 'en' => 'Software Developer'],
+                        'company' => ['ar' => 'شركة ب', 'en' => 'Company B'],
+                        'location' => ['ar' => 'الرياض', 'en' => 'Riyadh'],
+                        'start_date' => '2021-01',
+                        'end_date' => '2023-08',
+                        'bullets' => [
+                            ['ar' => 'بناء واجهات برمجية.', 'en' => 'Built REST APIs.'],
+                        ],
+                    ],
+                ],
+                'education' => [
+                    [
+                        'degree' => ['ar' => 'بكالوريوس نظم المعلومات', 'en' => 'B.Sc. in Information Systems'],
+                        'institution' => ['ar' => 'جامعة الملك سعود', 'en' => 'King Saud University'],
+                        'start_date' => '2016',
+                        'end_date' => '2020',
+                    ],
+                ],
+                'languages' => [
+                    ['name' => ['ar' => 'العربية', 'en' => 'Arabic'], 'level' => ['ar' => 'متقدم', 'en' => 'Advanced']],
+                    ['name' => ['ar' => 'الإنجليزية', 'en' => 'English'], 'level' => ['ar' => 'متوسط', 'en' => 'Intermediate']],
+                ],
+            ])->resolve($language);
+
+            foreach (TypstCvPdfRenderer::TEMPLATE_PROFILES as $slug => $profile) {
+                $sectionGapPt = (float) rtrim((string) $profile['section_gap'], 'pt');
+                $entryGapPt = (float) rtrim((string) $profile['entry_gap'], 'pt');
+                $this->assertGreaterThan(
+                    $entryGapPt,
+                    $sectionGapPt,
+                    "{$slug}: section_gap ({$sectionGapPt}pt) must exceed entry_gap ({$entryGapPt}pt).",
+                );
+                $this->assertGreaterThan(
+                    2.5,
+                    $entryGapPt,
+                    "{$slug}: entry_gap ({$entryGapPt}pt) must exceed intra-entry header stack spacing (2.5pt).",
+                );
+
+                $source = $renderer->renderTypstSource($doc, $slug, $language, watermark: false);
+                $this->assertBalancedTypstDocument($source, "{$slug} [{$language}] spacing invariants");
+
+                // Explicit paragraph spacing prevents Typst's 1.2em default from inflating intra-block gaps.
+                $this->assertStringContainsString('spacing: 0.55em', $source, "{$slug} [{$language}]");
+
+                // No `#v(...)`, standalone `#line(...)`, or `#stack(...)` (which shrinks/misaligns centered & 1fr children).
+                $this->assertStringNotContainsString('#v(', $source, "{$slug} [{$language}] must not use #v() hacks");
+                $this->assertStringNotContainsString('#line(', $source, "{$slug} [{$language}] must use block stroke instead of #line()");
+                $this->assertStringNotContainsString('#stack(', $source, "{$slug} [{$language}] must use full-width blocks instead of #stack()");
+
+                // Every section heading block must be emitted at column 0 (never nested inside an outer #block
+                // that would collapse its `above: <section_gap>` margin).
+                $headingPattern = '/^#block\(width: 100%, sticky: true, above: '.preg_quote((string) $profile['section_gap'], '/').', below: 5pt,/m';
+                $headingCount = preg_match_all($headingPattern, $source);
+                $this->assertSame(
+                    5,
+                    $headingCount,
+                    "{$slug} [{$language}]: all 5 sections must emit top-level sticky headings with explicit section_gap.",
+                );
+
+                // First experience entry follows its section heading with `above: 0pt`;
+                // subsequent entries separate cleanly with `above: <entry_gap>` and tight 2.5pt role-to-company block spacing.
+                $this->assertStringContainsString(
+                    '#block(width: 100%, breakable: false, sticky: true, above: 0pt, below: 3.5pt)[',
+                    $source,
+                    "{$slug} [{$language}] first entry header",
+                );
+                $this->assertStringContainsString(
+                    '#block(width: 100%, breakable: false, sticky: true, above: '.$profile['entry_gap'].', below: 3.5pt)[',
+                    $source,
+                    "{$slug} [{$language}] subsequent entry header",
+                );
+                $this->assertStringContainsString(
+                    '#block(width: 100%, above: 0pt, below: 2.5pt)[#grid(',
+                    $source,
+                    "{$slug} [{$language}] tight full-width role-to-company block spacing",
+                );
+            }
+
+            // Edge case: leading empty entries in experience/education must not shift first-entry spacing
+            // and all-empty sections must never emit dangling headings.
+            $edgeSource = $renderer->renderTypstSource(
+                document: $doc,
+                template: 'ats-classic-professional',
+                language: $language,
+                watermark: false,
+                arrangedSections: [
+                    [
+                        'id' => 'experience',
+                        'key' => 'experience',
+                        'type' => 'entries',
+                        'title' => 'Experience',
+                        'entries' => [
+                            ['title' => '', 'subtitle' => '', 'location' => '', 'date_range' => '', 'description' => '', 'bullets' => []],
+                            ['title' => 'Lead Engineer', 'subtitle' => 'Acme', 'location' => 'Riyadh', 'date_range' => '2024', 'description' => '', 'bullets' => ['Shipped v2']],
+                        ],
+                    ],
+                    [
+                        'id' => 'education',
+                        'key' => 'education',
+                        'type' => 'entries',
+                        'title' => 'Education',
+                        'entries' => [
+                            ['title' => '', 'subtitle' => '', 'date_range' => '', 'description' => ''],
+                        ],
+                    ],
+                ],
+            );
+            $this->assertBalancedTypstDocument($edgeSource, "leading-empty-entries-{$language}");
+            $this->assertStringContainsString('#block(width: 100%, breakable: false, sticky: true, above: 0pt, below: 3.5pt)[', $edgeSource);
+            $this->assertStringNotContainsString('EDUCATION', $edgeSource);
+            $this->assertStringNotContainsString('Education', $edgeSource);
+        }
+    }
+
     private function adversarialResolvedDocument(string $language): ResolvedCvDocument
     {
         $isAr = $language === 'ar';

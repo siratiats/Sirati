@@ -33,8 +33,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 18.0,
             'section_title_size' => 10.5,
-            'section_gap' => '7pt',
-            'entry_gap' => '4.8pt',
+            'section_gap' => '11pt',
+            'entry_gap' => '8.5pt',
             'leading' => '0.60em',
             'uppercase_name' => true,
             'uppercase_sections' => true,
@@ -54,8 +54,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 20.0,
             'section_title_size' => 10.5,
-            'section_gap' => '10.5pt',
-            'entry_gap' => '6.5pt',
+            'section_gap' => '13pt',
+            'entry_gap' => '9.5pt',
             'leading' => '0.72em',
             'uppercase_name' => false,
             'uppercase_sections' => true,
@@ -75,8 +75,8 @@ class TypstCvPdfRenderer
             'font_size' => 9.4,
             'name_size' => 16.5,
             'section_title_size' => 10.0,
-            'section_gap' => '5.4pt',
-            'entry_gap' => '3.6pt',
+            'section_gap' => '8.5pt',
+            'entry_gap' => '6.5pt',
             'leading' => '0.52em',
             'uppercase_name' => true,
             'uppercase_sections' => true,
@@ -96,8 +96,8 @@ class TypstCvPdfRenderer
             'font_size' => 9.8,
             'name_size' => 17.5,
             'section_title_size' => 10.2,
-            'section_gap' => '7.5pt',
-            'entry_gap' => '4.6pt',
+            'section_gap' => '11pt',
+            'entry_gap' => '8pt',
             'leading' => '0.58em',
             'uppercase_name' => false,
             'uppercase_sections' => true,
@@ -117,8 +117,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 19.0,
             'section_title_size' => 10.8,
-            'section_gap' => '8.5pt',
-            'entry_gap' => '5.4pt',
+            'section_gap' => '12pt',
+            'entry_gap' => '9pt',
             'leading' => '0.64em',
             'uppercase_name' => false,
             'uppercase_sections' => false,
@@ -138,8 +138,8 @@ class TypstCvPdfRenderer
             'font_size' => 10.0,
             'name_size' => 18.5,
             'section_title_size' => 10.5,
-            'section_gap' => '8.8pt',
-            'entry_gap' => '5.2pt',
+            'section_gap' => '12pt',
+            'entry_gap' => '9pt',
             'leading' => '0.64em',
             'uppercase_name' => true,
             'uppercase_sections' => true,
@@ -281,7 +281,7 @@ class TypstCvPdfRenderer
             $this->formatNumber((float) $profile['font_size']),
             $profile['text_color'],
         );
-        $lines[] = sprintf('#set par(leading: %s, justify: false)', $profile['leading']);
+        $lines[] = sprintf('#set par(leading: %s, spacing: 0.55em, justify: false)', $profile['leading']);
         $lines[] = '#set list(indent: 8pt, body-indent: 5pt, spacing: 3.5pt)';
         $lines[] = '';
 
@@ -744,6 +744,25 @@ class TypstCvPdfRenderer
             )
             : null;
 
+        $blockLines = static function (array $items, string $spacing): string {
+            $filtered = array_values(array_filter($items, fn (string $item): bool => trim($item) !== ''));
+            if ($filtered === []) {
+                return '';
+            }
+            if (count($filtered) === 1) {
+                return $filtered[0];
+            }
+
+            $lastIdx = count($filtered) - 1;
+            $blocks = [];
+            foreach ($filtered as $idx => $item) {
+                $below = $idx === $lastIdx ? '0pt' : $spacing;
+                $blocks[] = sprintf('#block(width: 100%%, above: 0pt, below: %s)[%s]', $below, $item);
+            }
+
+            return implode("\n", $blocks);
+        };
+
         $identityLines = [];
         if ($nameMarkup !== '') {
             $tracking = ! $isRtl && ! empty($profile['uppercase_name']) ? ', tracking: 0.8pt' : '';
@@ -757,17 +776,21 @@ class TypstCvPdfRenderer
         }
         if ($headlineMarkup !== '') {
             $identityLines[] = sprintf(
-                '#v(2pt)#text(size: %spt, weight: "bold", fill: rgb("%s"))[%s]',
+                '#text(size: %spt, weight: "bold", fill: rgb("%s"))[%s]',
                 $subSize,
                 $muted,
                 $headlineMarkup,
             );
         }
 
+        if ($identityLines === [] && $contactLine === '' && $avatarBox === null) {
+            return '';
+        }
+
         $layout = (string) $profile['header_layout'];
 
         if ($layout === 'split_two_column') {
-            $leftIdentity = implode("\n", $identityLines);
+            $leftIdentity = $blockLines($identityLines, '3pt');
             $leftCell = $avatarBox !== null
                 ? sprintf(
                     '#grid(columns: (auto, 1fr), column-gutter: 8pt, align: (horizon, %s), [%s], [%s])',
@@ -786,7 +809,10 @@ class TypstCvPdfRenderer
                 : '';
 
             return implode("\n", [
-                '#block(width: 100%, breakable: false, below: 6pt)[',
+                sprintf(
+                    '#block(width: 100%%, breakable: false, stroke: (bottom: 1.2pt + rgb("%s")), inset: (bottom: 5pt), below: 4pt)[',
+                    $rule,
+                ),
                 sprintf(
                     '  #grid(columns: (1fr, auto), column-gutter: 12pt, align: (%s, %s), [%s], [%s])',
                     $startSide,
@@ -794,7 +820,6 @@ class TypstCvPdfRenderer
                     $leftCell,
                     $rightCell,
                 ),
-                sprintf('  #v(4pt)#line(length: 100%%, stroke: 1.2pt + rgb("%s"))', $rule),
                 ']',
             ]);
         }
@@ -802,20 +827,21 @@ class TypstCvPdfRenderer
         if ($layout === 'accent_sidebar_bar') {
             $stack = $identityLines;
             if ($contactLine !== '') {
-                $stack[] = sprintf('#v(2.5pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
+                $stack[] = sprintf('#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
             }
+            $stacked = $blockLines($stack, '3pt');
             $inner = $avatarBox !== null
                 ? sprintf(
                     '#grid(columns: (auto, 1fr), column-gutter: 10pt, align: (horizon, %s), [%s], [%s])',
                     $startSide,
                     $avatarBox,
-                    implode("\n", $stack),
+                    $stacked,
                 )
-                : implode("\n  ", $stack);
+                : $stacked;
 
             return implode("\n", [
                 sprintf(
-                    '#block(width: 100%%, breakable: false, stroke: (%s: 3pt + rgb("%s")), inset: (%s: 8pt, y: 2pt), below: 6pt)[',
+                    '#block(width: 100%%, breakable: false, stroke: (%s: 3pt + rgb("%s")), inset: (%s: 8pt, y: 2pt), below: 4pt)[',
                     $startSide,
                     $profile['accent_color'],
                     $startSide,
@@ -828,19 +854,20 @@ class TypstCvPdfRenderer
         if ($layout === 'minimal_start') {
             $stack = $identityLines;
             if ($contactLine !== '') {
-                $stack[] = sprintf('#v(3pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
+                $stack[] = sprintf('#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
             }
+            $stacked = $blockLines($stack, '3.5pt');
             $inner = $avatarBox !== null
                 ? sprintf(
                     '#grid(columns: (auto, 1fr), column-gutter: 10pt, align: (horizon, %s), [%s], [%s])',
                     $startSide,
                     $avatarBox,
-                    implode("\n", $stack),
+                    $stacked,
                 )
-                : implode("\n    ", $stack);
+                : $stacked;
 
             return implode("\n", [
-                '#block(width: 100%, breakable: false, below: 8pt)[',
+                '#block(width: 100%, breakable: false, below: 6pt)[',
                 '  #align('.$startSide.')[',
                 '    '.$inner,
                 '  ]',
@@ -851,20 +878,20 @@ class TypstCvPdfRenderer
         if ($layout === 'executive_framed') {
             $stack = $identityLines;
             if ($avatarBox !== null) {
-                array_unshift($stack, $avatarBox.'#v(3pt)');
+                array_unshift($stack, $avatarBox);
             }
             if ($contactLine !== '') {
-                $stack[] = sprintf('#v(1.5pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
+                $stack[] = sprintf('#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
             }
 
             return implode("\n", [
                 sprintf(
-                    '#block(width: 100%%, breakable: false, stroke: (top: 1pt + rgb("%s"), bottom: 2pt + rgb("%s")), inset: (y: 4pt), below: 5pt)[',
+                    '#block(width: 100%%, breakable: false, stroke: (top: 1pt + rgb("%s"), bottom: 2pt + rgb("%s")), inset: (y: 5pt), below: 4pt)[',
                     $rule,
                     $rule,
                 ),
                 '  #align(center)[',
-                '    '.implode("\n    ", $stack),
+                '    '.$blockLines($stack, '2.5pt'),
                 '  ]',
                 ']',
             ]);
@@ -873,18 +900,20 @@ class TypstCvPdfRenderer
         // Centered classic & corporate formal
         $stack = $identityLines;
         if ($avatarBox !== null) {
-            array_unshift($stack, $avatarBox.'#v(3pt)');
+            array_unshift($stack, $avatarBox);
         }
         if ($contactLine !== '') {
-            $stack[] = sprintf('#v(2pt)#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
+            $stack[] = sprintf('#text(size: %spt, fill: rgb("%s"))[%s]', $subSize, $muted, $contactLine);
         }
 
         return implode("\n", [
-            '#block(width: 100%, breakable: false, below: 5pt)[',
+            sprintf(
+                '#block(width: 100%%, breakable: false, stroke: (bottom: 1.5pt + rgb("%s")), inset: (bottom: 6pt), below: 4pt)[',
+                $rule,
+            ),
             '  #align(center)[',
-            '    '.implode("\n    ", $stack),
+            '    '.$blockLines($stack, '3.5pt'),
             '  ]',
-            sprintf('  #v(4pt)#line(length: 100%%, stroke: 1.5pt + rgb("%s"))', $rule),
             ']',
         ]);
     }
@@ -926,16 +955,14 @@ class TypstCvPdfRenderer
 
             $bulletLines = $this->extractPureBullets($content);
             if ($bulletLines !== []) {
-                $first = $this->formatText($bulletLines[0], $lang);
                 $out = [
-                    '#block(width: 100%, breakable: false)[',
-                    '  '.$heading,
-                    '  - '.$first,
-                    ']',
+                    $heading,
+                    '#block(width: 100%, above: 0pt, below: 0pt)[',
                 ];
-                foreach (array_slice($bulletLines, 1) as $bullet) {
-                    $out[] = '- '.$this->formatText($bullet, $lang);
+                foreach ($bulletLines as $bullet) {
+                    $out[] = '  - '.$this->formatText($bullet, $lang);
                 }
+                $out[] = ']';
 
                 return implode("\n", $out);
             }
@@ -945,27 +972,18 @@ class TypstCvPdfRenderer
                 fn (string $line): bool => $line !== '',
             ));
             $formattedBody = implode('#linebreak();', array_map(fn (string $p): string => $this->formatText($p, $lang), $paragraphs));
-
-            if (mb_strlen($content, 'UTF-8') <= 600) {
-                return implode("\n", [
-                    '#block(width: 100%, breakable: false)[',
-                    '  '.$heading,
-                    '  '.$formattedBody,
-                    ']',
-                ]);
-            }
+            $breakableAttr = mb_strlen($content, 'UTF-8') <= 600 ? ', breakable: false' : '';
 
             return implode("\n", [
                 $heading,
-                $formattedBody,
+                sprintf('#block(width: 100%%%s, above: 0pt, below: 0pt)[%s]', $breakableAttr, $formattedBody),
             ]);
         }
 
         if ($type === 'tags') {
             $groups = is_array($section['groups'] ?? null) ? $section['groups'] : [];
             if ($groups !== []) {
-                $out = [];
-                $headingEmitted = false;
+                $renderedGroups = [];
                 foreach (array_values($groups) as $group) {
                     $items = array_values(array_filter(array_map('trim', (array) ($group['items'] ?? [])), fn (string $s): bool => $s !== ''));
                     if ($items === []) {
@@ -973,19 +991,19 @@ class TypstCvPdfRenderer
                     }
                     $cat = trim((string) ($group['category'] ?? ''));
                     $itemsMarkup = implode(', ', array_map(fn (string $item): string => $this->formatText($item, $lang), $items));
-                    $lineMarkup = $cat !== ''
+                    $renderedGroups[] = $cat !== ''
                         ? sprintf('#text(weight: "bold", fill: rgb("%s"))[%s%s]%s', $accent, $this->formatText($cat, $lang), $escapedSep, $itemsMarkup)
                         : $itemsMarkup;
+                }
+                if ($renderedGroups === []) {
+                    return '';
+                }
 
-                    if (! $headingEmitted) {
-                        $headingEmitted = true;
-                        $out[] = '#block(width: 100%, breakable: false, below: 3.5pt)[';
-                        $out[] = '  '.$heading;
-                        $out[] = '  '.$lineMarkup;
-                        $out[] = ']';
-                    } else {
-                        $out[] = '#block(width: 100%, below: 3.5pt)['.$lineMarkup.']';
-                    }
+                $out = [$heading];
+                $lastIdx = count($renderedGroups) - 1;
+                foreach ($renderedGroups as $idx => $lineMarkup) {
+                    $below = $idx === $lastIdx ? '0pt' : '3.5pt';
+                    $out[] = sprintf('#block(width: 100%%, breakable: false, above: 0pt, below: %s)[%s]', $below, $lineMarkup);
                 }
 
                 return implode("\n", $out);
@@ -1002,19 +1020,11 @@ class TypstCvPdfRenderer
             $tagMarkup = $items !== []
                 ? implode(', ', array_map(fn (string $item): string => $this->formatText($item, $lang), $items))
                 : $this->formatText($rawTagText, $lang);
-
-            if (mb_strlen($rawTagText, 'UTF-8') <= 600) {
-                return implode("\n", [
-                    '#block(width: 100%, breakable: false)[',
-                    '  '.$heading,
-                    '  '.$tagMarkup,
-                    ']',
-                ]);
-            }
+            $breakableAttr = mb_strlen($rawTagText, 'UTF-8') <= 600 ? ', breakable: false' : '';
 
             return implode("\n", [
                 $heading,
-                $tagMarkup,
+                sprintf('#block(width: 100%%%s, above: 0pt, below: 0pt)[%s]', $breakableAttr, $tagMarkup),
             ]);
         }
 
@@ -1039,21 +1049,19 @@ class TypstCvPdfRenderer
             }
 
             return implode("\n", [
-                '#block(width: 100%, breakable: false)[',
-                '  '.$heading,
+                $heading,
                 sprintf(
-                    '  #text(size: %spt, fill: rgb("%s"))[%s]',
+                    '#block(width: 100%%, breakable: false, above: 0pt, below: 0pt)[#text(size: %spt, fill: rgb("%s"))[%s]]',
                     $this->formatNumber(max(7.5, $fontSize - 0.8)),
                     $muted,
                     implode($escapedSep, $parts),
                 ),
-                ']',
             ]);
         }
 
         if ($key === 'education') {
-            $out = [];
-            foreach ($entries as $idx => $entry) {
+            $renderedRows = [];
+            foreach ($entries as $entry) {
                 $deg = trim((string) ($entry['title'] ?? ''));
                 $details = array_values(array_filter([
                     trim((string) ($entry['subtitle'] ?? '')),
@@ -1071,7 +1079,11 @@ class TypstCvPdfRenderer
                     );
                 }
 
-                $rowMarkup = $dateRange !== ''
+                if ($leftMarkup === '' && $dateRange === '') {
+                    continue;
+                }
+
+                $renderedRows[] = $dateRange !== ''
                     ? sprintf(
                         '#grid(columns: (1fr, auto), column-gutter: 8pt, align: (%s, %s), [%s], [#text(size: %spt, weight: "bold", fill: rgb("%s"))[%s]])',
                         $startSide,
@@ -1082,21 +1094,24 @@ class TypstCvPdfRenderer
                         $this->formatLtrToken($dateRange, $lang),
                     )
                     : $leftMarkup;
+            }
 
-                $out[] = '#block(width: 100%, breakable: false, below: 2.5pt)[';
-                if ($idx === 0) {
-                    $out[] = '  '.$heading;
-                }
-                $out[] = '  '.$rowMarkup;
-                $out[] = ']';
+            if ($renderedRows === []) {
+                return '';
+            }
+
+            $out = [$heading];
+            $lastIdx = count($renderedRows) - 1;
+            foreach ($renderedRows as $idx => $rowMarkup) {
+                $below = $idx === $lastIdx ? '0pt' : '4pt';
+                $out[] = sprintf('#block(width: 100%%, breakable: false, above: 0pt, below: %s)[%s]', $below, $rowMarkup);
             }
 
             return implode("\n", $out);
         }
 
         if ($key === 'certifications') {
-            $out = [];
-            $headingEmitted = false;
+            $certItems = [];
             foreach ($entries as $entry) {
                 $title = trim((string) ($entry['title'] ?? ''));
                 $parts = array_values(array_filter([
@@ -1114,27 +1129,31 @@ class TypstCvPdfRenderer
                         $this->formatText($part, $lang),
                     );
                 }
-                if ($itemMarkup === '') {
-                    continue;
-                }
-
-                if (! $headingEmitted) {
-                    $headingEmitted = true;
-                    $out[] = '#block(width: 100%, breakable: false)[';
-                    $out[] = '  '.$heading;
-                    $out[] = '  - '.$itemMarkup;
-                    $out[] = ']';
-                } else {
-                    $out[] = '- '.$itemMarkup;
+                if ($itemMarkup !== '') {
+                    $certItems[] = $itemMarkup;
                 }
             }
+
+            if ($certItems === []) {
+                return '';
+            }
+
+            $out = [
+                $heading,
+                '#block(width: 100%, above: 0pt, below: 0pt)[',
+            ];
+            foreach ($certItems as $itemMarkup) {
+                $out[] = '  - '.$itemMarkup;
+            }
+            $out[] = ']';
 
             return implode("\n", $out);
         }
 
         // General structured entries (experience, projects, etc.)
         $out = [];
-        foreach ($entries as $idx => $entry) {
+        $renderedEntryIndex = 0;
+        foreach ($entries as $entry) {
             $role = trim((string) ($entry['title'] ?? ''));
             $subtitle = trim((string) ($entry['subtitle'] ?? ''));
             $location = trim((string) ($entry['location'] ?? ''));
@@ -1170,37 +1189,56 @@ class TypstCvPdfRenderer
                 $companyLine = $subFormatted.($subFormatted !== '' && $locFormatted !== '' ? $escapedSep : '').$locFormatted;
             }
 
-            if ($idx === 0) {
+            $hasBody = $description !== '' || $bullets !== [];
+            if ($headerRow === '' && $companyLine === '' && ! $hasBody) {
+                continue;
+            }
+
+            if ($renderedEntryIndex === 0) {
                 $out[] = $heading;
             }
 
             // Keep only the entry header (title/dates + company/subtitle/location) non-breakable & sticky
             // so long multi-paragraph descriptions and bullets flow naturally across page breaks.
             if ($headerRow !== '' || $companyLine !== '') {
-                $headBlock = [];
-                $aboveAttr = $idx === 0 ? '' : sprintf(', above: %s', $entryGap);
-                $stickyAttr = ($description !== '' || $bullets !== []) ? ', sticky: true' : '';
-                $headBlock[] = sprintf('#block(width: 100%%, breakable: false%s%s)[', $stickyAttr, $aboveAttr);
-                if ($headerRow !== '') {
-                    $headBlock[] = '  '.$headerRow;
+                $aboveVal = $renderedEntryIndex === 0 ? '0pt' : $entryGap;
+                $belowVal = $hasBody ? '3.5pt' : '0pt';
+                $stickyAttr = $hasBody ? ', sticky: true' : '';
+
+                $headLines = [sprintf('#block(width: 100%%, breakable: false%s, above: %s, below: %s)[', $stickyAttr, $aboveVal, $belowVal)];
+                if ($headerRow !== '' && $companyLine !== '') {
+                    $headLines[] = '  #block(width: 100%, above: 0pt, below: 2.5pt)['.$headerRow.']';
+                    $headLines[] = '  #block(width: 100%, above: 0pt, below: 0pt)[#strong['.$companyLine.']]';
+                } elseif ($headerRow !== '') {
+                    $headLines[] = '  '.$headerRow;
+                } else {
+                    $headLines[] = '  #strong['.$companyLine.']';
                 }
-                if ($companyLine !== '') {
-                    $headBlock[] = '  #v(1pt)#strong['.$companyLine.']';
-                }
-                $headBlock[] = ']';
-                $out[] = implode("\n", $headBlock);
+                $headLines[] = ']';
+
+                $out[] = implode("\n", $headLines);
             }
 
             if ($description !== '') {
                 $descParts = array_values(array_filter(array_map('trim', preg_split('/\R+/u', $description) ?: []), fn (string $s): bool => $s !== ''));
                 $descMarkup = implode('#linebreak();', array_map(fn (string $p): string => $this->formatText($p, $lang), $descParts));
                 $italicAttr = ! $isRtl ? ', style: "italic"' : '';
-                $out[] = sprintf('#block(width: 100%%, above: 1pt, below: 2pt)[#text(size: %spt, fill: rgb("%s")%s)[%s]]', $subSize, $muted, $italicAttr, $descMarkup);
+                $descBelow = $bullets !== [] ? '3pt' : '0pt';
+                $descAbove = ($headerRow === '' && $companyLine === '' && $renderedEntryIndex > 0) ? $entryGap : '0pt';
+                $out[] = sprintf('#block(width: 100%%, above: %s, below: %s)[#text(size: %spt, fill: rgb("%s")%s)[%s]]', $descAbove, $descBelow, $subSize, $muted, $italicAttr, $descMarkup);
             }
 
-            foreach ($bullets as $bullet) {
-                $out[] = '- '.$this->formatText($bullet, $lang);
+            if ($bullets !== []) {
+                $bulletsAbove = ($headerRow === '' && $companyLine === '' && $description === '' && $renderedEntryIndex > 0) ? $entryGap : '0pt';
+                $bulletBlock = [sprintf('#block(width: 100%%, above: %s, below: 0pt)[', $bulletsAbove)];
+                foreach ($bullets as $bullet) {
+                    $bulletBlock[] = '  - '.$this->formatText($bullet, $lang);
+                }
+                $bulletBlock[] = ']';
+                $out[] = implode("\n", $bulletBlock);
             }
+
+            $renderedEntryIndex++;
         }
 
         return implode("\n", $out);
@@ -1230,7 +1268,7 @@ class TypstCvPdfRenderer
 
         if ($style === 'accent_side_stroke') {
             return sprintf(
-                '#block(width: 100%%, sticky: true, above: %s, below: 4pt, stroke: (%s: 2.5pt + rgb("%s")), inset: (%s: 6pt, y: 1pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
+                '#block(width: 100%%, sticky: true, above: %s, below: 5pt, stroke: (%s: 2.5pt + rgb("%s")), inset: (%s: 6pt, y: 1.5pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
                 $sectionGap,
                 $startSide,
                 $profile['accent_color'],
@@ -1244,7 +1282,7 @@ class TypstCvPdfRenderer
 
         if ($style === 'corporate_boxed') {
             return sprintf(
-                '#block(width: 100%%, sticky: true, above: %s, below: 4pt, fill: rgb("#f3f4f6"), stroke: (bottom: 0.8pt + rgb("%s")), inset: (x: 5pt, y: 2.5pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
+                '#block(width: 100%%, sticky: true, above: %s, below: 5pt, fill: rgb("#f3f4f6"), stroke: (bottom: 0.8pt + rgb("%s")), inset: (x: 5pt, y: 2.5pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
                 $sectionGap,
                 $divider,
                 $titleSize,
@@ -1261,14 +1299,14 @@ class TypstCvPdfRenderer
         };
 
         return sprintf(
-            '#block(width: 100%%, sticky: true, above: %s, below: 3.5pt)[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]#v(1.5pt)#line(length: 100%%, stroke: %s + rgb("%s"))]',
+            '#block(width: 100%%, sticky: true, above: %s, below: 5pt, stroke: (bottom: %s + rgb("%s")), inset: (bottom: 2.5pt))[#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]]',
             $sectionGap,
+            $ruleThickness,
+            $divider,
             $titleSize,
             $primary,
             $tracking,
             $titleMarkup,
-            $ruleThickness,
-            $divider,
         );
     }
 
