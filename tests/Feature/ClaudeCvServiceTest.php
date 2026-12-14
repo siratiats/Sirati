@@ -189,7 +189,8 @@ class ClaudeCvServiceTest extends TestCase
                 && $request->hasHeader('anthropic-version', '2023-06-01')
                 && ! $request->hasHeader('Authorization')
                 && isset($data['system'])
-                && is_string($data['system'])
+                && is_array($data['system'])
+                && ($data['system'][0]['cache_control']['type'] ?? null) === 'ephemeral'
                 && isset($data['max_tokens'])
                 && ($data['output_config']['format']['type'] ?? null) === 'json_schema'
                 && is_array($data['output_config']['format']['schema'] ?? null)

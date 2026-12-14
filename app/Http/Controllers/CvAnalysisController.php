@@ -47,8 +47,11 @@ class CvAnalysisController extends Controller
     public function store(StoreCvAnalysisRequest $request, CvTextExtractor $extractor, AtsScoringService $scorer, CvAiProvider $openAi)
     {
         $isGuest = $request->user() === null;
+        if (! $isGuest) {
+            app(SubscriptionGate::class)->assertCanAnalyze($request->user());
+        }
         $queueAi = ! $isGuest;
-        $analysis = $this->createAnalysis(
+        $prepared = $this->prepareAnalysisAttributes(
             request: $request,
             extractor: $extractor,
             scorer: $scorer,
@@ -57,8 +60,26 @@ class CvAnalysisController extends Controller
             skipAi: $isGuest,
         );
 
+        if ($isGuest) {
+            $analysis = Idempotency::firstOrCreate($request, CvAnalysis::query(), fn () => CvAnalysis::create($prepared));
+            assert($analysis instanceof CvAnalysis);
+            $analysis->classification_warning = null;
+        } else {
+            // Hold the per-user lock ONLY for the fast quota + insert step (never across extraction).
+            $analysis = DB::transaction(function () use ($request, $prepared): CvAnalysis {
+                $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+                app(SubscriptionGate::class)->assertCanAnalyze($user);
+
+                $created = Idempotency::firstOrCreate($request, CvAnalysis::query(), fn () => CvAnalysis::create($prepared));
+                assert($created instanceof CvAnalysis);
+
+                return $created;
+            });
+            $analysis->classification_warning = null;
+        }
+
         if ($analysis->wasRecentlyCreated && $analysis->ai_status === AiStatus::Queued) {
-            GenerateCvAdviceJob::dispatch($analysis->id);
+            GenerateCvAdviceJob::dispatch($analysis->id)->afterCommit();
         }
 
         return redirect()->to(SignedRecordAccess::temporaryUrl('analyses.show', [
@@ -119,9 +140,28 @@ class CvAnalysisController extends Controller
         return view('analyses.show', compact('analysis'));
     }
 
-    public function showApi(Request $request, CvAnalysis $analysis)
+    public function showApi(Request $request, CvAnalysis $analysis, CvAiProvider $openAi)
     {
         $this->authorizeApiAccess($request, $analysis);
+
+        // If AI advice was deferred while the user was on the free tier and they
+        // have since upgraded to Pro, atomically queue it on demand.
+        if (
+            $analysis->ai_status === AiStatus::NotConfigured
+            && $analysis->ai_feedback === null
+            && filled($analysis->resume_text)
+            && $openAi->isConfigured()
+            && app(SubscriptionGate::class)->allowsFullAnalysis($request->user())
+        ) {
+            $updated = CvAnalysis::whereKey($analysis->id)
+                ->where('ai_status', AiStatus::NotConfigured->value)
+                ->update(['ai_status' => AiStatus::Queued->value]);
+
+            if ($updated === 1) {
+                $analysis->refresh();
+                GenerateCvAdviceJob::dispatch($analysis->id)->afterCommit();
+            }
+        }
 
         return new CvAnalysisResource($analysis);
     }
@@ -190,7 +230,14 @@ class CvAnalysisController extends Controller
         $aiFeedback = null;
         $aiError = null;
 
-        if (! $skipAi && $openAi->isConfigured()) {
+        // Skip spending AI tokens when monetization hides AI feedback for free users.
+        // Setting AiStatus::NotConfigured prevents mobile clients from polling a job that won't run.
+        $aiFeedbackAllowed = $request->user() === null
+            ? ! $skipAi
+            : (app(SubscriptionGate::class)->allowsFullAnalysis($request->user())
+                || (bool) config('monetization.free.analysis.ai_feedback', false));
+
+        if (! $skipAi && $aiFeedbackAllowed && $openAi->isConfigured()) {
             if ($queueAi) {
                 $aiStatus = AiStatus::Queued;
             } else {

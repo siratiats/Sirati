@@ -8,9 +8,11 @@ use App\Exceptions\AiRefusalException;
 use App\Exceptions\AiTruncationException;
 use App\Models\CvAnalysis;
 use App\Services\Ai\AiTimeouts;
+use App\Services\Ai\AnalysisAdviceResultGuard;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\AtsScoringService;
 use App\Services\ErrorReporter;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Auth;
@@ -18,13 +20,15 @@ use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
-class GenerateCvAdviceJob implements ShouldQueue
+class GenerateCvAdviceJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
     public int $tries = 3;
 
     public int $timeout = AiTimeouts::JOB_SECONDS;
+
+    public int $uniqueFor = 300;
 
     /**
      * @var list<int>
@@ -34,6 +38,11 @@ class GenerateCvAdviceJob implements ShouldQueue
     public function __construct(public readonly int $analysisId)
     {
         $this->onQueue(config('services.cv_ai.queue', 'default'));
+    }
+
+    public function uniqueId(): string
+    {
+        return (string) $this->analysisId;
     }
 
     public function handle(CvAiProvider $provider, AtsScoringService $scorer): void
@@ -66,22 +75,39 @@ class GenerateCvAdviceJob implements ShouldQueue
         }
 
         try {
-            // Same inputs as the score stored by CvAnalysisController, so the
-            // advice cannot contradict the score the user sees (issue #16).
+            // Reuse the persisted deterministic score when present to avoid redundant
+            // re-scoring; include `category_label` so cache keys match `AtsScoringService::score()`.
             $jobDescription = $analysis->job_description_input;
-            $score = $scorer->score(
-                $analysis->resume_text,
-                $analysis->target_job_title,
-                null,
-                $jobDescription,
-            );
+            $category = (string) ($analysis->category ?? 'general');
+            $score = is_array($analysis->criteria) && $analysis->criteria !== []
+                ? [
+                    'total' => (int) $analysis->score_total,
+                    'grade' => (string) $analysis->grade,
+                    'scorer_version' => $analysis->scorer_version ?? AtsScoringService::SCORER_VERSION,
+                    'job_match' => $analysis->job_match,
+                    'keyword_source' => $analysis->keyword_source ?? 'category',
+                    'category' => $category,
+                    'category_label' => AtsScoringService::categoryLabel($category),
+                    'criteria' => $analysis->criteria,
+                    'strengths' => $analysis->strengths ?? [],
+                    'weaknesses' => $analysis->weaknesses ?? [],
+                    'keywords_found' => $analysis->keywords_found ?? [],
+                    'keywords_missing' => $analysis->keywords_missing ?? [],
+                    'quick_wins' => $analysis->quick_wins ?? [],
+                ]
+                : $scorer->score(
+                    $analysis->resume_text,
+                    $analysis->target_job_title,
+                    null,
+                    $jobDescription,
+                );
 
-            $feedback = $provider->analysisAdvice(
+            $feedback = AnalysisAdviceResultGuard::enforce($provider->analysisAdvice(
                 $score,
                 $analysis->resume_text,
                 $analysis->target_job_title,
                 $jobDescription,
-            );
+            ));
 
             $analysis->update([
                 'ai_status' => AiStatus::Completed,

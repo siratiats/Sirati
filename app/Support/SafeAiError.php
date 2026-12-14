@@ -17,8 +17,16 @@ final class SafeAiError
             return null;
         }
 
-        $lang = $language === 'en' ? 'en' : 'ar';
+        $lang = str_starts_with(strtolower($language), 'en') ? 'en' : 'ar';
         $lower = mb_strtolower($trimmed, 'UTF-8');
+
+        // Preserve machine-readable `cv_too_long:` prefix so mobile clients
+        // (`AiErrorMessage.isTooLong`) surface the dedicated length guidance.
+        if (str_starts_with($lower, 'cv_too_long')) {
+            return $lang === 'en'
+                ? 'cv_too_long: The CV is too long to process in one pass. Try shortening older roles and retry.'
+                : 'cv_too_long: السيرة الذاتية طويلة جداً للمعالجة دفعة واحدة. اختصر الخبرات الأقدم ثم أعد المحاولة.';
+        }
 
         if (str_contains($lower, 'not configured') || str_contains($lower, 'api key') || str_contains($lower, 'api_key')) {
             return ServerText::t('serverCvEnhanceUnavailable', [], $lang);

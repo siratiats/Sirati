@@ -2,9 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Contracts\CvAiProvider;
 use App\Enums\AiStatus;
 use App\Services\I18n\ServerText;
 use App\Services\Subscriptions\SubscriptionGate;
+use App\Support\SafeAiError;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -61,14 +63,16 @@ class CvAnalysisResource extends JsonResource
                 ? $this->ai_status->value
                 : $this->ai_status,
             'ai_feedback' => $showFeedback ? $this->ai_feedback : null,
-            'ai_error' => $this->ai_error,
+            'ai_error' => SafeAiError::sanitize($this->ai_error, app()->getLocale()),
             'classification_warning' => $this->classification_warning,
             'access' => $this->accessBlock($unlocked, [
                 'strengths' => count($strengths) - count($visibleStrengths),
                 'weaknesses' => count($weaknesses) - count($visibleWeaknesses),
                 'keywords_missing' => count($keywordsMissing) - count($visibleKeywordsMissing),
                 'quick_wins' => count($quickWins) - count($visibleQuickWins),
-                'ai_feedback' => ($showFeedback || blank($this->ai_feedback)) ? 0 : 1,
+                'ai_feedback' => (! $showFeedback
+                    && $this->ai_status !== AiStatus::Failed
+                    && (filled($this->ai_feedback) || app(CvAiProvider::class)->isConfigured())) ? 1 : 0,
             ]),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),

@@ -89,7 +89,9 @@ class CachedCvAiProvider implements CvAiProvider
                 'job_title' => $jobTitle,
                 'job_description' => $jobDescription,
             ],
-            callback: fn (): array => $this->inner->analysisAdvice($score, $resumeText, $jobTitle, $jobDescription),
+            callback: fn (): array => AnalysisAdviceResultGuard::enforce(
+                $this->inner->analysisAdvice($score, $resumeText, $jobTitle, $jobDescription)
+            ),
         );
     }
 
@@ -143,7 +145,7 @@ class CachedCvAiProvider implements CvAiProvider
         return $this->remember(
             operation: 'classify_document',
             payload: [
-                'text' => mb_substr($text, 0, 1000),
+                'text' => mb_substr($text, 0, 3000),
             ],
             callback: fn (): array => $this->inner->classifyDocument($text),
         );
@@ -279,28 +281,58 @@ class CachedCvAiProvider implements CvAiProvider
             return $cached;
         }
 
-        AiCallContext::clear();
+        // Single-flight lock prevents cache stampedes on concurrent identical requests,
+        // held across BOTH `$callback()` and `Cache::put()`, and always released in `finally`.
+        $lock = null;
+        $lockAcquired = false;
         try {
-            $result = $callback();
-        } catch (Throwable $exception) {
+            $lock = Cache::lock($key.':lock', 60);
+            $lockAcquired = (bool) $lock->block(3);
+        } catch (Throwable) {
+            // Cache store may not support atomic locks (e.g. array driver in tests) or timed out.
+        }
+
+        try {
+            if ($lockAcquired) {
+                $cachedAfterLock = Cache::get($key);
+                if (is_array($cachedAfterLock)) {
+                    $this->logCacheHit($operation);
+
+                    return $cachedAfterLock;
+                }
+            }
+
             AiCallContext::clear();
-            throw $exception;
+            try {
+                $result = $callback();
+            } catch (Throwable $exception) {
+                AiCallContext::clear();
+                throw $exception;
+            }
+
+            [$servedProvider, $servedModel] = AiCallContext::pull();
+            $storeKey = $key;
+            if (filled($servedProvider) && $servedProvider !== $this->provider) {
+                $storeKey = $this->cacheKey(
+                    $operation,
+                    $normalizedInput,
+                    model: filled($servedModel) ? $servedModel : self::modelForProvider($servedProvider),
+                    provider: $servedProvider,
+                );
+            }
+
+            Cache::put($storeKey, $result, $ttl);
+
+            return $result;
+        } finally {
+            if ($lockAcquired && $lock !== null) {
+                try {
+                    $lock->release();
+                } catch (Throwable) {
+                    // Ignore release failures.
+                }
+            }
         }
-
-        [$servedProvider, $servedModel] = AiCallContext::pull();
-        $storeKey = $key;
-        if (filled($servedProvider) && $servedProvider !== $this->provider) {
-            $storeKey = $this->cacheKey(
-                $operation,
-                $normalizedInput,
-                model: filled($servedModel) ? $servedModel : self::modelForProvider($servedProvider),
-                provider: $servedProvider,
-            );
-        }
-
-        Cache::put($storeKey, $result, $ttl);
-
-        return $result;
     }
 
     private function logCacheHit(string $operation): void

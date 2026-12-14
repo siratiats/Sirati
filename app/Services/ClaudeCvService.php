@@ -18,6 +18,7 @@ use App\Services\Ai\Prompts\EnhanceCvFieldSystemPrompt;
 use App\Services\Ai\Prompts\EnhanceFromAnalysisPrompt;
 use App\Services\Ai\Prompts\GenerateCvPrompt;
 use App\Services\Ai\Prompts\JobMatchSystemPrompt;
+use App\Services\Ai\Schemas\AnalysisAdviceSchema;
 use App\Services\Ai\Schemas\JobMatchAdviceSchema;
 use App\Services\Ai\Schemas\OperationSchemas;
 use Illuminate\Http\Client\ConnectionException;
@@ -238,7 +239,7 @@ class ClaudeCvService implements CvAiProvider
                 ->post(rtrim((string) config('services.anthropic.base_url'), '/').'/messages', [
                     'model' => $model,
                     'max_tokens' => OperationSchemas::maxTokens($operation),
-                    'system' => $operation === JobMatchAdviceSchema::NAME
+                    'system' => in_array($operation, [JobMatchAdviceSchema::NAME, AnalysisAdviceSchema::NAME], true)
                         ? [['type' => 'text', 'text' => $systemPrompt, 'cache_control' => ['type' => 'ephemeral']]]
                         : $systemPrompt,
                     'messages' => [
