@@ -136,4 +136,32 @@ class ProfileAvatarTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $pdf);
         $this->assertStringNotContainsString('/Subtype /Image', $pdf, 'ATS CV PDF must never embed account profile photos');
     }
+
+    public function test_oversized_avatar_upload_is_downscaled_and_stored_compactly(): void
+    {
+        if (! extension_loaded('gd') || ! function_exists('imagewebp')) {
+            $this->markTestSkipped('GD WebP support is required for avatar compression check.');
+        }
+
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $response = $this->post('/api/auth/avatar', [
+            'avatar' => UploadedFile::fake()->image('portrait.png', 1200, 900),
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        $path = $user->fresh()->avatar_path;
+        $this->assertNotNull($path);
+        $this->assertStringEndsWith('.webp', $path);
+        $this->assertStringEndsWith('storage/'.$path, (string) $response->json('data.avatar_url'));
+
+        $storedBytes = Storage::disk('public')->get($path);
+        $this->assertNotEmpty($storedBytes);
+        $info = getimagesizefromstring($storedBytes);
+        $this->assertIsArray($info);
+        $this->assertLessThanOrEqual(512, $info[0]);
+        $this->assertLessThanOrEqual(512, $info[1]);
+        $this->assertSame(512, $info[0]);
+        $this->assertSame(384, $info[1]);
+    }
 }

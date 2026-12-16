@@ -18,6 +18,7 @@ use App\Services\SocialAuth\SocialAuthProviders;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -266,8 +267,10 @@ class MobileAuthController extends Controller
     }
 
     /**
-     * Profile photo, shown in the app and on the CV header. The app crops it
-     * square before upload; anything else is stored as sent.
+     * Profile photo, shown in the app. The app crops it square before upload;
+     * when GD + WebP are available, oversized or lossless PNG uploads are
+     * resized (<= 512px) and re-encoded as compact WebP (~20-40 KB instead of
+     * ~600 KB PNG) for instant mobile/CDN delivery.
      */
     public function uploadAvatar(Request $request): JsonResponse
     {
@@ -279,12 +282,9 @@ class MobileAuthController extends Controller
         $user = $request->user();
         $previous = $user->avatar_path;
 
+        /** @var UploadedFile $file */
         $file = $validated['avatar'];
-        $path = $file->storeAs(
-            'avatars',
-            Str::uuid()->toString().'.'.$file->extension(),
-            'public',
-        );
+        $path = $this->storeOptimizedAvatar($file);
         if ($path === false) {
             abort(500, ServerText::t('serverAuthAvatarSaveFailed'));
         }
@@ -297,6 +297,66 @@ class MobileAuthController extends Controller
         return response()->json([
             'data' => $this->userPayload($user->fresh()->loadMissing(['jobTitle', 'city'])),
         ]);
+    }
+
+    private function storeOptimizedAvatar(UploadedFile $file): string|false
+    {
+        $realPath = $file->getRealPath();
+        if (
+            $realPath !== false
+            && extension_loaded('gd')
+            && function_exists('imagewebp')
+            && function_exists('imagecreatefromstring')
+        ) {
+            $raw = @file_get_contents($realPath);
+            $src = is_string($raw) && $raw !== '' ? @imagecreatefromstring($raw) : false;
+            if ($src instanceof \GdImage) {
+                $width = imagesx($src);
+                $height = imagesy($src);
+                $maxSide = 512;
+                $targetW = $width;
+                $targetH = $height;
+
+                if ($width > $maxSide || $height > $maxSide) {
+                    if ($width >= $height) {
+                        $targetW = $maxSide;
+                        $targetH = max(1, (int) round($height * ($maxSide / $width)));
+                    } else {
+                        $targetH = $maxSide;
+                        $targetW = max(1, (int) round($width * ($maxSide / $height)));
+                    }
+                }
+
+                $dest = imagecreatetruecolor($targetW, $targetH);
+                if ($dest instanceof \GdImage) {
+                    imagealphablending($dest, false);
+                    imagesavealpha($dest, true);
+                    $transparent = imagecolorallocatealpha($dest, 0, 0, 0, 127);
+                    imagefilledrectangle($dest, 0, 0, $targetW, $targetH, $transparent);
+                    imagecopyresampled($dest, $src, 0, 0, 0, 0, $targetW, $targetH, $width, $height);
+
+                    ob_start();
+                    $encoded = imagewebp($dest, null, 85);
+                    $webpBytes = ob_get_clean();
+                    unset($dest, $src);
+
+                    if ($encoded && is_string($webpBytes) && $webpBytes !== '') {
+                        $path = 'avatars/'.Str::uuid()->toString().'.webp';
+                        if (Storage::disk('public')->put($path, $webpBytes)) {
+                            return $path;
+                        }
+                    }
+                } else {
+                    unset($src);
+                }
+            }
+        }
+
+        return $file->storeAs(
+            'avatars',
+            Str::uuid()->toString().'.'.$file->extension(),
+            'public',
+        );
     }
 
     public function deleteAvatar(Request $request): JsonResponse
