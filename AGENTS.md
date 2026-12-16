@@ -29,6 +29,11 @@ All agents and contributors working in the Sirati repository must adhere to the 
 - A gate or authorization check that can be disabled by a missing environment variable is not a gate until it fails closed.
 - Outside local development, if a required secret, token, or security configuration is unset or empty, the system must **fail closed loudly** (e.g., HTTP 503 with a critical log alert), never fall through to permissive or unauthenticated processing.
 
+## 8. Async Region Sizing & Anti-CLS Discipline (Flutter)
+- **Skeletons carry size, containers do not:** Size the loading placeholder (`AppSkeleton`) to resemble typical content; never place a permanent `ConstrainedBox(minHeight: ...)` on a variable-length async wrapper that survives into empty, short, or failed states. Use intrinsic sizing with `AnimatedSize` (or `MotionExpandSlot`) and respect `MotionSettings.reduce(context)`.
+- **Literal `minHeight` is only legal for three cases:** touch targets (`AppTouchTarget.min`), progress stroke thickness, and fill-the-viewport bodies (`constraints.maxHeight`). Any other hardcoded `minHeight` requires an explicit justification.
+- **Anti-CLS tests assert anchors, never dimensions:** Record rects of content *above* the async region and assert stability per frame during the transition; never assert `loadedSize == skeletonSize`, and always verify content-fit / no dead space across empty, short, full, and error states.
+
 ## Agent skills
 
 ### Issue tracker
