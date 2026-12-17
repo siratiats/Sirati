@@ -73,13 +73,13 @@
   "languageModeArOnly": "Arabic only",
   "languageModeEnOnly": "English only",
   "fullNameAr": "Full name (Arabic)",
-  "fullNameArHint": "e.g. Mohammed bin Abdullah Al-Qahtani",
+  "fullNameArHint": "Enter your full name in Arabic",
   "fullNameEn": "Full Name (English)",
-  "fullNameEnHint": "e.g. Mohammed Al-Qahtani",
+  "fullNameEnHint": "Enter your full name",
   "headlineAr": "Target job title (Arabic)",
-  "headlineArHint": "e.g. Senior Software Engineer",
+  "headlineArHint": "e.g. Project Manager",
   "headlineEn": "Professional Headline (English)",
-  "headlineEnHint": "e.g. Senior Software Engineer",
+  "headlineEnHint": "e.g. Project Manager",
   "locationAr": "City and country (Arabic)",
   "locationArHint": "e.g. Riyadh, Saudi Arabia",
   "locationEn": "Location (English)",
@@ -94,9 +94,9 @@
   "professionalSummaryTitle": "Professional summary",
   "professionalSummarySubtitle": "An opening paragraph highlighting key skills and leadership experience",
   "summaryArLabel": "Professional summary in Arabic",
-  "summaryArHint": "Software engineer with 5+ years building cloud systems...",
+  "summaryArHint": "Brief summary of your experience, core skills, and key results...",
   "summaryEnLabel": "Professional Summary in English",
-  "summaryEnHint": "Results-driven software engineer with 5+ years of experience...",
+  "summaryEnHint": "Brief summary of your experience, core skills, and key results...",
   "summaryAdviceEmpty": "Recommended: 50 to 200 words (about 300–1000 characters)",
   "summaryAdviceShort": "The summary is too short — add two key achievements",
   "summaryAdviceGood": "Excellent length and fully aligned with professional ATS standards",
@@ -201,13 +201,13 @@
   "educationQualificationsSubtitle": "Degrees, universities, and academic credentials",
   "addEducation": "Add education",
   "jobTitleAr": "Job title (Arabic)",
-  "jobTitleArHint": "e.g. Senior Software Engineer",
+  "jobTitleArHint": "e.g. Senior Sales Specialist",
   "jobTitleEn": "Job Title (English)",
-  "jobTitleEnHint": "e.g. Senior Software Engineer",
+  "jobTitleEnHint": "e.g. Senior Sales Specialist",
   "companyAr": "Employer / company",
-  "companyArHint": "e.g. Saudi Aramco",
+  "companyArHint": "Enter company or organization name",
   "companyEn": "Company Name (English)",
-  "companyEnHint": "e.g. Saudi Aramco",
+  "companyEnHint": "Enter company or organization name",
   "startDateLabel": "Start date (year or month-year)",
   "startDateHint": "e.g. 2021-01",
   "endDateLabel": "End date",
@@ -217,16 +217,16 @@
   "achievementsLabel": "Key responsibilities and achievements:",
   "addAchievement": "Add achievement",
   "noAchievementsHint": "No achievements yet. Add 2–4 bullets with numbers and concrete results.",
-  "achievementHint": "e.g. Improved system efficiency by 35%...",
+  "achievementHint": "e.g. Increased team sales by 25% in one year...",
   "endDateBeforeStart": "End date cannot precede start date",
   "institutionAr": "University or institute (Arabic)",
-  "institutionArHint": "e.g. King Saud University",
+  "institutionArHint": "Enter university or institute name",
   "institutionEn": "Institution (English)",
-  "institutionEnHint": "e.g. King Saud University",
+  "institutionEnHint": "Enter university or institute name",
   "degreeLabel": "Degree",
   "degreeHint": "e.g. Bachelor / Master",
   "fieldOfStudyLabel": "Field of study",
-  "fieldOfStudyHint": "e.g. Computer Science",
+  "fieldOfStudyHint": "e.g. Business Administration",
   "startYearLabel": "Start year",
   "startYearHint": "e.g. 2018",
   "graduationYearLabel": "Graduation year",
@@ -234,7 +234,7 @@
   "skillsTitle": "Skills and competencies",
   "skillsSubtitle": "Skills are stored as discrete items for ATS matching",
   "noSkillsHint": "No skills yet. Add technical and interpersonal skills to improve ATS match.",
-  "skillNameHint": "Skill name (e.g. Flutter or project management)",
+  "skillNameHint": "e.g. Project management, Data analysis",
   "addItem": "Add",
   "proficiencyLevel": "Proficiency",
   "skillLevelBeginner": "Beginner",
@@ -260,9 +260,9 @@
   "certificationsSubtitle": "Professional credentials, courses, and issuing bodies",
   "addCertification": "Add a professional certification",
   "certNameLabel": "Certificate / license name",
-  "certNameHint": "e.g. PMP or AWS Solutions Architect",
+  "certNameHint": "e.g. Project Management Professional (PMP)",
   "certIssuerLabel": "Issuing body",
-  "certIssuerHint": "e.g. Project Management Institute or Amazon Web Services",
+  "certIssuerHint": "Enter issuing organization",
   "issueYearLabel": "Year issued",
   "issueYearHint": "e.g. 2023",
   "expiryYearLabel": "Year expires",
@@ -273,13 +273,13 @@
   "projectsSubtitle": "Past work and demos with direct links",
   "addProject": "Add a project",
   "projectTitleLabel": "Project title",
-  "projectTitleHint": "e.g. Cloud payments platform",
+  "projectTitleHint": "e.g. Customer experience improvement initiative",
   "projectRoleLabel": "Your role",
-  "projectRoleHint": "e.g. Lead developer / infrastructure engineer",
+  "projectRoleHint": "e.g. Project lead / Coordinator",
   "projectUrlLabel": "Project URL (optional)",
   "invalidProjectUrl": "The URL must start with https:// or http://",
   "projectDescLabel": "Description and technologies",
-  "projectDescHint": "Built a system processing 10,000+ operations a day using...",
+  "projectDescHint": "Briefly describe the project goal, your role, and key results...",
   "deleteItem": "Delete",
   "jobMatchTitle": "Job Match",
   "jobMatchPremiumBadge": "Premium",
@@ -459,7 +459,7 @@
   "atsInputSelectCv": "Select a CV",
   "atsInputCvTextUnavailable": "This CV has no ready text yet. Choose another CV or upload a file.",
   "atsInputJobTitle": "Target job title",
-  "atsInputJobTitleHint": "e.g. Laravel Backend Developer",
+  "atsInputJobTitleHint": "e.g. Project Manager",
   "atsInputJobTitleRequired": "Please enter a target job title",
   "atsInputJobDescription": "Job description (optional)",
   "atsInputJobDescriptionHint": "Paste the full job posting here...",
@@ -656,6 +656,16 @@
       }
     }
   },
+  "premiumGateTrialBadge": "{duration} free trial",
+  "@premiumGateTrialBadge": {
+    "description": "Compact pill badge on a plan card that includes a free trial; duration is a premiumGateTrial* phrase.",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "3 days"
+      }
+    }
+  },
   "premiumGateTrialDays": "{count, plural, =1{1 day} other{{count} days}}",
   "@premiumGateTrialDays": {
     "placeholders": {
@@ -839,6 +849,18 @@
   "sharedJobTitleSearchHint": "Search titles…",
   "sharedJobTitleNoMatches": "No matching titles",
   "sharedJobTitleEnterManually": "Enter “{query}” manually",
+  "sharedCitySelectHint": "Select your city",
+  "sharedCitySheetTitle": "City",
+  "sharedCitySearchHint": "Search Saudi cities…",
+  "sharedCityNoMatches": "No matching cities",
+  "sharedCityEnterManually": "Enter “{query}” manually",
+  "sharedCityOtherHint": "e.g. Dubai, UAE",
+  "sharedCityRegionAll": "All",
+  "sharedCityRegionCentral": "Central",
+  "sharedCityRegionWestern": "Western",
+  "sharedCityRegionEastern": "Eastern",
+  "sharedCityRegionNorthern": "Northern",
+  "sharedCityRegionSouthern": "Southern",
   "sharedNotifications": "Notifications",
   "sharedNotificationsUnread": "Notifications, {count} unread",
   "sharedProfile": "Profile",
@@ -851,7 +873,7 @@
   "sharedAiStageAnalysisReading": "Reading your CV",
   "sharedAiStageAnalysisScoring": "Scoring against ATS criteria",
   "sharedAiStageAnalysisPreparing": "Preparing your report",
-  "sharedAiLongWait": "This is taking longer than usual — still working…",
+  "sharedAiLongWait": "Still working on it. Your CV is safe, thanks for waiting.",
   "sharedAiDoneGeneration": "Your CV is ready",
   "sharedAiDoneAnalysis": "Your report is ready",
   "sharedAiWorking": "AI is working",
@@ -904,7 +926,7 @@
   "dashboardEducationInterviewBody": "Simulate job interviews with expected questions and instant feedback.",
   "dashboardEducationAtsGuidesTitle": "ATS Optimization Guides",
   "dashboardEducationAtsGuidesBody": "Practical guidelines on formatting, keywords, and recruiter requirements.",
-  "dashboardEducationComingSoonBadge": "✨ COMING SOON",
+  "dashboardEducationComingSoonBadge": "COMING SOON",
   "dashboardEducationHeroTitle": "Educational Hub & Courses",
   "dashboardEducationHeroBody": "We are building interactive courses, interview guides, and certifications to accelerate your career.",
   "dashboardEducationInterestRegistered": "Interest Registered",
@@ -938,7 +960,7 @@
   "cvEntryDuties": "Duties and achievements *",
   "cvEntryDutiesHint": "One per line, with numbers where you can",
   "cvEntryDegree": "Degree and major *",
-  "cvEntryDegreeHint": "e.g. BSc Computer Science",
+  "cvEntryDegreeHint": "e.g. Bachelor of Business Administration",
   "cvEntryInstitution": "University or institute *",
   "cvEntryStudyCurrent": "I am studying here now",
   "cvEntryEducationDetails": "Grade, honours, projects (optional)",
@@ -973,7 +995,7 @@
   "cvExperienceAdd": "Add another job",
   "cvPersonalStepTitle": "Personal Information",
   "cvPersonalFullName": "Full Name *",
-  "cvPersonalFullNameHint": "Salem Sayer",
+  "cvPersonalFullNameHint": "Enter your full name",
   "cvPersonalFullNameRequired": "Full name is required.",
   "cvPersonalEmailRequired": "Email is required so an employer can reply.",
   "cvPersonalEmailInvalid": "Enter a valid email address.",
@@ -981,7 +1003,7 @@
   "cvPersonalPhoneRequired": "Phone is required so an employer can reply.",
   "cvPersonalLinkedin": "LinkedIn URL",
   "cvPersonalTargetJob": "Target Job Title *",
-  "cvPersonalTargetJobHint": "Laravel Backend Developer",
+  "cvPersonalTargetJobHint": "e.g. Project Manager",
   "cvPersonalTargetJobRequired": "Target job title is required.",
   "cvPersonalJobDescription": "Job Description (optional)",
   "cvPersonalCvLanguage": "CV Language",
@@ -995,7 +1017,7 @@
   "cvSkillsHelper": "Tap a suggestion or type a skill, then press Add.",
   "cvSkillsRequired": "Core skills are required.",
   "cvSummaryLabel": "Professional Summary (optional)",
-  "cvSummaryHelper": "Example: Backend developer focused on reliable APIs and measurable product outcomes.",
+  "cvSummaryHelper": "Example: Specialist with 5+ years leading operations and delivering measurable results.",
   "cvSummaryHint": "Briefly describe your experience and achievements...",
   "cvDraftSaved": "Draft saved",
   "cvAchievementDuplicate": "This achievement is already in your experience.",
@@ -1039,11 +1061,11 @@
   "cvXyzPresetSales": "Sales / Revenue",
   "cvXyzPresetProject": "Project / Leadership",
   "cvXyzActionLabel": "1. What did you accomplish? (Action - X) *",
-  "cvXyzActionHint": "e.g. Developed REST APIs and payment gateway",
+  "cvXyzActionHint": "e.g. Redesigned the team's monthly sales process",
   "cvXyzMetricLabel": "2. What was the measurable result? (Metric - Y)",
   "cvXyzMetricHint": "e.g. by 35% or saving 15 hours weekly",
   "cvXyzMethodLabel": "3. How did you achieve it? (Method / Tools - Z)",
-  "cvXyzMethodHint": "e.g. using Laravel, Docker, and Redis caching",
+  "cvXyzMethodHint": "e.g. through weekly KPI tracking and workflow templates",
   "cvXyzPreviewTitle": "Live Achievement Preview:",
   "cvXyzInsert": "Insert into Experience",
   "cvSkillsSelectedCount": "Selected Skills ({count})",
@@ -1058,7 +1080,7 @@
   "cvExportLatinFilename": "Use Latin filename",
   "cvExportPremiumWatermark": "This is a premium template. Previews will display a watermark until upgraded.",
   "cvExportSubscriptionRequired": "Exporting this template requires a subscription",
-  "cvExportUpgrade": "Upgrade to Pro",
+  "cvExportUpgrade": "Upgrade to Premium",
   "cvExportPreparing": "Preparing and exporting PDF...",
   "cvExportDownload": "Download",
   "cvExportSuccess": "PDF exported successfully",
@@ -1094,11 +1116,12 @@
   "authPhoneLabel": "Phone Number",
   "authPhoneRequired": "Please enter your phone number",
   "authLocationLabel": "City/Country",
-  "authLocationHint": "Riyadh, Saudi Arabia",
+  "authLocationHint": "e.g. Riyadh, Saudi Arabia",
   "authLocationRequired": "Please enter your city or country",
+  "authCityRequired": "Please select your city",
   "authJobTitleOptionalLabel": "Job title (optional)",
   "authJobTitleOtherLabel": "Your job title",
-  "authJobTitleOtherHint": "e.g. Logistics Consultant",
+  "authJobTitleOtherHint": "Enter your job title",
   "authPasswordLabel": "Password",
   "authPasswordRequired": "Please enter your password",
   "authCreateAccountButton": "Create Account",
@@ -1214,7 +1237,7 @@
   "settingsProfileUpdateFailed": "Could not update profile.",
   "settingsProfileLoadFailed": "Could not load profile.",
   "settingsProfileFullNameLabel": "Full name",
-  "settingsProfileNameHint": "Your name",
+  "settingsProfileNameHint": "Enter your full name",
   "settingsProfileNameRequired": "Name is required",
   "settingsProfileJobTitleLabel": "Job title",
   "settingsProfileJobTitlesLoadFailed": "Couldn't load job titles",
@@ -1312,9 +1335,9 @@
   "myCvsToolTargetTitle": "Target a job",
   "myCvsToolTargetBody": "Create a CV matched to a job description.",
   "myCvsListTitle": "My CVs",
-  "myCvsEmptyBody": "Create your first ATS-ready CV, or upload one you already have to scan it.",
+  "myCvsEmptyBody": "Create your first ATS-ready CV, or scan your existing CV.",
   "myCvsEmptyCreate": "Create your CV",
-  "myCvsEmptyUpload": "Upload a CV",
+  "myCvsEmptyUpload": "Scan your CV with ATS",
   "cvCardOpen": "Open",
   "cvCardMore": "CV options",
   "cvCardScore": "ATS score: {score}",
@@ -1396,12 +1419,12 @@
   "homeHonesty": "Your CV reflects your real experience, without exaggeration",
   "authEmailHint": "name@example.com",
   "authPhoneHint": "05XXXXXXXX",
-  "cvPersonalEmailHint": "salem@example.com",
+  "cvPersonalEmailHint": "name@example.com",
   "cvPersonalPhoneHint": "+966 5X XXX XXXX",
   "cvPersonalLinkedinHint": "linkedin.com/in/username",
   "authSocialGoogle": "Google",
   "authSocialApple": "Apple",
-  "authRegisterEmailHint": "example@mail.com",
+  "authRegisterEmailHint": "name@example.com",
   "timeJustNow": "just now",
   "timeMinutesAgo": "{count, plural, =1{1 min ago} other{{count} min ago}}",
   "timeHoursAgo": "{count, plural, =1{1 h ago} other{{count} h ago}}",
@@ -1625,15 +1648,6 @@
   "serverNotifyNewJobBodyCompany": "New role: {jobTitle} at {company}",
   "serverNotifyNewJobBodyLocation": "New role: {jobTitle} in {location}",
   "serverNotifyNewJobBodyLocationCompany": "New role: {jobTitle} in {location} at {company}",
-  "serverNotifySmartJobTitle": "Strong job match for you",
-  "serverNotifySmartJobBodyCompany": "{matchPercent}% match for {jobTitle} at {company}. Tailor my CV for this job.",
-  "serverNotifySmartJobBody": "{matchPercent}% match for {jobTitle}. Tailor my CV for this job.",
-  "serverNotifyFieldJobTitle": "New job in {field}",
-  "serverNotifyFieldJobFallbackTitle": "New job for you",
-  "serverNotifyFieldJobBodyCompanyCity": "{jobTitle} — {company} ({city})",
-  "serverNotifyFieldJobBodyCompany": "{jobTitle} — {company}",
-  "serverNotifyFieldJobBodyCity": "{jobTitle} — {city}",
-  "serverNotifyFieldJobBody": "{jobTitle}",
   "serverAnalysisNotResume": "This file does not look like a CV (for example a bank receipt, an invoice or another non-career document). Please upload your CV as a PDF or text.",
   "serverPlanFreeTitle": "Free plan",
   "serverPlanFreeIncludesJobs": "Job board and alerts — free forever",
@@ -1715,6 +1729,110 @@
       }
     }
   },
+  "cvBuilderAutoSaved": "Saved automatically ✓",
+  "jobMatchPasteButton": "Paste",
+  "educationReadingTimeOne": "~1 min",
+  "educationReadingTimeMinutes": "~{minutes} min",
+  "@educationReadingTimeMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "notificationsSmartSaudiTitle": "Smart 75%+ Saudi Job Alerts",
+  "notificationsSmartSaudiBody": "When a new Saudi role matches 75% or more of your CV skills, we alert you here so you can tailor and apply first.",
+  "atsAiFeedbackExecutiveSummary": "AI Executive Summary",
+  "atsAiFeedbackTopPriorities": "Top AI Priorities",
+  "atsAiFeedbackRewrittenSummary": "Rewritten Professional Summary",
+  "atsAiFeedbackCopySummary": "Copy summary",
+  "atsAiFeedbackSummaryCopied": "Summary copied to clipboard",
+  "atsAiFeedbackKeywordRecommendations": "Keyword Recommendations",
+  "atsAiFeedbackBulletImprovements": "Bullet Improvements",
+  "atsAiFeedbackBulletBefore": "Before",
+  "atsAiFeedbackBulletAfter": "After",
+  "atsAiFeedbackBulletReason": "Why",
+  "atsAiFeedbackWarnings": "Important Warnings",
+  "cvHubMissingInfoTitle": "Complete these to raise your ATS score",
+  "cvHubMissingInfoSubtitle": "Adding these missing details helps ATS systems and recruiters evaluate your CV accurately.",
+  "cvHubMissingInfoEditCta": "Edit CV to add details",
+  "cvHubAtsNotesTitle": "ATS Notes",
+  "atsGapsSheetTitle": "Boost your ATS score",
+  "atsGapsSheetSubtitle": "Add a few real details below so we can generate a stronger, more accurate CV.",
+  "atsGapsScoreProjectionLabel": "Estimated score from {current} to {max}",
+  "@atsGapsScoreProjectionLabel": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "atsGapsPointsBadge": "+{points} pts",
+  "@atsGapsPointsBadge": {
+    "placeholders": {
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "atsGapsGenerateCta": "Generate Improved CV",
+  "atsGapsSkipCta": "Skip & improve with current info",
+  "atsGapsSkipCeiling": "Expected max without additions: ~{score}",
+  "@atsGapsSkipCeiling": {
+    "placeholders": {
+      "score": {
+        "type": "int"
+      }
+    }
+  },
+  "atsGapsMetricBulletContextLabel": "From your CV",
+  "atsGapsKeywordsHint": "Select only skills you genuinely have",
+  "cvHubBeforeAfterTitle": "ATS Score Improvement",
+  "cvHubBeforeAfterSemantic": "Score changed from {before} to {after}",
+  "@cvHubBeforeAfterSemantic": {
+    "placeholders": {
+      "before": {
+        "type": "int"
+      },
+      "after": {
+        "type": "int"
+      }
+    }
+  },
+  "cvHubBeforeAfterDeltaPositive": "+{delta} pts",
+  "@cvHubBeforeAfterDeltaPositive": {
+    "placeholders": {
+      "delta": {
+        "type": "int"
+      }
+    }
+  },
+  "cvHubBeforeAfterDeltaNeutral": "No change",
+  "cvHubBeforeAfterDeltaNegative": "{delta} pts",
+  "@cvHubBeforeAfterDeltaNegative": {
+    "placeholders": {
+      "delta": {
+        "type": "int"
+      }
+    }
+  },
+  "cvHubBeforeAfterTopGains": "Key improvements",
+  "atsGapsCareerPivotTitle": "Career transition detected",
+  "atsGapsCareerPivotSubtitle": "We'll bridge your {source} background toward {target} using your real transferable skills.",
+  "@atsGapsCareerPivotSubtitle": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "atsGapsTransferableHint": "Select transferable skills you genuinely bring to this role",
   "serverPaywallDailyCvEditLimit": "You reached the daily AI edit limit ({limit} edits per day). Subscribe for unlimited edits.",
   "serverCvExportCancelled": "CV generation was cancelled. Retry generation or edit the CV to continue.",
   "cvGenerationCancelledRefunded": "Generation cancelled and your quota was refunded.",
@@ -1723,5 +1841,100 @@
   "cvCancelGenerationBody": "AI is currently generating your CV. If you cancel now, generation will stop.",
   "cvKeepWaiting": "Keep waiting",
   "cvCancelGenerationConfirm": "Cancel generation",
-  "cvEditUnchanged": "No changes to save."
+  "cvEditUnchanged": "No changes to save.",
+  "cvXyzReplacePlaceholders": "Replace every [bracketed] placeholder with your real figures before inserting.",
+  "cvXyzTargetJobLabel": "Target experience entry",
+  "cvAiPreviewTitle": "Suggested rewrite (review before applying)",
+  "cvAiAccept": "Apply suggestion",
+  "cvAiDiscard": "Discard",
+  "cvAiUndo": "Undo rewrite",
+  "cvSkillsClearConfirmTitle": "Clear all selected skills?",
+  "cvPersonalLocationLabel": "City & Country (optional)",
+  "cvPersonalLocationHint": "e.g. Riyadh, Saudi Arabia",
+  "cvPersonalLanguagesLabel": "Languages & Proficiency (optional)",
+  "cvPersonalLanguagesHint": "e.g. Arabic: Native, English: Fluent",
+  "cvPersonalTooLong": "Must be {max} characters or fewer.",
+  "@cvPersonalTooLong": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "cvFreshGraduateToggle": "Fresh graduate / no formal work experience yet",
+  "cvFreshGraduateHint": "Leave work experience empty or add internships, co-op training, graduation projects, or volunteering.",
+  "cvEntryRemoved": "Entry removed",
+  "cvMoveUp": "Move up",
+  "cvMoveDown": "Move down",
+  "cvGenerationTimeoutBanner": "Still generating in the background. Open this CV in My CVs shortly.",
+  "cvJobDescriptionEnhancedUndo": "Job description enhanced.",
+  "improveCvTitle": "Improve Your CV",
+  "improveCvSubtitle": "Upload your current CV for tailored ATS upgrades and instant preview in Sirati templates",
+  "improveCvHomeCta": "Improve your CV",
+  "improveCvHomeSubtitle": "Upload PDF or Word for upgraded bullets and a clean template",
+  "improveCvStepUpload": "Upload",
+  "improveCvStepReview": "Review edits",
+  "improveCvStepTemplate": "Pick template",
+  "improveCvUploadTitle": "Upload your CV",
+  "improveCvUploadHint": "DOCX, PDF, or TXT files up to 5 MB",
+  "improveCvDocxNote": "We recommend Word (DOCX) for the highest Arabic text accuracy.",
+  "improveCvPickFile": "Choose file",
+  "improveCvChangeFile": "Change file",
+  "improveCvTargetRoleLabel": "Target job title (optional)",
+  "improveCvTargetRoleHint": "e.g. Software Engineer, Data Analyst, Accountant",
+  "improveCvStartAudit": "Audit & suggest upgrades",
+  "improveCvAuditing": "Auditing your CV and preparing upgrades...",
+  "improveCvScoreCurrent": "Current",
+  "improveCvScoreProjected": "Projected",
+  "improveCvScoreDelta": "+{delta} pts",
+  "@improveCvScoreDelta": {
+    "placeholders": {
+      "delta": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvSuggestionsHeading": "Suggested upgrades",
+  "improveCvSuggestionsHint": "Select the edits you want to apply before converting to a Sirati template.",
+  "improveCvBeforeLabel": "Before",
+  "improveCvAfterLabel": "After",
+  "improveCvWhyLabel": "Why",
+  "improveCvGainBadge": "+{points} pts",
+  "@improveCvGainBadge": {
+    "placeholders": {
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvFactConfirmLabel": "I confirm this fact is true",
+  "improveCvFactConfirmHint": "We never add unverified details to your CV without your confirmation.",
+  "improveCvLockedTitle": "{count} more upgrades available in Premium",
+  "@improveCvLockedTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvLockedSubtitle": "Unlock every suggested upgrade and clean watermark-free PDF export",
+  "improveCvLockedCta": "Unlock all upgrades",
+  "improveCvConvertCta": "Convert to Sirati template ({count})",
+  "@improveCvConvertCta": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvConvertNoEditsCta": "Convert to Sirati template",
+  "improveCvConverting": "Building your upgraded CV...",
+  "improveCvScannedPdfError": "This PDF looks scanned as an image and its text could not be read. Try uploading a Word (DOCX) or text-based PDF.",
+  "improveCvNotResumeError": "This file does not look like a CV. Please upload your resume.",
+  "improveCvGenericError": "Could not process your CV right now. Please try again.",
+  "improveCvSectionSummary": "Professional Summary",
+  "improveCvSectionExperience": "Work Experience",
+  "improveCvSectionSkills": "Skills",
+  "improveCvSectionContact": "Contact Details",
+  "improveCvSectionStructure": "Formatting & Structure"
 }

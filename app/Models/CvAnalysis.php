@@ -20,6 +20,7 @@ class CvAnalysis extends Model
         'target_job_title',
         'job_description_input',
         'original_filename',
+        'file_hash',
         'input_method',
         'resume_text',
         'score_total',
@@ -60,12 +61,30 @@ class CvAnalysis extends Model
 
     public function setOriginalFilenameAttribute(?string $value): void
     {
-        $this->attributes['original_filename'] = $value !== null ? \App\Support\Utf8Sanitizer::sanitize($value) : null;
+        $this->attributes['original_filename'] = $value !== null
+            ? mb_substr(\App\Support\Utf8Sanitizer::sanitize($value), 0, 255, 'UTF-8')
+            : null;
     }
 
     public function setTargetJobTitleAttribute(?string $value): void
     {
-        $this->attributes['target_job_title'] = $value !== null ? \App\Support\Utf8Sanitizer::sanitize($value) : null;
+        $this->attributes['target_job_title'] = $value !== null
+            ? mb_substr(\App\Support\Utf8Sanitizer::sanitize($value), 0, 160, 'UTF-8')
+            : null;
+    }
+
+    public function setJobDescriptionInputAttribute(?string $value): void
+    {
+        $this->attributes['job_description_input'] = $value !== null
+            ? \App\Support\Utf8Sanitizer::sanitize($value)
+            : null;
+    }
+
+    public function setAiErrorAttribute(?string $value): void
+    {
+        $this->attributes['ai_error'] = $value !== null
+            ? \App\Support\Utf8Sanitizer::sanitize($value)
+            : null;
     }
 
     public function user(): BelongsTo

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\CvImproverController;
 use App\Http\Controllers\Api\EducationWaitlistController;
 use App\Http\Controllers\Api\I18nController;
 use App\Http\Controllers\Api\SubscriptionPlanController;
@@ -113,13 +114,26 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/analyses/{analysis}/generate-cv', [GeneratedCvController::class, 'storeFromAnalysisApi'])
             ->middleware('throttle:ai-heavy');
 
+        // "حسّن سيرتك" (Improve Your CV): upload/analyze -> reviewable suggestions -> GeneratedCv
+        Route::post('/cv-improver/sessions', [CvImproverController::class, 'createSession'])
+            ->middleware('throttle:ai-heavy');
+        Route::get('/cv-improver/sessions/{analysis}', [CvImproverController::class, 'showSession'])
+            ->whereNumber('analysis')
+            ->middleware('throttle:60,1,cv-improver-read');
+        Route::post('/cv-improver/sessions/{analysis}/apply', [CvImproverController::class, 'applySession'])
+            ->whereNumber('analysis')
+            ->middleware('throttle:ai-heavy');
+
         Route::middleware('throttle:ai-heavy')->group(function () {
             Route::post('/job-matches', [JobMatchController::class, 'store']);
-            Route::post('/job-matches/{id}/retry-advice', [JobMatchController::class, 'retryAdvice']);
+            Route::post('/job-matches/{id}/retry-advice', [JobMatchController::class, 'retryAdvice'])
+                ->whereNumber('id');
         });
         Route::middleware('throttle:60,1,job-matches-read')->group(function () {
-            Route::get('/job-matches/{id}', [JobMatchController::class, 'show']);
-            Route::post('/job-matches/{id}/apply-suggestions', [JobMatchController::class, 'applySuggestions']);
+            Route::get('/job-matches/{id}', [JobMatchController::class, 'show'])
+                ->whereNumber('id');
+            Route::post('/job-matches/{id}/apply-suggestions', [JobMatchController::class, 'applySuggestions'])
+                ->whereNumber('id');
         });
 
         Route::get('/generated-cvs', [GeneratedCvController::class, 'indexApi']);

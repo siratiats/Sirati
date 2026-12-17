@@ -64,13 +64,16 @@ return [
         'jobs' => true,
 
         // New CV generations allowed per calendar day. Null disables the quota.
-        'daily_cv_generations' => (int) env('FREE_DAILY_CV_GENERATIONS', 1),
+        'daily_cv_generations' => env('FREE_DAILY_CV_GENERATIONS', 1),
 
         // Regenerations on an existing CV's content allowed per calendar day. Null disables the quota.
-        'daily_cv_edit_regenerations' => (int) env('FREE_DAILY_CV_EDIT_REGENERATIONS', 2),
+        'daily_cv_edit_regenerations' => env('FREE_DAILY_CV_EDIT_REGENERATIONS', 2),
 
         // New analyses allowed per calendar day. Null disables the quota.
-        'daily_analyses' => (int) env('FREE_DAILY_ANALYSES', 2),
+        'daily_analyses' => env('FREE_DAILY_ANALYSES', 2),
+
+        // Number of unlocked reviewable suggestions shown in "Improve Your CV" for free users.
+        'cv_improver_free_suggestions' => env('FREE_CV_IMPROVER_SUGGESTIONS', 3),
 
         // How much of a finished analysis a free user can read. The score is
         // always visible; the fixes are what they pay for.

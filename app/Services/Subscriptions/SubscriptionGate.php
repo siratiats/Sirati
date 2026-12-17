@@ -134,23 +134,45 @@ class SubscriptionGate
 
     public function dailyCvLimit(): ?int
     {
-        $limit = config('monetization.free.daily_cv_generations');
-
-        return $limit === null ? null : max(0, (int) $limit);
+        return $this->parseNullableNonNegativeInt(config('monetization.free.daily_cv_generations'));
     }
 
     public function dailyCvEditLimit(): ?int
     {
-        $limit = config('monetization.free.daily_cv_edit_regenerations');
-
-        return $limit === null ? null : max(0, (int) $limit);
+        return $this->parseNullableNonNegativeInt(config('monetization.free.daily_cv_edit_regenerations'));
     }
 
     public function dailyAnalysisLimit(): ?int
     {
-        $limit = config('monetization.free.daily_analyses');
+        return $this->parseNullableNonNegativeInt(config('monetization.free.daily_analyses'));
+    }
 
-        return $limit === null ? null : max(0, (int) $limit);
+    public function freeImproverSuggestionsLimit(): int
+    {
+        $parsed = $this->parseNullableNonNegativeInt(
+            config('monetization.free.cv_improver_free_suggestions', 3)
+        );
+
+        return $parsed ?? 3;
+    }
+
+    private function parseNullableNonNegativeInt(mixed $value): ?int
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_string($value)) {
+            $trimmed = trim($value);
+            if ($trimmed === '' || strcasecmp($trimmed, 'null') === 0) {
+                return null;
+            }
+            $value = $trimmed;
+        }
+        $parsed = is_int($value) || is_string($value)
+            ? filter_var($value, FILTER_VALIDATE_INT)
+            : false;
+
+        return $parsed === false ? null : max(0, (int) $parsed);
     }
 
     public function jobMatchDailyLimit(): int

@@ -80,13 +80,13 @@
   "languageModeArOnly": "عربي فقط",
   "languageModeEnOnly": "English Only",
   "fullNameAr": "الاسم الكامل (بالعربية)",
-  "fullNameArHint": "مثال: محمد بن عبدالله القحطاني",
+  "fullNameArHint": "أدخل اسمك الكامل",
   "fullNameEn": "Full Name (English)",
-  "fullNameEnHint": "e.g. Mohammed Al-Qahtani",
+  "fullNameEnHint": "Enter your full name",
   "headlineAr": "المسمى الوظيفي المستهدف (بالعربية)",
-  "headlineArHint": "مثال: كبير مهندسي البرمجيات",
+  "headlineArHint": "مثال: مدير مشاريع",
   "headlineEn": "Professional Headline (English)",
-  "headlineEnHint": "e.g. Senior Software Engineer",
+  "headlineEnHint": "e.g. Project Manager",
   "locationAr": "المدينة والدولة (بالعربية)",
   "locationArHint": "مثال: الرياض، المملكة العربية السعودية",
   "locationEn": "Location (English)",
@@ -101,9 +101,9 @@
   "professionalSummaryTitle": "الملخص المهني (Professional Summary)",
   "professionalSummarySubtitle": "فقرة تمهيدية تسلط الضوء على أبرز المهارات والخبرات القيادية",
   "summaryArLabel": "الملخص المهني بالعربية",
-  "summaryArHint": "مهندس برمجيات شغوف بخبرة تتجاوز 5 سنوات في بناء الأنظمة السحابية...",
+  "summaryArHint": "ملخص مختصر عن خبرتك المهنية وأبرز مهاراتك وإنجازاتك...",
   "summaryEnLabel": "Professional Summary in English",
-  "summaryEnHint": "Results-driven software engineer with 5+ years of experience...",
+  "summaryEnHint": "Brief summary of your experience, core skills, and key results...",
   "summaryAdviceEmpty": "الموصى به: من 50 إلى 200 كلمة (حوالي 300 - 1000 حرف)",
   "summaryAdviceShort": "الموجز قصير جداً - أضف إنجازين رئيسيين لتعزيز فرص القبول",
   "summaryAdviceGood": "طول ممتاز ومتوافق تماماً مع معايير الـ ATS الاحترافية ✓",
@@ -133,7 +133,7 @@
   "themeSystem": "النظام",
   "themeLight": "فاتح",
   "themeDark": "داكن",
-  "pushNotifications": "إشعارات الدفع",
+  "pushNotifications": "الإشعارات الفورية",
   "settingsDecorativeMotion": "الحركة التزيينية",
   "@settingsDecorativeMotion": {
     "description": "Settings switch: animations that play by themselves (shines, floating pictures, glows)."
@@ -214,13 +214,13 @@
   "educationQualificationsSubtitle": "الدرجات العلمية والجامعات والشهادات الأكاديمية",
   "addEducation": "إضافة مؤهل تعليمي جديد",
   "jobTitleAr": "المسمى الوظيفي (بالعربية)",
-  "jobTitleArHint": "مثال: مهندس برمجيات أول",
+  "jobTitleArHint": "مثال: أخصائي مبيعات أول",
   "jobTitleEn": "Job Title (English)",
-  "jobTitleEnHint": "e.g. Senior Software Engineer",
+  "jobTitleEnHint": "e.g. Senior Sales Specialist",
   "companyAr": "جهة العمل / الشركة",
-  "companyArHint": "مثال: شركة أرامكو السعودية",
+  "companyArHint": "أدخل اسم الشركة أو الجهة",
   "companyEn": "Company Name (English)",
-  "companyEnHint": "e.g. Saudi Aramco",
+  "companyEnHint": "Enter company or organization name",
   "startDateLabel": "تاريخ البدء (سنة أو شهر-سنة)",
   "startDateHint": "مثال: 2021-01",
   "endDateLabel": "تاريخ الانتهاء",
@@ -230,16 +230,16 @@
   "achievementsLabel": "أبرز المسؤوليات والإنجازات (نقاط موجزة):",
   "addAchievement": "إضافة نقطة إنجاز",
   "noAchievementsHint": "لم تتم إضافة أي نقاط إنجاز. يُوصى بإضافة 2 - 4 نقاط تتضمن أرقام ونتائج ملموسة.",
-  "achievementHint": "مثال: زيادة كفاءة النظام بنسبة 35%...",
+  "achievementHint": "مثال: زيادة المبيعات بنسبة 25% خلال عام واحد...",
   "endDateBeforeStart": "تاريخ الانتهاء لا يمكن أن يسبق تاريخ البدء",
   "institutionAr": "الجامعة أو المعهد (بالعربية)",
-  "institutionArHint": "مثال: جامعة الملك سعود",
+  "institutionArHint": "أدخل اسم الجامعة أو المعهد",
   "institutionEn": "Institution (English)",
-  "institutionEnHint": "e.g. King Saud University",
+  "institutionEnHint": "Enter university or institute name",
   "degreeLabel": "الدرجة العلمية",
   "degreeHint": "مثال: بكالوريوس / ماجستير",
   "fieldOfStudyLabel": "التخصص الأكاديمي",
-  "fieldOfStudyHint": "مثال: علوم الحاسب والمعلومات",
+  "fieldOfStudyHint": "مثال: إدارة الأعمال",
   "startYearLabel": "سنة البدء",
   "startYearHint": "مثال: 2018",
   "graduationYearLabel": "سنة التخرج",
@@ -247,7 +247,7 @@
   "skillsTitle": "المهارات والكفاءات",
   "skillsSubtitle": "يتم تخزين المهارات كعناصر مستقلة لدعم المطابقة في محرك الـ ATS",
   "noSkillsHint": "لم تتم إضافة أي مهارات بعد. أضف مهاراتك التقنية والشخصية أعلاه لرفع نسبة مطابقة سيرتك الذاتية في الفرز الآلي.",
-  "skillNameHint": "اسم المهارة (مثال: Flutter أو إدارة المشاريع)",
+  "skillNameHint": "مثال: إدارة المشاريع، تحليل البيانات",
   "addItem": "إضافة",
   "proficiencyLevel": "مستوى الإتقان",
   "skillLevelBeginner": "مبتدئ",
@@ -273,9 +273,9 @@
   "certificationsSubtitle": "الاعتمادات المهنية والدورات التخصصية وجهة الإصدار",
   "addCertification": "إضافة شهادة مهنية جديدة",
   "certNameLabel": "اسم الشهادة / الرخصة",
-  "certNameHint": "مثال: محترف إدارة المشاريع (PMP) أو AWS Solutions Architect",
+  "certNameHint": "مثال: إدارة المشاريع الاحترافية (PMP)",
   "certIssuerLabel": "الجهة المانحة للشهادة",
-  "certIssuerHint": "مثال: Project Management Institute أو Amazon Web Services",
+  "certIssuerHint": "أدخل اسم الجهة المانحة للشهادة",
   "issueYearLabel": "سنة الإصدار",
   "issueYearHint": "مثال: 2023",
   "expiryYearLabel": "سنة الانتهاء",
@@ -286,13 +286,13 @@
   "projectsSubtitle": "أعمال سابقة ونماذج تطبيقية مع روابط استعراض مباشرة",
   "addProject": "إضافة مشروع جديد",
   "projectTitleLabel": "عنوان المشروع",
-  "projectTitleHint": "مثال: نظام إدارة المدفوعات السحابي",
+  "projectTitleHint": "مثال: مبادرة تطوير خدمة العملاء",
   "projectRoleLabel": "دورك في المشروع",
-  "projectRoleHint": "مثال: مطور رئيسي / مهندس بنية تحتية",
+  "projectRoleHint": "مثال: قائد المشروع / منسق الفريق",
   "projectUrlLabel": "رابط المشروع (اختياري)",
   "invalidProjectUrl": "يجب أن يبدأ الرابط بـ https:// أو http://",
   "projectDescLabel": "وصف المشروع والتقنيات المستخدمة",
-  "projectDescHint": "بناء نظام متكامل يعالج أكثر من 10,000 عملية يومياً باستخدام...",
+  "projectDescHint": "وصف مختصر لهدف المشروع ودورك وأبرز النتائج المحققة...",
   "deleteItem": "حذف",
   "jobMatchTitle": "مطابقة الوظيفة",
   "jobMatchPremiumBadge": "مميز",
@@ -472,7 +472,7 @@
   "atsInputSelectCv": "اختر سيرة ذاتية",
   "atsInputCvTextUnavailable": "نص هذه السيرة غير جاهز بعد. اختر سيرة أخرى أو ارفع ملفاً.",
   "atsInputJobTitle": "المسمى الوظيفي المستهدف",
-  "atsInputJobTitleHint": "مثال: مطوّر Laravel Backend",
+  "atsInputJobTitleHint": "مثال: مدير مشاريع",
   "atsInputJobTitleRequired": "يرجى إدخال المسمى الوظيفي المستهدف",
   "atsInputJobDescription": "وصف الوظيفة (اختياري)",
   "atsInputJobDescriptionHint": "الصق نص الإعلان الكامل هنا...",
@@ -666,6 +666,16 @@
       "duration": {
         "type": "String",
         "example": "شهر واحد"
+      }
+    }
+  },
+  "premiumGateTrialBadge": "تجربة مجانية {duration}",
+  "@premiumGateTrialBadge": {
+    "description": "Compact pill badge on a plan card that includes a free trial; duration is a premiumGateTrial* phrase.",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "3 أيام"
       }
     }
   },
@@ -1020,6 +1030,59 @@
       }
     }
   },
+  "sharedCitySelectHint": "اختر مدينتك",
+  "@sharedCitySelectHint": {
+    "description": "Hint of the city picker field when nothing is selected."
+  },
+  "sharedCitySheetTitle": "المدينة",
+  "@sharedCitySheetTitle": {
+    "description": "Title of the city picker sheet."
+  },
+  "sharedCitySearchHint": "ابحث عن المدينة…",
+  "@sharedCitySearchHint": {
+    "description": "Search box hint in the city picker sheet."
+  },
+  "sharedCityNoMatches": "لا توجد مدن مطابقة",
+  "@sharedCityNoMatches": {
+    "description": "Shown when the city search has no results."
+  },
+  "sharedCityEnterManually": "أدخل «{query}» يدويًا",
+  "@sharedCityEnterManually": {
+    "description": "Option shown when the city search has no results; picks Other and prefills the typed text.",
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "sharedCityOtherHint": "مثال: دبي، الإمارات",
+  "@sharedCityOtherHint": {
+    "description": "Hint of the manual city/country field shown for Other."
+  },
+  "sharedCityRegionAll": "الكل",
+  "@sharedCityRegionAll": {
+    "description": "Region filter chip showing all Saudi cities."
+  },
+  "sharedCityRegionCentral": "الوسطى",
+  "@sharedCityRegionCentral": {
+    "description": "Region filter chip for Central Saudi Arabia."
+  },
+  "sharedCityRegionWestern": "الغربية",
+  "@sharedCityRegionWestern": {
+    "description": "Region filter chip for Western Saudi Arabia."
+  },
+  "sharedCityRegionEastern": "الشرقية",
+  "@sharedCityRegionEastern": {
+    "description": "Region filter chip for Eastern Saudi Arabia."
+  },
+  "sharedCityRegionNorthern": "الشمالية",
+  "@sharedCityRegionNorthern": {
+    "description": "Region filter chip for Northern Saudi Arabia."
+  },
+  "sharedCityRegionSouthern": "الجنوبية",
+  "@sharedCityRegionSouthern": {
+    "description": "Region filter chip for Southern Saudi Arabia."
+  },
   "sharedNotifications": "الإشعارات",
   "@sharedNotifications": {
     "description": "Tooltip and screen-reader label of the notification bell."
@@ -1080,7 +1143,7 @@
   "@sharedAiStageAnalysisPreparing": {
     "description": "CV analysis progress step 3."
   },
-  "sharedAiLongWait": "يستغرق هذا وقتًا أطول من المعتاد — لا يزال العمل جاريًا…",
+  "sharedAiLongWait": "ما زلنا نعمل عليها. سيرتك محفوظة، شكرًا لانتظارك.",
   "@sharedAiLongWait": {
     "description": "AI progress status after a long wait."
   },
@@ -1314,7 +1377,7 @@
   "@dashboardEducationAtsGuidesBody": {
     "description": "Upcoming education feature card description."
   },
-  "dashboardEducationComingSoonBadge": "✨ قريباً في سيرتي",
+  "dashboardEducationComingSoonBadge": "قريباً في سيرتي",
   "@dashboardEducationComingSoonBadge": {
     "description": "Badge on the education coming-soon hero."
   },
@@ -1450,7 +1513,7 @@
   "@cvEntryDegree": {
     "description": "Degree field label in an education entry"
   },
-  "cvEntryDegreeHint": "مثال: بكالوريوس علوم الحاسب",
+  "cvEntryDegreeHint": "مثال: بكالوريوس إدارة أعمال",
   "@cvEntryDegreeHint": {
     "description": "Degree field hint in an education entry"
   },
@@ -1598,7 +1661,7 @@
   "@cvPersonalFullName": {
     "description": "Full name field label"
   },
-  "cvPersonalFullNameHint": "سالم سيار",
+  "cvPersonalFullNameHint": "أدخل اسمك الكامل",
   "@cvPersonalFullNameHint": {
     "description": "Example name shown as the full name hint"
   },
@@ -1630,7 +1693,7 @@
   "@cvPersonalTargetJob": {
     "description": "Target job title field label"
   },
-  "cvPersonalTargetJobHint": "مطوّر Laravel Backend",
+  "cvPersonalTargetJobHint": "مثال: مدير مشاريع",
   "@cvPersonalTargetJobHint": {
     "description": "Example target job title hint"
   },
@@ -1686,7 +1749,7 @@
   "@cvSummaryLabel": {
     "description": "Professional summary field label"
   },
-  "cvSummaryHelper": "مثال: مطور Backend متخصص في بناء APIs موثوقة وتحقيق نتائج قابلة للقياس.",
+  "cvSummaryHelper": "مثال: أخصائي بخبرة 5 سنوات في إدارة العمليات وتحقيق نتائج قابلة للقياس.",
   "@cvSummaryHelper": {
     "description": "Helper text under the summary field"
   },
@@ -1862,7 +1925,7 @@
   "@cvXyzActionLabel": {
     "description": "Action field label in the achievement builder"
   },
-  "cvXyzActionHint": "مثال: طوّرت واجهات برمجة التطبيقات وبوابة الدفع",
+  "cvXyzActionHint": "مثال: طوّرت خطة المبيعات الشهرية للفريق",
   "@cvXyzActionHint": {
     "description": "Action field hint in the achievement builder"
   },
@@ -1878,7 +1941,7 @@
   "@cvXyzMethodLabel": {
     "description": "Method field label in the achievement builder"
   },
-  "cvXyzMethodHint": "مثال: باستخدام Laravel و Docker وتقنيات التخزين المؤقت Redis",
+  "cvXyzMethodHint": "مثال: عبر تنظيم التقارير الأسبوعية ومتابعة مؤشرات الأداء",
   "@cvXyzMethodHint": {
     "description": "Method field hint in the achievement builder"
   },
@@ -1943,7 +2006,7 @@
   "@cvExportSubscriptionRequired": {
     "description": "Notice when the export template needs a subscription"
   },
-  "cvExportUpgrade": "الترقية الآن إلى باقة المحترفين",
+  "cvExportUpgrade": "الترقية الآن إلى بريميوم",
   "@cvExportUpgrade": {
     "description": "Button that opens the upgrade flow from the export dialog"
   },
@@ -2105,13 +2168,17 @@
   "@authLocationLabel": {
     "description": "Sign-up location field label."
   },
-  "authLocationHint": "الرياض، السعودية",
+  "authLocationHint": "مثال: الرياض، السعودية",
   "@authLocationHint": {
     "description": "Sign-up location field hint."
   },
   "authLocationRequired": "يرجى إدخال المدينة أو الدولة",
   "@authLocationRequired": {
     "description": "Validation error for an empty location."
+  },
+  "authCityRequired": "يرجى اختيار المدينة",
+  "@authCityRequired": {
+    "description": "Validation error when no city has been selected."
   },
   "authJobTitleOptionalLabel": "المسمى الوظيفي (اختياري)",
   "@authJobTitleOptionalLabel": {
@@ -2121,7 +2188,7 @@
   "@authJobTitleOtherLabel": {
     "description": "Label of the free-text job title field shown for Other."
   },
-  "authJobTitleOtherHint": "مثال: مستشار لوجستي",
+  "authJobTitleOtherHint": "أدخل مسماك الوظيفي",
   "@authJobTitleOtherHint": {
     "description": "Hint of the free-text job title field."
   },
@@ -2615,7 +2682,7 @@
   "@settingsProfileFullNameLabel": {
     "description": "Profile full name field label."
   },
-  "settingsProfileNameHint": "اسمك",
+  "settingsProfileNameHint": "أدخل اسمك الكامل",
   "@settingsProfileNameHint": {
     "description": "Profile full name field hint."
   },
@@ -3061,7 +3128,7 @@
   "@myCvsListTitle": {
     "description": "Section title above the saved CV list"
   },
-  "myCvsEmptyBody": "أنشئ أول سيرة متوافقة مع ATS، أو ارفع سيرة خارجية لتفحصها.",
+  "myCvsEmptyBody": "أنشئ أول سيرة متوافقة مع ATS، أو افحص سيرتك الحالية.",
   "@myCvsEmptyBody": {
     "description": "Empty state body on My CVs"
   },
@@ -3069,7 +3136,7 @@
   "@myCvsEmptyCreate": {
     "description": "Empty state primary button: create a CV"
   },
-  "myCvsEmptyUpload": "ارفع سيرة خارجية",
+  "myCvsEmptyUpload": "افحص سيرتك بنظام ATS",
   "@myCvsEmptyUpload": {
     "description": "Empty state secondary button: upload a CV"
   },
@@ -3325,12 +3392,12 @@
   "homeHonesty": "سيرتك تعكس خبرتك الحقيقية، بلا مبالغة",
   "authEmailHint": "name@example.com",
   "authPhoneHint": "05XXXXXXXX",
-  "cvPersonalEmailHint": "salem@example.com",
+  "cvPersonalEmailHint": "name@example.com",
   "cvPersonalPhoneHint": "+966 5X XXX XXXX",
   "cvPersonalLinkedinHint": "linkedin.com/in/username",
   "authSocialGoogle": "Google",
   "authSocialApple": "Apple",
-  "authRegisterEmailHint": "example@mail.com",
+  "authRegisterEmailHint": "name@example.com",
   "timeJustNow": "الآن",
   "timeMinutesAgo": "{count, plural, =1{قبل دقيقة} =2{قبل دقيقتين} few{قبل {count} دقائق} other{قبل {count} دقيقة}}",
   "timeHoursAgo": "{count, plural, =1{قبل ساعة} =2{قبل ساعتين} few{قبل {count} ساعات} other{قبل {count} ساعة}}",
@@ -4073,85 +4140,6 @@
       }
     }
   },
-  "serverNotifySmartJobTitle": "وظيفة مناسبة لك بشدة",
-  "serverNotifySmartJobBodyCompany": "توافق {matchPercent}% مع {jobTitle} لدى {company}. فصّل سيرتي لهذه الوظيفة الآن.",
-  "@serverNotifySmartJobBodyCompany": {
-    "placeholders": {
-      "matchPercent": {
-        "type": "String"
-      },
-      "jobTitle": {
-        "type": "String"
-      },
-      "company": {
-        "type": "String"
-      }
-    }
-  },
-  "serverNotifySmartJobBody": "توافق {matchPercent}% مع {jobTitle}. فصّل سيرتي لهذه الوظيفة الآن.",
-  "@serverNotifySmartJobBody": {
-    "placeholders": {
-      "matchPercent": {
-        "type": "String"
-      },
-      "jobTitle": {
-        "type": "String"
-      }
-    }
-  },
-  "serverNotifyFieldJobTitle": "وظيفة جديدة في {field}",
-  "@serverNotifyFieldJobTitle": {
-    "placeholders": {
-      "field": {
-        "type": "String"
-      }
-    }
-  },
-  "serverNotifyFieldJobFallbackTitle": "وظيفة جديدة مناسبة لك",
-  "serverNotifyFieldJobBodyCompanyCity": "{jobTitle} — {company} ({city})",
-  "@serverNotifyFieldJobBodyCompanyCity": {
-    "placeholders": {
-      "jobTitle": {
-        "type": "String"
-      },
-      "company": {
-        "type": "String"
-      },
-      "city": {
-        "type": "String"
-      }
-    }
-  },
-  "serverNotifyFieldJobBodyCompany": "{jobTitle} — {company}",
-  "@serverNotifyFieldJobBodyCompany": {
-    "placeholders": {
-      "jobTitle": {
-        "type": "String"
-      },
-      "company": {
-        "type": "String"
-      }
-    }
-  },
-  "serverNotifyFieldJobBodyCity": "{jobTitle} — {city}",
-  "@serverNotifyFieldJobBodyCity": {
-    "placeholders": {
-      "jobTitle": {
-        "type": "String"
-      },
-      "city": {
-        "type": "String"
-      }
-    }
-  },
-  "serverNotifyFieldJobBody": "{jobTitle}",
-  "@serverNotifyFieldJobBody": {
-    "placeholders": {
-      "jobTitle": {
-        "type": "String"
-      }
-    }
-  },
   "serverAnalysisNotResume": "يبدو أن الملف المرفوع ليس سيرة ذاتية (مثلاً إيصال بنك أو فاتورة أو مستند غير مهني). يرجى رفع سيرتك الذاتية بصيغة PDF أو نص.",
   "serverPlanFreeTitle": "الخطة المجانية",
   "serverPlanFreeIncludesJobs": "تصفح الوظائف والإشعارات — مجاني دائماً",
@@ -4276,6 +4264,222 @@
       }
     }
   },
+  "cvBuilderAutoSaved": "تم الحفظ تلقائياً ✓",
+  "@cvBuilderAutoSaved": {
+    "description": "Floating pill confirming CV draft auto-save."
+  },
+  "jobMatchPasteButton": "لصق",
+  "@jobMatchPasteButton": {
+    "description": "Button that pastes clipboard text into the job description field."
+  },
+  "educationReadingTimeOne": "1 دقيقة",
+  "@educationReadingTimeOne": {
+    "description": "Estimated reading time pill when the article takes one minute."
+  },
+  "educationReadingTimeMinutes": "{minutes} دقائق",
+  "@educationReadingTimeMinutes": {
+    "description": "Estimated reading time pill when the article takes multiple minutes.",
+    "placeholders": {
+      "minutes": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "notificationsSmartSaudiTitle": "تنبيهات الوظائف السعودية الذكية (+75%)",
+  "@notificationsSmartSaudiTitle": {
+    "description": "Title of the smart job alerts callout on the empty notifications screen."
+  },
+  "notificationsSmartSaudiBody": "عند توفر وظيفة سعودية جديدة تطابق 75% أو أكثر من مهارات سيرتك، ننبّهك هنا لتفصيل سيرتك والتقديم أولاً.",
+  "@notificationsSmartSaudiBody": {
+    "description": "Body of the smart job alerts callout on the empty notifications screen."
+  },
+  "atsAiFeedbackExecutiveSummary": "الملخص التنفيذي بالذكاء الاصطناعي",
+  "@atsAiFeedbackExecutiveSummary": {
+    "description": "Section title for the AI executive summary card on the ATS recommendations tab."
+  },
+  "atsAiFeedbackTopPriorities": "أهم الأولويات بالذكاء الاصطناعي",
+  "@atsAiFeedbackTopPriorities": {
+    "description": "Section title for the AI top priorities list on the ATS recommendations tab."
+  },
+  "atsAiFeedbackRewrittenSummary": "الملخص المهني المقترح",
+  "@atsAiFeedbackRewrittenSummary": {
+    "description": "Section title for the AI rewritten professional summary card."
+  },
+  "atsAiFeedbackCopySummary": "نسخ الملخص",
+  "@atsAiFeedbackCopySummary": {
+    "description": "Button label to copy the AI rewritten professional summary to the clipboard."
+  },
+  "atsAiFeedbackSummaryCopied": "تم نسخ الملخص إلى الحافظة",
+  "@atsAiFeedbackSummaryCopied": {
+    "description": "Snackbar confirmation shown after copying the rewritten summary."
+  },
+  "atsAiFeedbackKeywordRecommendations": "توصيات الكلمات المفتاحية",
+  "@atsAiFeedbackKeywordRecommendations": {
+    "description": "Section title for AI keyword recommendations on the ATS recommendations tab."
+  },
+  "atsAiFeedbackBulletImprovements": "تحسينات نقاط الخبرة",
+  "@atsAiFeedbackBulletImprovements": {
+    "description": "Section title for before-and-after experience bullet improvements."
+  },
+  "atsAiFeedbackBulletBefore": "قبل",
+  "@atsAiFeedbackBulletBefore": {
+    "description": "Badge label for the original CV bullet before improvement."
+  },
+  "atsAiFeedbackBulletAfter": "بعد",
+  "@atsAiFeedbackBulletAfter": {
+    "description": "Badge label for the improved CV bullet."
+  },
+  "atsAiFeedbackBulletReason": "السبب",
+  "@atsAiFeedbackBulletReason": {
+    "description": "Label introducing the reason for a bullet improvement."
+  },
+  "atsAiFeedbackWarnings": "تنبيهات مهمة",
+  "@atsAiFeedbackWarnings": {
+    "description": "Section title for AI warnings on the ATS recommendations tab."
+  },
+  "cvHubMissingInfoTitle": "أكمل هذه النقاط لرفع سكور ATS",
+  "@cvHubMissingInfoTitle": {
+    "description": "Title of the missing information actionable card on the generated CV hub screen."
+  },
+  "cvHubMissingInfoSubtitle": "إضافة هذه البيانات الناقصة تساعد أنظمة ATS ومسؤولي التوظيف على تقييم سيرتك بدقة.",
+  "@cvHubMissingInfoSubtitle": {
+    "description": "Subtitle explaining why completing missing information raises the ATS score."
+  },
+  "cvHubMissingInfoEditCta": "أكمل البيانات الآن",
+  "@cvHubMissingInfoEditCta": {
+    "description": "Button inside the missing information card that opens the CV editor."
+  },
+  "cvHubAtsNotesTitle": "ملاحظات ATS",
+  "@cvHubAtsNotesTitle": {
+    "description": "Title of the ATS notes card on the generated CV hub screen."
+  },
+  "atsGapsSheetTitle": "ارفع سكور ATS قبل التوليد",
+  "@atsGapsSheetTitle": {
+    "description": "Header title of the enhancement gaps sheet shown before generating an improved CV."
+  },
+  "atsGapsSheetSubtitle": "أضف بعض التفاصيل الحقيقية أدناه لنبني لك سيرة ذاتية أقوى وأكثر دقة.",
+  "@atsGapsSheetSubtitle": {
+    "description": "Subtitle explaining how filling gaps improves the generated CV."
+  },
+  "atsGapsScoreProjectionLabel": "النتيجة المتوقعة من {current} إلى {max}",
+  "@atsGapsScoreProjectionLabel": {
+    "description": "Accessible label for the current-to-estimated-max score projection.",
+    "placeholders": {
+      "current": {
+        "type": "int",
+        "example": "55"
+      },
+      "max": {
+        "type": "int",
+        "example": "88"
+      }
+    }
+  },
+  "atsGapsPointsBadge": "+{points} نقطة",
+  "@atsGapsPointsBadge": {
+    "description": "Badge showing estimated ATS score points gained by filling a gap.",
+    "placeholders": {
+      "points": {
+        "type": "int",
+        "example": "8"
+      }
+    }
+  },
+  "atsGapsGenerateCta": "توليد السيرة المحسّنة",
+  "@atsGapsGenerateCta": {
+    "description": "Primary submit button on the enhancement gaps sheet."
+  },
+  "atsGapsSkipCta": "تخطي والتحسين بالمعلومات الحالية",
+  "@atsGapsSkipCta": {
+    "description": "Secondary button to skip gap filling and generate using existing CV data."
+  },
+  "atsGapsSkipCeiling": "الحد الأقصى المتوقع بدون إضافات: ~{score}",
+  "@atsGapsSkipCeiling": {
+    "description": "Honest ceiling caption under the skip button when skipping gap additions.",
+    "placeholders": {
+      "score": {
+        "type": "int",
+        "example": "68"
+      }
+    }
+  },
+  "atsGapsMetricBulletContextLabel": "من سيرتك الحالية",
+  "@atsGapsMetricBulletContextLabel": {
+    "description": "Caption above a quoted experience bullet from the user's CV."
+  },
+  "atsGapsKeywordsHint": "اختر فقط المهارات التي تتقنها فعلياً",
+  "@atsGapsKeywordsHint": {
+    "description": "Helper text above the selectable keyword confirmation chips."
+  },
+  "cvHubBeforeAfterTitle": "تطوّر سكور ATS",
+  "@cvHubBeforeAfterTitle": {
+    "description": "Title of the before/after ATS score comparison card on the generated CV hub screen."
+  },
+  "cvHubBeforeAfterSemantic": "تغيّر السكور من {before} إلى {after}",
+  "@cvHubBeforeAfterSemantic": {
+    "description": "Accessible label describing the before-to-after ATS score comparison.",
+    "placeholders": {
+      "before": {
+        "type": "int",
+        "example": "55"
+      },
+      "after": {
+        "type": "int",
+        "example": "84"
+      }
+    }
+  },
+  "cvHubBeforeAfterDeltaPositive": "+{delta} نقطة",
+  "@cvHubBeforeAfterDeltaPositive": {
+    "description": "Positive delta pill on the before/after score comparison card.",
+    "placeholders": {
+      "delta": {
+        "type": "int",
+        "example": "29"
+      }
+    }
+  },
+  "cvHubBeforeAfterDeltaNeutral": "بدون تغيير",
+  "@cvHubBeforeAfterDeltaNeutral": {
+    "description": "Neutral delta pill when before and after ATS scores are equal."
+  },
+  "cvHubBeforeAfterDeltaNegative": "{delta} نقطة",
+  "@cvHubBeforeAfterDeltaNegative": {
+    "description": "Negative delta pill on the before/after score comparison card.",
+    "placeholders": {
+      "delta": {
+        "type": "int",
+        "example": "-4"
+      }
+    }
+  },
+  "cvHubBeforeAfterTopGains": "أبرز التحسينات",
+  "@cvHubBeforeAfterTopGains": {
+    "description": "Subheading above the improved criteria deltas list."
+  },
+  "atsGapsCareerPivotTitle": "تم رصد تحوّل مهني",
+  "@atsGapsCareerPivotTitle": {
+    "description": "Title of the career-pivot bridging banner inside the enhancement gaps sheet."
+  },
+  "atsGapsCareerPivotSubtitle": "سنربط خبرتك في {source} بمسار {target} باستخدام مهاراتك القابلة للنقل.",
+  "@atsGapsCareerPivotSubtitle": {
+    "description": "Subtitle explaining how career-pivot bridging works for the detected transition.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "التجارة الإلكترونية"
+      },
+      "target": {
+        "type": "String",
+        "example": "الصيدلة"
+      }
+    }
+  },
+  "atsGapsTransferableHint": "اختر المهارات القابلة للنقل التي تمتلكها فعلياً للوظيفة الجديدة",
+  "@atsGapsTransferableHint": {
+    "description": "Helper text above transferable-skill chips in a career_pivot_confirm gap card."
+  },
   "serverPaywallDailyCvEditLimit": "وصلت إلى حد التعديل بالذكاء الاصطناعي ({limit} تعديلات في اليوم). اشترك لتعديلات غير محدودة.",
   "@serverPaywallDailyCvEditLimit": {
     "description": "Paywall copy when the user hits the daily AI CV edit limit.",
@@ -4316,5 +4520,270 @@
   "cvEditUnchanged": "لا توجد تغييرات للحفظ.",
   "@cvEditUnchanged": {
     "description": "Snackbar when user taps Update in edit mode without modifying any CV fields."
+  },
+  "cvXyzReplacePlaceholders": "استبدل جميع القيم بين الأقواس [ ] بأرقامك الحقيقية قبل الإدراج.",
+  "@cvXyzReplacePlaceholders": {
+    "description": "Validation hint when Achievement Builder still contains bracketed placeholders."
+  },
+  "cvXyzTargetJobLabel": "الخبرة المستهدفة",
+  "@cvXyzTargetJobLabel": {
+    "description": "Selector label choosing which experience entry receives the generated achievement bullet."
+  },
+  "cvAiPreviewTitle": "الصياغة المقترحة (راجعها قبل التطبيق)",
+  "@cvAiPreviewTitle": {
+    "description": "Header on the inline AI suggestion preview before overwriting structured entries."
+  },
+  "cvAiAccept": "تطبيق المقترح",
+  "@cvAiAccept": {
+    "description": "Action button to apply a reviewed AI suggestion."
+  },
+  "cvAiDiscard": "تجاهل",
+  "@cvAiDiscard": {
+    "description": "Action button to discard a reviewed AI suggestion."
+  },
+  "cvAiUndo": "تراجع عن التعديل",
+  "@cvAiUndo": {
+    "description": "Action button to revert the field back to its prior user draft."
+  },
+  "cvSkillsClearConfirmTitle": "مسح جميع المهارات المختارة؟",
+  "@cvSkillsClearConfirmTitle": {
+    "description": "Confirmation dialog title before clearing all selected skills."
+  },
+  "cvPersonalLocationLabel": "المدينة والدولة (اختياري)",
+  "@cvPersonalLocationLabel": {
+    "description": "Label for the city/location field in Step 1."
+  },
+  "cvPersonalLocationHint": "مثال: الرياض، السعودية",
+  "@cvPersonalLocationHint": {
+    "description": "Hint text for the city/location field in Step 1."
+  },
+  "cvPersonalLanguagesLabel": "اللغات ومستوى الإتقان (اختياري)",
+  "@cvPersonalLanguagesLabel": {
+    "description": "Label for the languages and proficiency field in Step 1."
+  },
+  "cvPersonalLanguagesHint": "مثال: العربية: اللغة الأم، الإنجليزية: متقدم",
+  "@cvPersonalLanguagesHint": {
+    "description": "Hint text for the languages field in Step 1."
+  },
+  "cvPersonalTooLong": "يجب ألا يتجاوز النص {max} حرف.",
+  "@cvPersonalTooLong": {
+    "description": "Validation error when a field exceeds backend maxLength.",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "cvFreshGraduateToggle": "حديث تخرج / لا توجد خبرة عمل حالياً",
+  "@cvFreshGraduateToggle": {
+    "description": "Toggle allowing fresh graduates to skip mandatory formal work experience."
+  },
+  "cvFreshGraduateHint": "يمكنك ترك الخبرة فارغة أو إضافة التدريب التعاوني أو مشاريع التخرج أو العمل التطوعي.",
+  "@cvFreshGraduateHint": {
+    "description": "Guidance under the fresh-graduate toggle encouraging internships and projects."
+  },
+  "cvEntryRemoved": "تم حذف العنصر",
+  "@cvEntryRemoved": {
+    "description": "Snackbar shown after removing a non-blank entry card with an Undo action."
+  },
+  "cvMoveUp": "تحريك للأعلى",
+  "@cvMoveUp": {
+    "description": "Semantics and tooltip label to move an entry card up."
+  },
+  "cvMoveDown": "تحريك للأسفل",
+  "@cvMoveDown": {
+    "description": "Semantics and tooltip label to move an entry card down."
+  },
+  "cvGenerationTimeoutBanner": "ما زال التوليد مستمراً في الخلفية. افتح السيرة من قائمة السير بعد لحظات.",
+  "@cvGenerationTimeoutBanner": {
+    "description": "Snackbar shown when polling times out and user is redirected to view their pending CV."
+  },
+  "cvJobDescriptionEnhancedUndo": "تم تحسين الوصف الوظيفي.",
+  "@cvJobDescriptionEnhancedUndo": {
+    "description": "Snackbar confirming job description enhancement with an Undo button."
+  },
+  "improveCvTitle": "حسّن سيرتك",
+  "@improveCvTitle": {
+    "description": "Feature title for Improve Your CV."
+  },
+  "improveCvSubtitle": "ارفع سيرتك الحالية واحصل على تحسينات ATS جاهزة مع معاينة فورية في قوالب سيرتي",
+  "@improveCvSubtitle": {
+    "description": "Hero subtitle on the Improve Your CV upload step."
+  },
+  "improveCvHomeCta": "حسّن سيرتك الآن",
+  "@improveCvHomeCta": {
+    "description": "Home card action label for Improve Your CV."
+  },
+  "improveCvHomeSubtitle": "ارفع PDF أو Word واحصل على نقاط محسّنة وقالب احترافي",
+  "@improveCvHomeSubtitle": {
+    "description": "Home card subtitle for Improve Your CV."
+  },
+  "improveCvStepUpload": "ارفع",
+  "@improveCvStepUpload": {
+    "description": "Step 1 label in Improve Your CV value strip."
+  },
+  "improveCvStepReview": "راجع التحسينات",
+  "@improveCvStepReview": {
+    "description": "Step 2 label in Improve Your CV value strip."
+  },
+  "improveCvStepTemplate": "اختر قالبك",
+  "@improveCvStepTemplate": {
+    "description": "Step 3 label in Improve Your CV value strip."
+  },
+  "improveCvUploadTitle": "ارفع سيرتك الذاتية",
+  "@improveCvUploadTitle": {
+    "description": "Upload dropzone title."
+  },
+  "improveCvUploadHint": "ملفات DOCX أو PDF أو TXT حتى 5 ميجابايت",
+  "@improveCvUploadHint": {
+    "description": "Supported file formats and size limit."
+  },
+  "improveCvDocxNote": "نوصي بملف Word (DOCX) لأفضل دقة مع النصوص العربية.",
+  "@improveCvDocxNote": {
+    "description": "Subtle note recommending DOCX for Arabic accuracy."
+  },
+  "improveCvPickFile": "اختر ملفاً",
+  "@improveCvPickFile": {
+    "description": "Button to choose a CV file."
+  },
+  "improveCvChangeFile": "تغيير الملف",
+  "@improveCvChangeFile": {
+    "description": "Button to replace the selected CV file."
+  },
+  "improveCvTargetRoleLabel": "المسمى الوظيفي المستهدف (اختياري)",
+  "@improveCvTargetRoleLabel": {
+    "description": "Optional target job title input label."
+  },
+  "improveCvTargetRoleHint": "مثال: مطور تطبيقات، محلل بيانات، محاسب",
+  "@improveCvTargetRoleHint": {
+    "description": "Optional target job title input hint."
+  },
+  "improveCvStartAudit": "افحص واقترح التحسينات",
+  "@improveCvStartAudit": {
+    "description": "Primary CTA on upload step."
+  },
+  "improveCvAuditing": "جارٍ فحص السيرة واقتراح التحسينات...",
+  "@improveCvAuditing": {
+    "description": "Busy label while auditing uploaded CV."
+  },
+  "improveCvScoreCurrent": "الحالي",
+  "@improveCvScoreCurrent": {
+    "description": "Baseline ATS score label."
+  },
+  "improveCvScoreProjected": "المتوقع",
+  "@improveCvScoreProjected": {
+    "description": "Projected ATS score label."
+  },
+  "improveCvScoreDelta": "+{delta} نقطة",
+  "@improveCvScoreDelta": {
+    "description": "Projected ATS score gain badge.",
+    "placeholders": {
+      "delta": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvSuggestionsHeading": "التحسينات المقترحة",
+  "@improveCvSuggestionsHeading": {
+    "description": "Heading for the reviewable suggestions list."
+  },
+  "improveCvSuggestionsHint": "اختر التعديلات التي تريد تطبيقها على سيرتك قبل التحويل إلى قالب سيرتي.",
+  "@improveCvSuggestionsHint": {
+    "description": "Helper text under suggestions heading."
+  },
+  "improveCvBeforeLabel": "قبل",
+  "@improveCvBeforeLabel": {
+    "description": "Original bullet label in diff card."
+  },
+  "improveCvAfterLabel": "بعد التحسين",
+  "@improveCvAfterLabel": {
+    "description": "Upgraded bullet label in diff card."
+  },
+  "improveCvWhyLabel": "السبب",
+  "@improveCvWhyLabel": {
+    "description": "Rationale label in suggestion card."
+  },
+  "improveCvGainBadge": "+{points} نقطة",
+  "@improveCvGainBadge": {
+    "description": "Estimated ATS gain badge on one suggestion.",
+    "placeholders": {
+      "points": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvFactConfirmLabel": "أؤكد صحة هذه المعلومة",
+  "@improveCvFactConfirmLabel": {
+    "description": "Checkbox label confirming a fact before applying a suggestion."
+  },
+  "improveCvFactConfirmHint": "لن نضيف أي تفصيل غير مؤكد إلى سيرتك بدون موافقتك.",
+  "@improveCvFactConfirmHint": {
+    "description": "Subtext explaining the fact confirmation guard."
+  },
+  "improveCvLockedTitle": "{count} تحسينات إضافية متاحة في بريميوم",
+  "@improveCvLockedTitle": {
+    "description": "Teaser heading for locked Premium suggestions.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvLockedSubtitle": "افتح جميع التحسينات المقترحة وتصدير PDF بدون علامة مائية",
+  "@improveCvLockedSubtitle": {
+    "description": "Teaser subtitle for locked Premium suggestions."
+  },
+  "improveCvLockedCta": "افتح جميع التحسينات",
+  "@improveCvLockedCta": {
+    "description": "Button label on the locked Premium teaser card."
+  },
+  "improveCvConvertCta": "حوّل إلى قالب سيرتي ({count})",
+  "@improveCvConvertCta": {
+    "description": "Docked apply button when suggestions are selected.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "improveCvConvertNoEditsCta": "حوّل إلى قالب سيرتي",
+  "@improveCvConvertNoEditsCta": {
+    "description": "Docked apply button when converting without extra edits."
+  },
+  "improveCvConverting": "جارٍ تجهيز سيرتك المحسّنة...",
+  "@improveCvConverting": {
+    "description": "Busy label while converting into a Sirati GeneratedCv."
+  },
+  "improveCvScannedPdfError": "يبدو أن ملف PDF مصوّر كصورة ولا يمكن قراءة نصه. جرّب رفع نسخة Word (DOCX) أو PDF نصي.",
+  "@improveCvScannedPdfError": {
+    "description": "Error when an uploaded PDF is scanned/unreadable."
+  },
+  "improveCvNotResumeError": "هذا الملف لا يبدو سيرة ذاتية. يرجى رفع ملف سيرتك الذاتية.",
+  "@improveCvNotResumeError": {
+    "description": "Error when an uploaded file is not a CV."
+  },
+  "improveCvGenericError": "تعذر معالجة السيرة حالياً. يرجى المحاولة مرة أخرى.",
+  "@improveCvGenericError": {
+    "description": "Fallback error message for Improve Your CV."
+  },
+  "improveCvSectionSummary": "الملخص المهني",
+  "@improveCvSectionSummary": {
+    "description": "Section label for summary."
+  },
+  "improveCvSectionExperience": "الخبرات العملية",
+  "@improveCvSectionExperience": {
+    "description": "Section label for experience."
+  },
+  "improveCvSectionSkills": "المهارات",
+  "@improveCvSectionSkills": {
+    "description": "Section label for skills."
+  },
+  "improveCvSectionContact": "بيانات التواصل",
+  "@improveCvSectionContact": {
+    "description": "Section label for contact."
+  },
+  "improveCvSectionStructure": "التنسيق والهيكلة",
+  "@improveCvSectionStructure": {
+    "description": "Section label for structure."
   }
 }
