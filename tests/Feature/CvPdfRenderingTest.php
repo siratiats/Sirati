@@ -281,9 +281,13 @@ class CvPdfRenderingTest extends TestCase
             $matches = array_values(array_filter($painted, fn ($glyphs) => str_contains($glyphs, $term)));
             $this->assertCount(1, $matches, $context);
             $glyphs = str_replace(["\u{200E}", "\u{200F}"], '', $matches[0]);
-            // PDF glyphs advance left to right. An RTL sentence's final mark
-            // must occupy the left end, followed by the intact Latin term.
-            $this->assertStringStartsWith($terminal.$term, trim($glyphs), $context);
+            // PDF glyphs advance left to right. A trailing '/' belongs inside an
+            // LTR URL span (B31); every other sentence mark occupies the RTL left
+            // end, followed by the intact Latin term.
+            $expectedVisualPrefix = ($terminal === '/' && str_starts_with($term, 'https://'))
+                ? $term.$terminal
+                : $terminal.$term;
+            $this->assertStringStartsWith($expectedVisualPrefix, trim($glyphs), $context);
         }
     }
 

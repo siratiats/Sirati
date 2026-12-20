@@ -464,7 +464,7 @@ class JobMatchAiGuardTest extends TestCase
 
         $suggestion = $sanitized['suggestions'][0];
         $this->assertSame(
-            ['key', 'kind', 'target', 'before', 'after', 'rationale', 'jd_terms', 'needs_user_fact'],
+            ['key', 'kind', 'target', 'before', 'after', 'rationale', 'jd_terms', 'needs_user_fact', 'appliable'],
             array_keys($suggestion),
         );
         $this->assertSame(
@@ -1439,6 +1439,7 @@ class JobMatchAiGuardTest extends TestCase
             'services.cv_ai.response_cache_enabled' => false,
             'services.openai.api_key' => '',
             'services.anthropic.api_key' => '',
+            'gemini.api_key' => '',
             'services.deepinfra.api_key' => '',
         ]);
 

@@ -643,10 +643,10 @@ class CvMvpTest extends TestCase
     {
         $sections = [
             'about' => 'about',
-            'contact' => 'contact',
-            'ats-cv-checker' => 'ats',
-            'cv-templates' => 'templates',
-            'cv-builder' => 'templates',
+            'contact' => 'footer',
+            'ats-cv-checker' => 'services',
+            'cv-templates' => 'services',
+            'cv-builder' => 'services',
         ];
 
         foreach (['' => '/', 'en/' => '/en/'] as $prefix => $home) {

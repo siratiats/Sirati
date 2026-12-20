@@ -7,7 +7,9 @@ use App\Models\JobNews;
 use App\Models\JobTitle;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -23,6 +25,13 @@ class ContentApiHonestyTest extends TestCase
     private const SOURCE_TYPES = ['gov', 'enterprise', 'tamheer', 'startup', 'general'];
 
     private const VERIFIED_WORDS = ['verif', 'موثق', 'موثوق', 'معتمد'];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::flush();
+        $this->withoutMiddleware(ThrottleRequests::class);
+    }
 
     public function test_verified_filter_returns_exactly_the_verified_rows_for_any_rows(): void
     {

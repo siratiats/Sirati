@@ -223,9 +223,11 @@ class JobMatchControllerTest extends TestCase
             $matches[] = $id;
             Queue::assertPushed(GenerateJobMatchAdviceJob::class, fn ($job) => $job->jobMatchId === $id);
             (new GenerateJobMatchAdviceJob($id))->handle($provider, app(AtsScoringService::class));
+            $expectedFeedback = $feedback;
+            $expectedFeedback['suggestions'][0]['appliable'] = true;
             $this->getJson('/api/job-matches/'.$id)->assertOk()
                 ->assertJsonPath('data.ai_status', 'completed')
-                ->assertJsonPath('data.ai_feedback', $feedback);
+                ->assertJsonPath('data.ai_feedback', $expectedFeedback);
             $this->postJson('/api/job-matches', $payload, $headers)->assertOk()->assertJsonPath('data.id', $id);
             $this->postJson('/api/job-matches', $payload, ['Idempotency-Key' => fake()->uuid()])->assertStatus(429);
             $this->assertSame(1, app(SubscriptionGate::class)->jobMatchesUsedToday($user));

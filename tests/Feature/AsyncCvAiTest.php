@@ -111,7 +111,10 @@ class AsyncCvAiTest extends TestCase
         $generatedCv = $this->generatedCv($user);
 
         $response = $this->withHeader('X-Sirati-Async', '1')
-            ->putJson("/api/generated-cvs/{$generatedCv->id}", $this->generationPayload());
+            ->putJson("/api/generated-cvs/{$generatedCv->id}", [
+                ...$this->generationPayload(),
+                'summary_input' => 'Updated backend developer focused on reliable Laravel APIs.',
+            ]);
 
         $response->assertOk()
             ->assertJsonPath('data.ai_status', AiStatus::Queued->value);
@@ -164,7 +167,7 @@ class AsyncCvAiTest extends TestCase
         $generatedCv->refresh();
         $this->assertSame(AiStatus::Completed, $generatedCv->ai_status);
         $this->assertSame($output, $generatedCv->ai_output);
-        $this->assertSame($output['cv_markdown'], $generatedCv->generated_markdown);
+        $this->assertSame("## Skills\nLaravel, PHP, API, SQL, Git", $generatedCv->generated_markdown);
         $this->assertNull($generatedCv->ai_error);
     }
 

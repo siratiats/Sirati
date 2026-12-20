@@ -143,7 +143,9 @@ class AiTimeoutsCompositionTest extends TestCase
 
     public function test_claude_worst_case_job_attempt_fits_inside_job_timeout(): void
     {
-        config(['services.cv_ai.provider' => 'claude']);
+        // Claude alone. With the Gemini fallback configured the stack is longer
+        // (see P1AiAndPaywallFlagsTest B15), so pin that layer off here.
+        config(['services.cv_ai.provider' => 'claude', 'gemini.api_key' => null]);
 
         $this->assertLessThan(AiTimeouts::JOB_SECONDS, AiTimeouts::worstCaseJobAttemptSeconds());
     }

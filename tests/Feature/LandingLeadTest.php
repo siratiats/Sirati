@@ -14,14 +14,15 @@ class LandingLeadTest extends TestCase
     {
         $response = $this->get('/');
 
-        $response
-            ->assertOk()
-            ->assertSee('Sirati')
-            ->assertSee('حمّل التطبيق الآن')
-            ->assertSee('بناء السيرة الذاتية الاحترافية')
-            ->assertSee('تحليل السيرة الذاتية')
-            ->assertDontSee('الوصول المبكر')
-            ->assertDontSee('احجز وصولك المبكر');
+        $response->assertOk();
+        $html = $response->getFile()->getContent();
+
+        $this->assertStringContainsString('Sirati', $html);
+        $this->assertStringContainsString('حمّل تطبيق سيرتي الآن', $html);
+        $this->assertStringContainsString('بناء السيرة الذاتية الاحترافية', $html);
+        $this->assertStringContainsString('تحليل السيرة الذاتية', $html);
+        $this->assertStringNotContainsString('الوصول المبكر', $html);
+        $this->assertStringNotContainsString('احجز وصولك المبكر', $html);
     }
 
     public function test_visitor_can_join_early_access_list(): void

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Contracts\CvAiProvider;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\ClaudeCvService;
+use App\Services\DeepInfraCvService;
 use App\Services\GeminiCvService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -121,14 +122,22 @@ class GeminiCvServiceTest extends TestCase
         $this->assertStringStartsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', $capturedUrl);
     }
 
-    public function test_deepinfra_provider_is_rejected_and_gemini_provider_resolves(): void
+    public function test_deepinfra_and_gemini_providers_resolve_and_unknown_provider_is_rejected(): void
     {
         config(['services.cv_ai.provider' => 'gemini']);
         $this->app->forgetInstance(CvAiProvider::class);
         $resolved = $this->app->make(CvAiProvider::class);
         $this->assertInstanceOf(CachedCvAiProvider::class, $resolved);
 
-        config(['services.cv_ai.provider' => 'deepinfra']);
+        config(['services.cv_ai.provider' => 'deepinfra', 'services.cv_ai.response_cache_enabled' => true]);
+        $this->app->forgetInstance(CvAiProvider::class);
+        $this->assertInstanceOf(CachedCvAiProvider::class, $this->app->make(CvAiProvider::class));
+
+        config(['services.cv_ai.provider' => 'deepinfra', 'services.cv_ai.response_cache_enabled' => false]);
+        $this->app->forgetInstance(CvAiProvider::class);
+        $this->assertInstanceOf(DeepInfraCvService::class, $this->app->make(CvAiProvider::class));
+
+        config(['services.cv_ai.provider' => 'unsupported-vendor']);
         $this->app->forgetInstance(CvAiProvider::class);
 
         $this->expectException(\InvalidArgumentException::class);

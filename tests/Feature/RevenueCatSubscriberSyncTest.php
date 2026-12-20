@@ -202,9 +202,14 @@ class RevenueCatSubscriberSyncTest extends TestCase
             ->times(3);
     }
 
-    public function test_the_entitlement_id_defaults_to_the_siratie_premium_entitlement(): void
+    public function test_the_entitlement_id_defaults_to_null_when_unset(): void
     {
         $previous = getenv('REVENUECAT_ENTITLEMENT_ID');
+        $hadEnv = array_key_exists('REVENUECAT_ENTITLEMENT_ID', $_ENV);
+        $previousEnv = $_ENV['REVENUECAT_ENTITLEMENT_ID'] ?? null;
+        $hadServer = array_key_exists('REVENUECAT_ENTITLEMENT_ID', $_SERVER);
+        $previousServer = $_SERVER['REVENUECAT_ENTITLEMENT_ID'] ?? null;
+
         putenv('REVENUECAT_ENTITLEMENT_ID');
         unset($_ENV['REVENUECAT_ENTITLEMENT_ID'], $_SERVER['REVENUECAT_ENTITLEMENT_ID']);
         try {
@@ -213,9 +218,15 @@ class RevenueCatSubscriberSyncTest extends TestCase
             if ($previous !== false) {
                 putenv("REVENUECAT_ENTITLEMENT_ID={$previous}");
             }
+            if ($hadEnv) {
+                $_ENV['REVENUECAT_ENTITLEMENT_ID'] = $previousEnv;
+            }
+            if ($hadServer) {
+                $_SERVER['REVENUECAT_ENTITLEMENT_ID'] = $previousServer;
+            }
         }
 
-        $this->assertSame('pro', $services['revenuecat']['entitlement_id']);
+        $this->assertNull($services['revenuecat']['entitlement_id']);
     }
 
     public function test_restore_fails_closed_without_an_api_key_outside_local_development(): void

@@ -12,6 +12,7 @@ use App\Services\Ai\Prompts\GenerateCvPrompt;
 use App\Services\Ai\Schemas\GenerateCvSchema;
 use App\Services\ClaudeCvService;
 use App\Services\DeepInfraCvService;
+use App\Services\GeminiCvService;
 use App\Services\OpenAiCvService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
@@ -35,6 +36,7 @@ class CvAiProviderResilienceTest extends TestCase
             OpenAiCvService::class => [OpenAiCvService::class],
             ClaudeCvService::class => [ClaudeCvService::class],
             DeepInfraCvService::class => [DeepInfraCvService::class],
+            GeminiCvService::class => [GeminiCvService::class],
         ];
     }
 
@@ -235,6 +237,9 @@ class CvAiProviderResilienceTest extends TestCase
             if ($class === ClaudeCvService::class) {
                 $system = is_string($payload['system'] ?? null) ? $payload['system'] : '';
                 $user = (string) ($payload['messages'][0]['content'] ?? '');
+            } elseif ($class === GeminiCvService::class) {
+                $system = (string) ($payload['systemInstruction']['parts'][0]['text'] ?? '');
+                $user = (string) ($payload['contents'][0]['parts'][0]['text'] ?? '');
             } else {
                 $system = (string) ($payload['messages'][0]['content'] ?? '');
                 $user = (string) ($payload['messages'][1]['content'] ?? '');
@@ -309,6 +314,8 @@ class CvAiProviderResilienceTest extends TestCase
     {
         if ($class === ClaudeCvService::class) {
             $response['content'][0]['text'] = $content;
+        } elseif ($class === GeminiCvService::class) {
+            $response['candidates'][0]['content']['parts'][0]['text'] = $content;
         } else {
             $response['choices'][0]['message']['content'] = $content;
         }
@@ -351,6 +358,7 @@ class CvAiProviderResilienceTest extends TestCase
             OpenAiCvService::class => 'openai',
             ClaudeCvService::class => 'anthropic',
             DeepInfraCvService::class => 'deepinfra',
+            GeminiCvService::class => 'gemini',
             default => $this->fail("No identity fixture for {$class}."),
         };
     }
@@ -365,6 +373,7 @@ class CvAiProviderResilienceTest extends TestCase
             'services.deepinfra.api_key' => '',
             'services.openai.api_key' => '',
             'services.anthropic.api_key' => '',
+            'gemini.api_key' => '',
         ]);
 
         match ($class) {
@@ -383,6 +392,11 @@ class CvAiProviderResilienceTest extends TestCase
                 'services.deepinfra.model' => 'Qwen/Qwen2.5-72B-Instruct',
                 'services.deepinfra.model_en' => 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
                 'services.deepinfra.base_url' => 'https://api.deepinfra.com/v1/openai',
+            ]),
+            GeminiCvService::class => config([
+                'gemini.api_key' => 'AIza-test-gemini-key',
+                'gemini.model' => 'gemini-2.5-flash',
+                'gemini.base_url' => '',
             ]),
             default => $this->fail("No configuration fixture for {$class}."),
         };
@@ -433,6 +447,23 @@ class CvAiProviderResilienceTest extends TestCase
                     'stop_reason' => 'max_tokens',
                     'content' => [['type' => 'text', 'text' => '{"cv_markdown":"partial']],
                     'usage' => ['input_tokens' => 10, 'output_tokens' => 4096],
+                ],
+            ],
+            GeminiCvService::class => [
+                'url' => 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+                'success' => [
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => ['parts' => [['text' => $encoded]]],
+                    ]],
+                    'usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 10],
+                ],
+                'truncated' => [
+                    'candidates' => [[
+                        'finishReason' => 'MAX_TOKENS',
+                        'content' => ['parts' => [['text' => '{"cv_markdown":"partial']]],
+                    ]],
+                    'usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 4096],
                 ],
             ],
             default => $this->fail("No HTTP fixture for {$class}."),

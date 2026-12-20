@@ -33,9 +33,17 @@ class CvEditQuotaAndCancelTest extends TestCase
         config(['monetization.free.daily_cv_edit_regenerations' => null]);
         $this->assertNull($gate->dailyCvEditLimit());
 
-        foreach ([-5 => 0, 0 => 0, 1 => 1, 2 => 2, 7 => 7] as $configured => $expected) {
+        foreach ([0 => 0, 1 => 1, 2 => 2, 7 => 7] as $configured => $expected) {
             config(['monetization.free.daily_cv_edit_regenerations' => $configured]);
             $this->assertSame($expected, $gate->dailyCvEditLimit());
+        }
+
+        config(['monetization.free.daily_cv_edit_regenerations' => -5]);
+        try {
+            $gate->dailyCvEditLimit();
+            $this->fail('Expected 503 HttpException for negative daily_cv_edit_regenerations.');
+        } catch (HttpException $exception) {
+            $this->assertSame(503, $exception->getStatusCode());
         }
     }
 

@@ -113,7 +113,7 @@ HTML;
                     'company_name' => 'Global Cloud Inc',
                     'url' => 'https://remotive.com/job/9988',
                     'description' => 'We are hiring a remote software engineer with Laravel and Flutter experience.',
-                    'publication_date' => '2026-09-02T10:00:00',
+                    'publication_date' => now()->subDays(2)->toIso8601String(),
                     'candidate_required_location' => 'Worldwide',
                 ],
             ],

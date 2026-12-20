@@ -133,7 +133,10 @@ class ClaudeCvServiceTest extends TestCase
             return true;
         }))->once();
         $log = AiCallLog::query()->latest('id')->firstOrFail();
-        $this->assertSame($usage['input_tokens'], $log->input_tokens);
+        $expectedInputTokens = $usage['input_tokens']
+            + ($usage['cache_creation_input_tokens'] ?? 0)
+            + ($usage['cache_read_input_tokens'] ?? 0);
+        $this->assertSame($expectedInputTokens, $log->input_tokens);
         $this->assertSame($usage['output_tokens'], $log->output_tokens);
         $this->assertSame($usage['cache_read_input_tokens'] ?? 0, $log->cached_tokens);
         $this->assertSame(['anthropic', config('services.anthropic.model')], AiCallContext::pull());

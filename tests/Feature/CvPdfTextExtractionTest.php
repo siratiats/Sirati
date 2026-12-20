@@ -191,10 +191,32 @@ class CvPdfTextExtractionTest extends TestCase
         $this->assertSame($fullGeminiText, $result['text']);
         Http::assertSentCount(1);
 
-        // When Tier 3 returns null, the longer partial text (Tier 1 vs Tier 2) is kept rather than lost.
-        $tier1LongerPartial = 'Partial Header Name Riyadh';
+        // Short partial PDF layers (< MIN_LENGTH) degrade cleanly with ValidationException when Tier 3 returns null,
+        // even when pasted resume_text is present.
+        $tier1ShortPartial = 'Partial Header Name Riyadh';
+        $shortMixedExtractor = new CvTextExtractor(
+            $this->fakePdftotext($tier1ShortPartial),
+            $this->fakeGemini(null),
+        );
+
+        $shortMixedRequest = Request::create('/analyze', 'POST', [
+            'resume_text' => str_repeat('Experience in PHP and Laravel backend systems. ', 2),
+        ], [], [
+            'resume_file' => UploadedFile::fake()->createWithContent('partial.pdf', $shortWatermarkPdf),
+        ]);
+
+        try {
+            $shortMixedExtractor->extract($shortMixedRequest);
+            $this->fail('Expected ValidationException when PDF layers only contain short/unreadable text.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('resume_file', $e->errors());
+            $this->assertSame([ServerText::t('serverCvPdfUnreadable')], $e->errors()['resume_file']);
+        }
+
+        // Readable PDF text (>= MIN_LENGTH compact chars) combines with pasted resume_text as 'mixed'.
+        $tier1Readable = 'Partial Header Name Riyadh — Senior Software Engineer with Laravel, PostgreSQL, Redis, and cloud experience.';
         $mixedExtractor = new CvTextExtractor(
-            $this->fakePdftotext($tier1LongerPartial),
+            $this->fakePdftotext($tier1Readable),
             $this->fakeGemini(null),
         );
 
@@ -206,7 +228,7 @@ class CvPdfTextExtractionTest extends TestCase
 
         $mixedResult = $mixedExtractor->extract($mixedRequest);
         $this->assertSame('mixed', $mixedResult['input_method']);
-        $this->assertStringContainsString($tier1LongerPartial, $mixedResult['text']);
+        $this->assertStringContainsString($tier1Readable, $mixedResult['text']);
     }
 
     public function test_all_three_tiers_failing_throws_validation_exception_and_returns_422_on_endpoints(): void
@@ -381,16 +403,16 @@ class CvPdfTextExtractionTest extends TestCase
 
         for ($sample = 0; $sample < 10; $sample++) {
             $shaped = '';
-            $wordCount = $random->getInt(5, 8);
+            $wordCount = $random->getInt(8, 12);
             for ($w = 0; $w < $wordCount; $w++) {
-                $len = $random->getInt(3, 6);
+                $len = $random->getInt(4, 6);
                 $shaped .= $bidiMarks[$random->getInt(0, count($bidiMarks) - 1)];
                 for ($c = 0; $c < $len; $c++) {
                     $shaped .= $formsBPool[$random->getInt(0, count($formsBPool) - 1)];
                 }
                 $shaped .= ' ';
             }
-            $raw = trim($shaped).' — Senior Engineer Laravel & PostgreSQL 2025 Riyadh Saudi Arabia';
+            $raw = trim($shaped).' — Senior Software Engineer Laravel & PostgreSQL 2025 Riyadh Saudi Arabia';
             $expected = trim(ArabicPdfText::normalizeExtracted($raw));
 
             $extractor = new CvTextExtractor(
