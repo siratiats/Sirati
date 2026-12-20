@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Observers\GeneratedCvObserver;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\ClaudeCvService;
+use App\Services\DeepInfraCvService;
 use App\Services\ErrorReporter;
 use App\Services\GeminiCvService;
 use App\Services\HealthMonitor;
@@ -50,8 +51,9 @@ class AppServiceProvider extends ServiceProvider
                 'openai' => $app->make(OpenAiCvService::class),
                 'gemini', 'google' => $app->make(GeminiCvService::class),
                 'claude', 'anthropic' => $app->make(ClaudeCvService::class),
+                'deepinfra', 'qwen', 'kimi' => $app->make(DeepInfraCvService::class),
                 default => throw new InvalidArgumentException(
-                    "Unsupported CV_AI_PROVIDER [{$driver}]. Use openai, gemini, or claude."
+                    "Unsupported CV_AI_PROVIDER [{$driver}]. Use openai, gemini, claude, or deepinfra."
                 ),
             };
 
@@ -65,6 +67,7 @@ class AppServiceProvider extends ServiceProvider
             $provider = match ($driver) {
                 'claude', 'anthropic' => 'anthropic',
                 'gemini', 'google' => 'gemini',
+                'deepinfra', 'qwen', 'kimi' => 'deepinfra',
                 default => 'openai',
             };
             $model = $provider === 'gemini'
@@ -180,7 +183,8 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('admin-login', static function (Request $request): Limit {
-            $email = strtolower(trim((string) $request->input('email')));
+            $rawEmail = $request->input('email');
+            $email = is_string($rawEmail) ? strtolower(trim($rawEmail)) : '';
 
             return Limit::perMinute(5)->by('admin-login:'.$email.'|'.$request->ip());
         });

@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\Env;
 use App\Support\ErrorTrackingPrivacy;
 
 /**
@@ -26,16 +27,16 @@ return [
     'environment' => env('SENTRY_ENVIRONMENT'),
 
     // Override the organization ID used for trace continuation checks.
-    'org_id' => env('SENTRY_ORG_ID') === null ? null : (int) env('SENTRY_ORG_ID'),
+    'org_id' => Env::nullableInt('SENTRY_ORG_ID'),
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#sample_rate
-    'sample_rate' => env('SENTRY_SAMPLE_RATE') === null ? 1.0 : (float) env('SENTRY_SAMPLE_RATE'),
+    'sample_rate' => Env::nullableFloat('SENTRY_SAMPLE_RATE', 0.0, 1.0) ?? 1.0,
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#traces_sample_rate
-    'traces_sample_rate' => env('SENTRY_TRACES_SAMPLE_RATE') === null ? null : (float) env('SENTRY_TRACES_SAMPLE_RATE'),
+    'traces_sample_rate' => Env::nullableFloat('SENTRY_TRACES_SAMPLE_RATE', 0.0, 1.0),
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#profiles_sample_rate
-    'profiles_sample_rate' => env('SENTRY_PROFILES_SAMPLE_RATE') === null ? null : (float) env('SENTRY_PROFILES_SAMPLE_RATE'),
+    'profiles_sample_rate' => Env::nullableFloat('SENTRY_PROFILES_SAMPLE_RATE', 0.0, 1.0),
 
     // Only continue incoming traces when the organization IDs are compatible with this SDK instance.
     'strict_trace_continuation' => env('SENTRY_STRICT_TRACE_CONTINUATION', false),
@@ -47,7 +48,7 @@ return [
     'enable_metrics' => env('SENTRY_ENABLE_METRICS', true),
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#log_flush_threshold
-    'log_flush_threshold' => env('SENTRY_LOG_FLUSH_THRESHOLD') === null ? null : (int) env('SENTRY_LOG_FLUSH_THRESHOLD'),
+    'log_flush_threshold' => Env::nullablePositiveInt('SENTRY_LOG_FLUSH_THRESHOLD'),
 
     // The minimum log level that will be sent to Sentry as logs using the `sentry_logs` logging channel
     'logs_channel_level' => env('SENTRY_LOG_LEVEL', env('SENTRY_LOGS_LEVEL', env('LOG_LEVEL', 'debug'))),
@@ -59,6 +60,7 @@ return [
     // recursively filters the deny-list as a defence in depth.
     'max_request_body_size' => 'none',
     'before_send' => [ErrorTrackingPrivacy::class, 'scrubEvent'],
+    'before_send_transaction' => [ErrorTrackingPrivacy::class, 'scrubTransaction'],
 
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#ignore_exceptions
     // 'ignore_exceptions' => [],

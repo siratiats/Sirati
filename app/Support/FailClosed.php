@@ -22,12 +22,26 @@ final class FailClosed
 
     public static function unavailable(string $feature, string $configuration, ?string $message = null): never
     {
+        self::logUnavailable($feature, $configuration);
+
+        throw new HttpException(503, $message ?? app(ServerText::class)->get('serverErrorUnavailable'));
+    }
+
+    public static function unavailableForConsole(string $feature, string $configuration, ?string $message = null): never
+    {
+        self::logUnavailable($feature, $configuration);
+
+        throw new ConfigurationUnavailable(
+            $message ?? "{$feature} unavailable: required configuration [{$configuration}] is missing or invalid."
+        );
+    }
+
+    private static function logUnavailable(string $feature, string $configuration): void
+    {
         // Log the key only; configuration values may contain credentials.
         Log::critical($feature.' unavailable: required configuration is missing or invalid.', [
             'configuration' => $configuration,
             'environment' => app()->environment(),
         ]);
-
-        throw new HttpException(503, $message ?? app(ServerText::class)->get('serverErrorUnavailable'));
     }
 }

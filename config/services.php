@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\Env;
+
 return [
 
     /*
@@ -131,18 +133,18 @@ return [
     ],
 
     'revenuecat' => [
-        'webhook_secret' => env('REVENUECAT_WEBHOOK_SECRET'),
+        'webhook_secret' => Env::string('REVENUECAT_WEBHOOK_SECRET'),
         // Secret (sk_) REST key: restore and transfers re-read subscribers.
-        'api_key' => env('REVENUECAT_API_KEY'),
+        'api_key' => Env::string('REVENUECAT_API_KEY'),
         // The RevenueCat entitlement that grants Siratie Premium. Required:
-        // empty fails closed outside local development.
-        'entitlement_id' => env('REVENUECAT_ENTITLEMENT_ID', 'pro'),
+        // no implicit default; missing fails closed outside local/testing.
+        'entitlement_id' => Env::string('REVENUECAT_ENTITLEMENT_ID'),
     ],
 
     'typst' => [
-        'enabled' => filter_var(env('TYPST_ENABLED', true), FILTER_VALIDATE_BOOL),
-        'binary' => (string) env('TYPST_BINARY', 'typst'),
-        'timeout' => (int) env('TYPST_TIMEOUT', 5),
+        'enabled' => Env::nullableBool('TYPST_ENABLED') ?? true,
+        'binary' => Env::stringOrDefault('TYPST_BINARY', 'typst'),
+        'timeout' => Env::positiveInt('TYPST_TIMEOUT', 5),
         'font_paths' => array_values(array_filter([
             resource_path('fonts/ibm-plex-sans-arabic'),
             resource_path('fonts/liberation-sans'),
@@ -161,12 +163,12 @@ return [
     ],
 
     'pdf' => [
-        'pdftotext_binary' => env('PDFTOTEXT_BINARY', 'pdftotext'),
-        'pdftotext_timeout' => (int) env('PDFTOTEXT_TIMEOUT', 10),
-        'gemini_fallback_enabled' => filter_var(env('PDF_GEMINI_FALLBACK_ENABLED', true), FILTER_VALIDATE_BOOL),
-        'gemini_timeout' => (int) env('PDF_GEMINI_TIMEOUT', 30),
-        'gemini_max_bytes' => (int) env('PDF_GEMINI_MAX_BYTES', 6 * 1024 * 1024),
-        'gemini_daily_limit' => (int) env('PDF_GEMINI_DAILY_LIMIT', 150),
+        'pdftotext_binary' => Env::stringOrDefault('PDFTOTEXT_BINARY', 'pdftotext'),
+        'pdftotext_timeout' => Env::positiveInt('PDFTOTEXT_TIMEOUT', 10),
+        'gemini_fallback_enabled' => Env::nullableBool('PDF_GEMINI_FALLBACK_ENABLED') ?? true,
+        'gemini_timeout' => Env::positiveInt('PDF_GEMINI_TIMEOUT', 30),
+        'gemini_max_bytes' => Env::positiveInt('PDF_GEMINI_MAX_BYTES', 6 * 1024 * 1024),
+        'gemini_daily_limit' => Env::positiveInt('PDF_GEMINI_DAILY_LIMIT', 150),
     ],
 
 ];

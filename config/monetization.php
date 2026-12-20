@@ -1,5 +1,9 @@
 <?php
 
+use App\Support\Env;
+
+$trialDays = Env::nullableInt('SUBSCRIPTION_TRIAL_DAYS') ?? 3;
+
 return [
 
     /*
@@ -14,29 +18,29 @@ return [
     |
     */
 
-    // Only an explicit true/false decides. Unset, empty or malformed fails
-    // closed outside local/testing (SubscriptionGate::isEnforced), so keep
-    // invalid values as they are and never default to false here.
-    'enabled' => env('MONETIZATION_ENABLED'),
+    // Only an explicit boolean token decides. Unset, empty or null tokens
+    // resolve to null and fail closed outside local/testing. Malformed values
+    // throw MalformedEnv at config load / config:cache time.
+    'enabled' => Env::nullableBool('MONETIZATION_ENABLED'),
 
     // Job Match is always premium-only, independently of the master switch.
-    // Do not cast here: an empty, malformed or non-positive limit must fail closed.
+    // Must be a strictly positive integer; malformed or non-positive throws MalformedEnv.
     'job_match' => [
-        'daily_limit' => env('JOB_MATCH_DAILY_LIMIT', 20),
+        'daily_limit' => Env::positiveInt('JOB_MATCH_DAILY_LIMIT', 20),
     ],
 
     // Document Vault ("ملفاتي / مخزن الملفات"): Pro-only storage with 1-year
     // post-expiry retention (after a 3-day billing retry grace window) followed
     // by automatic deletion. Disk-agnostic (`VAULT_DISK=vault_local` -> `s3`/R2).
     'vault' => [
-        'disk' => env('VAULT_DISK', 'vault_local'),
-        'max_storage_bytes' => (int) env('VAULT_MAX_STORAGE_BYTES', 150 * 1024 * 1024), // 150 MB
-        'max_file_bytes' => (int) env('VAULT_MAX_FILE_BYTES', 10 * 1024 * 1024), // 10 MB
-        'max_files' => (int) env('VAULT_MAX_FILES', 100),
-        'max_folders' => (int) env('VAULT_MAX_FOLDERS', 20),
-        'retention_days' => (int) env('VAULT_RETENTION_DAYS', 365),
-        'billing_grace_days' => (int) env('VAULT_BILLING_GRACE_DAYS', 3),
-        'min_free_disk_bytes' => (int) env('VAULT_MIN_FREE_DISK_BYTES', 5 * 1024 * 1024 * 1024), // 5 GB floor
+        'disk' => Env::stringOrDefault('VAULT_DISK', 'vault_local'),
+        'max_storage_bytes' => Env::positiveInt('VAULT_MAX_STORAGE_BYTES', 150 * 1024 * 1024), // 150 MB
+        'max_file_bytes' => Env::positiveInt('VAULT_MAX_FILE_BYTES', 10 * 1024 * 1024), // 10 MB
+        'max_files' => Env::positiveInt('VAULT_MAX_FILES', 100),
+        'max_folders' => Env::positiveInt('VAULT_MAX_FOLDERS', 20),
+        'retention_days' => Env::positiveInt('VAULT_RETENTION_DAYS', 365),
+        'billing_grace_days' => Env::nullableInt('VAULT_BILLING_GRACE_DAYS') ?? 3,
+        'min_free_disk_bytes' => Env::nullableInt('VAULT_MIN_FREE_DISK_BYTES') ?? (5 * 1024 * 1024 * 1024), // 5 GB floor
     ],
 
     /*
@@ -63,17 +67,18 @@ return [
         // Jobs tab stays free forever - it is the weekly return hook.
         'jobs' => true,
 
-        // New CV generations allowed per calendar day. Null disables the quota.
-        'daily_cv_generations' => env('FREE_DAILY_CV_GENERATIONS', 1),
+        // New CV generations allowed per calendar day. Null at runtime disables
+        // the quota in local/testing and closes it (0) in deployed environments.
+        'daily_cv_generations' => Env::nullableInt('FREE_DAILY_CV_GENERATIONS') ?? 1,
 
-        // Regenerations on an existing CV's content allowed per calendar day. Null disables the quota.
-        'daily_cv_edit_regenerations' => env('FREE_DAILY_CV_EDIT_REGENERATIONS', 2),
+        // Regenerations on an existing CV's content allowed per calendar day.
+        'daily_cv_edit_regenerations' => Env::nullableInt('FREE_DAILY_CV_EDIT_REGENERATIONS') ?? 2,
 
-        // New analyses allowed per calendar day. Null disables the quota.
-        'daily_analyses' => env('FREE_DAILY_ANALYSES', 2),
+        // New analyses allowed per calendar day.
+        'daily_analyses' => Env::nullableInt('FREE_DAILY_ANALYSES') ?? 2,
 
         // Number of unlocked reviewable suggestions shown in "Improve Your CV" for free users.
-        'cv_improver_free_suggestions' => env('FREE_CV_IMPROVER_SUGGESTIONS', 3),
+        'cv_improver_free_suggestions' => Env::nullableInt('FREE_CV_IMPROVER_SUGGESTIONS') ?? 3,
 
         // How much of a finished analysis a free user can read. The score is
         // always visible; the fixes are what they pay for.
@@ -98,18 +103,18 @@ return [
     |
     */
 
-    'currency' => env('SUBSCRIPTION_CURRENCY', 'SAR'),
+    'currency' => Env::stringOrDefault('SUBSCRIPTION_CURRENCY', 'SAR'),
 
-    'trial_days' => (int) env('SUBSCRIPTION_TRIAL_DAYS', 3),
+    'trial_days' => $trialDays,
 
     'plans' => [
         [
             'key' => 'monthly',
-            'product_id' => env('APPLE_PRODUCT_MONTHLY', 'com.sirati.pro.monthly'),
+            'product_id' => Env::stringOrDefault('APPLE_PRODUCT_MONTHLY', 'com.sirati.pro.monthly'),
             'period' => 'P1M',
             'period_months' => 1,
             'price' => 19.99,
-            'trial_days' => (int) env('SUBSCRIPTION_TRIAL_DAYS', 3),
+            'trial_days' => $trialDays,
             // Catalog labels (#12), editable in the admin Labels page.
             'name_key' => 'serverPlanMonthlyName',
             'badge_key' => null,
@@ -117,22 +122,22 @@ return [
         ],
         [
             'key' => 'semiannual',
-            'product_id' => env('APPLE_PRODUCT_SEMIANNUAL', 'com.sirati.pro.semiannual'),
+            'product_id' => Env::stringOrDefault('APPLE_PRODUCT_SEMIANNUAL', 'com.sirati.pro.semiannual'),
             'period' => 'P6M',
             'period_months' => 6,
             'price' => 99.00,
-            'trial_days' => (int) env('SUBSCRIPTION_TRIAL_DAYS', 3),
+            'trial_days' => $trialDays,
             'name_key' => 'serverPlanSixMonthsName',
             'badge_key' => 'serverPlanSixMonthsBadge',
             'is_default' => true,
         ],
         [
             'key' => 'annual',
-            'product_id' => env('APPLE_PRODUCT_ANNUAL', 'com.sirati.pro.annual'),
+            'product_id' => Env::stringOrDefault('APPLE_PRODUCT_ANNUAL', 'com.sirati.pro.annual'),
             'period' => 'P1Y',
             'period_months' => 12,
             'price' => 179.99,
-            'trial_days' => (int) env('SUBSCRIPTION_TRIAL_DAYS', 3),
+            'trial_days' => $trialDays,
             'name_key' => 'serverPlanAnnualName',
             'badge_key' => null,
             'is_default' => false,
