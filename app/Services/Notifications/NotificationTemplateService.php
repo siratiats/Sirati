@@ -30,6 +30,10 @@ class NotificationTemplateService
         'serverNotifySmartJobTitle' => ['serverNotifySmartJobBodyCompany', 'serverNotifySmartJobBody'],
         'serverNotifyFieldJobTitle' => ['serverNotifyFieldJobBodyCompanyCity', 'serverNotifyFieldJobBodyCompany', 'serverNotifyFieldJobBodyCity', 'serverNotifyFieldJobBody'],
         'serverNotifyFieldJobFallbackTitle' => ['serverNotifyFieldJobBodyCompanyCity', 'serverNotifyFieldJobBodyCompany', 'serverNotifyFieldJobBodyCity', 'serverNotifyFieldJobBody'],
+        'serverNotifyCityDigestTitle' => ['serverNotifyCityDigestBodyCityRole', 'serverNotifyCityDigestBodyCity'],
+        'serverNotifyCityDigestTitleNear' => ['serverNotifyCityDigestBodyNear'],
+        'serverNotifyCityDigestTitleRemote' => ['serverNotifyCityDigestBodyRemote'],
+        'serverNotifyCityDigestTitleNational' => ['serverNotifyCityDigestBodyNational'],
     ];
 
     /**
@@ -75,12 +79,12 @@ class NotificationTemplateService
      */
     public function render(DailyNotificationCandidate $candidate, string $language): array
     {
-        $text = $this->text($candidate);
+        $text = $this->text($candidate, $language);
 
         return ['title' => $text->title($language), 'body' => $text->body($language)];
     }
 
-    public function text(DailyNotificationCandidate $candidate): NotificationText
+    public function text(DailyNotificationCandidate $candidate, ?string $language = null): NotificationText
     {
         $ctx = $candidate->context;
 
@@ -90,6 +94,7 @@ class NotificationTemplateService
             'analysis_to_cv' => new NotificationText('serverNotifyAnalysisToCvTitle', 'serverNotifyAnalysisToCvBody'),
             'stale_cv' => new NotificationText('serverNotifyStaleCvTitle', 'serverNotifyStaleCvBody'),
             'matching_job' => $this->matchingJob($ctx),
+            'city_daily_digest' => $this->cityDailyDigest($ctx, $language),
             'relevant_education' => $this->education($ctx),
             default => new NotificationText('serverNotifyTipTitle', 'serverNotifyTipBody'),
         };
@@ -196,13 +201,14 @@ class NotificationTemplateService
     {
         foreach (['ar', 'en'] as $language) {
             foreach (self::TEMPLATES as $titleKey => $bodyKeys) {
-                if ($text->get($titleKey, [], $language) !== $title) {
+                $titleParams = self::match($text->get($titleKey, [], $language), $title);
+                if ($titleParams === null) {
                     continue;
                 }
                 foreach ($bodyKeys as $bodyKey) {
-                    $params = self::match($text->get($bodyKey, [], $language), $body);
-                    if ($params !== null) {
-                        return new NotificationText($titleKey, $bodyKey, $params);
+                    $bodyParams = self::match($text->get($bodyKey, [], $language), $body);
+                    if ($bodyParams !== null) {
+                        return new NotificationText($titleKey, $bodyKey, array_merge($titleParams, $bodyParams));
                     }
                 }
             }
@@ -259,6 +265,45 @@ class NotificationTemplateService
             $title !== null && $company !== null => new NotificationText('serverNotifyMatchingJobTitle', 'serverNotifyMatchingJobBodyTitleCompany', ['jobTitle' => $title, 'company' => $company]),
             $title !== null => new NotificationText('serverNotifyMatchingJobTitle', 'serverNotifyMatchingJobBodyTitle', ['jobTitle' => $title]),
             default => new NotificationText('serverNotifyMatchingJobTitle', 'serverNotifyMatchingJobBody'),
+        };
+    }
+
+    private function cityDailyDigest(array $ctx, ?string $language = null): NotificationText
+    {
+        $scope = (string) ($ctx['scope'] ?? 'city');
+        $lang = str_starts_with(strtolower(trim((string) ($language ?? $ctx['language'] ?? 'ar'))), 'en') ? 'en' : 'ar';
+        $cityName = $this->safeTip($lang === 'en' ? ($ctx['city_name_en'] ?? $ctx['city_name_ar'] ?? null) : ($ctx['city_name_ar'] ?? $ctx['city_name_en'] ?? null)) ?? '';
+        $count = (string) max(1, (int) ($ctx['count'] ?? 1));
+        $role = $this->safeTip($lang === 'en' ? ($ctx['role_en'] ?? $ctx['role_ar'] ?? null) : ($ctx['role_ar'] ?? $ctx['role_en'] ?? null));
+        $regionLabel = $this->safeTip($lang === 'en' ? ($ctx['region_label_en'] ?? $ctx['region_label_ar'] ?? null) : ($ctx['region_label_ar'] ?? $ctx['region_label_en'] ?? null)) ?? $cityName;
+
+        return match ($scope) {
+            'metro', 'region' => new NotificationText(
+                'serverNotifyCityDigestTitleNear',
+                'serverNotifyCityDigestBodyNear',
+                ['city' => $cityName, 'count' => $count, 'regionLabel' => $regionLabel],
+            ),
+            'remote' => new NotificationText(
+                'serverNotifyCityDigestTitleRemote',
+                'serverNotifyCityDigestBodyRemote',
+                ['city' => $cityName, 'count' => $count],
+            ),
+            'national' => new NotificationText(
+                'serverNotifyCityDigestTitleNational',
+                'serverNotifyCityDigestBodyNational',
+                ['count' => $count, 'role' => $role ?? ($lang === 'en' ? 'your field' : 'تخصصك')],
+            ),
+            default => $role !== null
+                ? new NotificationText(
+                    'serverNotifyCityDigestTitle',
+                    'serverNotifyCityDigestBodyCityRole',
+                    ['city' => $cityName, 'count' => $count, 'role' => $role],
+                )
+                : new NotificationText(
+                    'serverNotifyCityDigestTitle',
+                    'serverNotifyCityDigestBodyCity',
+                    ['city' => $cityName, 'count' => $count],
+                ),
         };
     }
 

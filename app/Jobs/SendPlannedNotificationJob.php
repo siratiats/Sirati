@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\NotificationDecision;
 use App\Services\ErrorReporter;
 use App\Services\FirebaseNotificationService;
+use App\Services\Notifications\NotificationPreferenceService;
 use App\Services\Notifications\NotificationTemplateService;
 use App\Support\DailyNotificationCandidate;
 use Illuminate\Bus\Queueable;
@@ -66,8 +67,11 @@ class SendPlannedNotificationJob implements ShouldQueue
         );
 
         $language = (string) ($context['language'] ?? config('smart_notifications.default_language', 'ar'));
-        $text = $templates->text($candidate);
+        $text = $templates->text($candidate, $language);
         $copy = ['title' => $text->title($language), 'body' => $text->body($language)];
+
+        $notification = null;
+        $delivered = false;
 
         try {
             $notification = $user->mobileNotifications()->create([
@@ -77,6 +81,14 @@ class SendPlannedNotificationJob implements ShouldQueue
                 'action_url' => $candidate->actionUrl,
             ]);
 
+            $channelId = isset($context['channel_id']) && is_string($context['channel_id'])
+                ? $context['channel_id']
+                : match ($decision->rule_key) {
+                    'matching_job', 'smart_job_alert' => 'sirati_job_alerts',
+                    'city_daily_digest' => 'sirati_city_digest',
+                    default => 'sirati_general_tips',
+                };
+
             $payloadData = array_filter([
                 'type' => $candidate->type,
                 'notification_id' => (string) $notification->id,
@@ -84,6 +96,8 @@ class SendPlannedNotificationJob implements ShouldQueue
                 'rule_key' => $decision->rule_key,
                 'action_type' => $candidate->actionType,
                 'action_url' => $candidate->actionUrl,
+                'city' => isset($context['city']) && is_string($context['city']) ? $context['city'] : null,
+                'channel_id' => $channelId,
                 'job_id' => isset($context['job_id']) ? (string) $context['job_id'] : null,
                 'match_percent' => isset($context['match_percent']) && is_numeric($context['match_percent'])
                     ? (string) ((int) $context['match_percent'])
@@ -98,23 +112,49 @@ class SendPlannedNotificationJob implements ShouldQueue
             );
 
             $successes = (int) ($result['successes'] ?? 0);
+            $delivered = $successes > 0;
 
-            if ($successes === 0) {
+            if ($delivered) {
+                NotificationDecision::query()
+                    ->whereKey($decision->id)
+                    ->whereIn('status', ['queued', 'planned'])
+                    ->update([
+                        'mobile_notification_id' => $notification->id,
+                        'status' => 'accepted',
+                        'accepted_at' => now(),
+                        'failed_at' => null,
+                        'skip_reason' => null,
+                    ]);
+
+                NotificationDecision::query()
+                    ->whereKey($decision->id)
+                    ->whereNull('mobile_notification_id')
+                    ->update(['mobile_notification_id' => $notification->id]);
+            } else {
                 app(ErrorReporter::class)->captureNotificationFailure(
                     new \RuntimeException('FCM returned no successful deliveries.'),
                     'planned_notification_delivery_failed',
                     $user->id,
                 );
+
+                $notification->delete();
+
+                NotificationDecision::query()
+                    ->whereKey($decision->id)
+                    ->whereIn('status', ['queued', 'planned'])
+                    ->update([
+                        'mobile_notification_id' => null,
+                        'status' => 'failed',
+                        'accepted_at' => null,
+                        'failed_at' => now(),
+                        'skip_reason' => 'fcm_no_success',
+                    ]);
+            }
+        } catch (Throwable $exception) {
+            if ($notification !== null && $notification->exists) {
+                $notification->delete();
             }
 
-            $decision->forceFill([
-                'mobile_notification_id' => $notification->id,
-                'status' => $successes > 0 ? 'accepted' : 'failed',
-                'accepted_at' => $successes > 0 ? now() : null,
-                'failed_at' => $successes > 0 ? null : now(),
-                'skip_reason' => $successes > 0 ? null : 'fcm_no_success',
-            ])->save();
-        } catch (Throwable $exception) {
             app(ErrorReporter::class)->captureNotificationFailure(
                 $exception,
                 'planned_notification_send_failed',
@@ -127,11 +167,27 @@ class SendPlannedNotificationJob implements ShouldQueue
                 'error' => $exception->getMessage(),
             ]);
 
-            $decision->forceFill([
-                'status' => 'failed',
-                'failed_at' => now(),
-                'skip_reason' => 'send_exception',
-            ])->save();
+            NotificationDecision::query()
+                ->whereKey($decision->id)
+                ->whereIn('status', ['queued', 'planned'])
+                ->update([
+                    'mobile_notification_id' => null,
+                    'status' => 'failed',
+                    'failed_at' => now(),
+                    'skip_reason' => 'send_exception',
+                ]);
+        }
+
+        if ($delivered) {
+            try {
+                app(NotificationPreferenceService::class)->recordPushSent($user);
+            } catch (Throwable $prefException) {
+                Log::warning('[SmartNotifications] Failed to record push sent', [
+                    'decision_id' => $decision->id,
+                    'user_id' => $user->id,
+                    'error' => $prefException->getMessage(),
+                ]);
+            }
         }
     }
 

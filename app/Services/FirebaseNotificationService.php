@@ -99,12 +99,18 @@ class FirebaseNotificationService
             'text_params' => $text?->params,
         ]);
 
-        $result = $this->sendToUser($user, $title, $body, array_merge($data, [
-            'type' => $type,
-            'notification_id' => (string) $notification->id,
-            'action_type' => $actionType,
-            'action_url' => $actionUrl,
-        ]));
+        try {
+            $result = $this->sendToUser($user, $title, $body, array_merge($data, [
+                'type' => $type,
+                'notification_id' => (string) $notification->id,
+                'action_type' => $actionType,
+                'action_url' => $actionUrl,
+            ]));
+        } catch (Throwable $exception) {
+            $notification->delete();
+
+            throw $exception;
+        }
 
         return array_merge($result, [
             'notification_id' => $notification->id,
@@ -147,13 +153,17 @@ class FirebaseNotificationService
             return $this->emptyResult();
         }
 
+        $channelId = isset($data['channel_id']) && is_string($data['channel_id']) && trim($data['channel_id']) !== ''
+            ? trim($data['channel_id'])
+            : self::DEFAULT_ANDROID_CHANNEL_ID;
+
         $message = CloudMessage::new()
             ->withNotification(Notification::create($title, $body))
             ->withData($this->normalizeData($data))
             ->withAndroidConfig([
                 'priority' => 'high',
                 'notification' => [
-                    'channel_id' => self::DEFAULT_ANDROID_CHANNEL_ID,
+                    'channel_id' => $channelId,
                     'sound' => 'default',
                     'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
                 ],
@@ -257,7 +267,7 @@ class FirebaseNotificationService
 
         UserFcmToken::whereIn('token_hash', $tokenHashes)->update([
             'is_active' => false,
-            'last_seen_at' => now(),
+            'last_seen_at' => null,
         ]);
     }
 

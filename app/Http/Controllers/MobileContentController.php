@@ -14,6 +14,7 @@ use App\Models\JobNews;
 use App\Models\JobTitle;
 use App\Models\MobileNotification;
 use App\Models\User;
+use App\Services\Cities\CityResolver;
 use App\Services\I18n\ServerText;
 use App\Services\Jobs\ApplyLinkExtractor;
 use App\Services\Jobs\JobProfileMatcherService;
@@ -23,6 +24,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 
 class MobileContentController extends Controller
@@ -180,7 +182,7 @@ class MobileContentController extends Controller
 
     public function jobTitles(): AnonymousResourceCollection
     {
-        $titles = Cache::remember('mobile.job_titles.active.v1', now()->addDay(), function () {
+        $titles = Cache::remember(JobTitle::ACTIVE_CACHE_KEY, now()->addDay(), function () {
             return JobTitle::query()
                 ->active()
                 ->orderBy('sort_order')
@@ -365,6 +367,12 @@ class MobileContentController extends Controller
             ->latest('published_at')
             ->latest('id');
 
+        $applyRemoteFilter = static function ($q): void {
+            $q->where('is_remote', true)
+                ->orWhereJsonContains('city_slugs', 'remote')
+                ->orWhere('city', 'remote');
+        };
+
         // Preset handling
         if ($preset === 'gov') {
             $query->where('source_type', 'gov');
@@ -376,7 +384,7 @@ class MobileContentController extends Controller
                     ->orWhere('employment_type', 'tamheer');
             });
         } elseif ($preset === 'remote') {
-            $query->where('is_remote', true);
+            $query->where($applyRemoteFilter);
         } elseif ($preset === 'matched') {
             $matcher->applyMatchedFilter($query, $user);
         }
@@ -403,16 +411,51 @@ class MobileContentController extends Controller
             $query->where('job_title_id', $jobTitleId);
         }
 
-        if ($city !== null && $city !== 'all') {
-            $query->where('city', $city);
+        if ($city !== null && strtolower($city) !== 'all') {
+            $slug = app(CityResolver::class)->resolveSingle($city, false) ?? strtolower($city);
+            $query->where(function ($q) use ($slug, $city): void {
+                $q->whereJsonContains('city_slugs', $slug)
+                    ->orWhere('city', $slug);
+
+                if ($city !== $slug) {
+                    $q->orWhere('city', $city);
+                }
+
+                if ($slug === 'remote') {
+                    $q->orWhere('is_remote', true);
+                }
+            });
         }
 
         if (SaudiCities::isRegion($region)) {
-            $query->whereIn('city', SaudiCities::codesInRegion($region));
+            $regionCodes = SaudiCities::codesInRegion($region);
+            if (Schema::hasTable('cities')) {
+                $dbCities = City::query()
+                    ->active()
+                    ->where('region', $region)
+                    ->get(['code', 'slug']);
+
+                foreach ($dbCities as $dbCity) {
+                    if (filled($dbCity->slug)) {
+                        $regionCodes[] = (string) $dbCity->slug;
+                    }
+                    if (filled($dbCity->code)) {
+                        $regionCodes[] = (string) $dbCity->code;
+                    }
+                }
+            }
+            $regionCodes = array_values(array_unique($regionCodes));
+
+            $query->where(function ($q) use ($regionCodes): void {
+                $q->whereIn('city', $regionCodes);
+                foreach ($regionCodes as $code) {
+                    $q->orWhereJsonContains('city_slugs', $code);
+                }
+            });
         }
 
         if ($request->has('is_remote') && $isRemote) {
-            $query->where('is_remote', true);
+            $query->where($applyRemoteFilter);
         }
 
         if ($search !== '') {
@@ -583,14 +626,35 @@ class MobileContentController extends Controller
         ])), 'UTF-8');
 
         $keywordMap = [
-            'tech' => ['developer', 'engineer', 'software', 'frontend', 'backend', 'full stack', 'flutter', 'laravel', 'data', 'cyber', 'cloud', 'devops', 'programmer', 'it ', 'qa ', 'ui ', 'ux '],
-            'finance' => ['finance', 'financial', 'accountant', 'accounting', 'bank', 'banking', 'investment', 'treasury', 'payroll', 'audit', 'auditor', 'tax'],
-            'health' => ['health', 'healthcare', 'medical', 'doctor', 'nurse', 'nursing', 'clinic', 'hospital', 'pharma', 'pharmacy', 'patient', 'laboratory'],
+            'tech' => [
+                'developer', 'engineer', 'software', 'frontend', 'backend', 'full stack', 'flutter', 'laravel', 'data', 'database', 'cyber', 'cloud', 'devops', 'programmer', 'it', 'qa', 'ui', 'ux',
+                'مهندس برمجيات', 'برمجيات', 'برمجة', 'مبرمج', 'مطور', 'تقنية', 'تقنيه', 'حاسب', 'بيانات', 'سيبراني', 'الأمن السيبراني',
+            ],
+            'finance' => [
+                'finance', 'financial', 'accountant', 'accounting', 'bank', 'banking', 'investment', 'treasury', 'payroll', 'audit', 'auditor', 'tax', 'credit',
+                'محاسب', 'محاسبة', 'مالية', 'ماليه', 'مالي', 'بنك', 'مصرف', 'مصرفي', 'تدقيق', 'مدقق', 'ضريبة', 'ضريبه', 'استثمار', 'ائتمان', 'رواتب',
+            ],
+            'health' => [
+                'health', 'healthcare', 'medical', 'doctor', 'nurse', 'nursing', 'clinic', 'hospital', 'pharma', 'pharmacy', 'patient', 'laboratory',
+                'طبيب', 'ممرض', 'ممرضة', 'تمريض', 'صحة', 'صحي', 'مستشفى', 'عيادة', 'صيدلي', 'صيدلة', 'مختبر', 'طبي', 'رعاية صحية',
+            ],
         ];
 
+        // Whole-word matching: substring hits such as "it " inside "Audit " or "Unit "
+        // must not classify a posting. Latin keywords of 4+ letters tolerate common
+        // inflections; Arabic keywords tolerate the attached ال/و/ب/ل/ف prefixes.
         foreach ($keywordMap as $category => $keywords) {
             foreach ($keywords as $keyword) {
-                if (str_contains($text, $keyword)) {
+                $quoted = preg_quote($keyword, '/');
+                if (preg_match('/\p{Arabic}/u', $keyword) === 1) {
+                    $body = '(?:ال|[وبلفك])?'.$quoted;
+                } elseif (mb_strlen($keyword, 'UTF-8') >= 4) {
+                    $body = $quoted.'(?:s|es|ing|er|ers)?';
+                } else {
+                    $body = $quoted;
+                }
+
+                if (preg_match('/(?<![\p{L}\p{N}])'.$body.'(?![\p{L}\p{N}])/u', $text) === 1) {
                     return $category;
                 }
             }

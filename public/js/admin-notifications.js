@@ -14,12 +14,17 @@
     const token = form.querySelector('input[name="_token"]');
     const jobTitleSelect = form.querySelector('[data-job-title-ids]');
     const categorySelect = form.querySelector('[data-job-title-category]');
+    const citySelect = form.querySelector('[data-target-city]');
+    const langSelect = form.querySelector('[data-target-language]');
+    const segmentSelect = form.querySelector('[data-target-segment]');
 
     function syncAudience() {
+        if (!emailsField || !audienceSelect) return;
         emailsField.style.display = audienceSelect.value === 'emails' ? '' : 'none';
     }
 
     function syncAction() {
+        if (!actionSelect || !urlField || !urlInput || !urlHint) return;
         const v = actionSelect.value;
         const show = v === 'screen' || v === 'url';
         urlField.style.display = show ? '' : 'none';
@@ -29,32 +34,69 @@
             urlHint.textContent = 'Full web link (opens in the browser).';
         } else {
             urlInput.placeholder = 'analysis/15';
-            urlHint.innerHTML = 'Screen route like <code>analysis/15</code>.';
+            const code = document.createElement('code');
+            code.textContent = 'analysis/15';
+            urlHint.replaceChildren(document.createTextNode('Screen route like '), code, document.createTextNode('.'));
         }
     }
 
     let previewTimer = null;
+    let previewController = null;
+    let previewSeq = 0;
+
     function refreshPreview() {
-        if (!countEl || !countUrl) return;
+        if (!countEl || !countUrl || !audienceSelect) return;
+        if (previewController) {
+            previewController.abort();
+        }
+        const controller = new AbortController();
+        previewController = controller;
+        const seq = ++previewSeq;
+
         countEl.textContent = '…';
         const body = new URLSearchParams();
         body.set('_token', token ? token.value : '');
         body.set('audience', audienceSelect.value);
         body.set('emails', emailsInput ? emailsInput.value : '');
         body.set('job_title_category', categorySelect ? categorySelect.value : '');
+        if (citySelect && citySelect.value) body.set('target_city', citySelect.value);
+        if (langSelect && langSelect.value) body.set('target_language', langSelect.value);
+        if (segmentSelect && segmentSelect.value) body.set('target_segment', segmentSelect.value);
         if (jobTitleSelect) {
             Array.prototype.forEach.call(jobTitleSelect.selectedOptions, (opt) => {
                 body.append('job_title_ids[]', opt.value);
             });
         }
+        const headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+        if (token && token.value) {
+            headers['X-CSRF-TOKEN'] = token.value;
+        }
         fetch(countUrl, {
             method: 'POST',
-            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            headers,
             body,
+            signal: controller.signal,
         })
-            .then((r) => r.json())
-            .then((p) => { countEl.textContent = (p && typeof p.count === 'number') ? p.count : '—'; })
-            .catch(() => { countEl.textContent = '—'; });
+            .then((r) => {
+                if (!r.ok) {
+                    throw new Error(`Recipient preview failed with status ${r.status}`);
+                }
+                return r.json();
+            })
+            .then((p) => {
+                if (seq !== previewSeq) return;
+                countEl.textContent = (p && typeof p.count === 'number') ? p.count : '—';
+            })
+            .catch((err) => {
+                if (err && err.name === 'AbortError') return;
+                if (seq !== previewSeq) return;
+                countEl.textContent = '—';
+            })
+            .finally(() => {
+                if (previewController === controller) {
+                    previewController = null;
+                }
+            });
     }
 
     function queuePreview() {
@@ -62,11 +104,14 @@
         previewTimer = setTimeout(refreshPreview, 350);
     }
 
-    audienceSelect.addEventListener('change', () => { syncAudience(); queuePreview(); });
+    if (audienceSelect) audienceSelect.addEventListener('change', () => { syncAudience(); queuePreview(); });
     if (emailsInput) emailsInput.addEventListener('input', queuePreview);
     if (jobTitleSelect) jobTitleSelect.addEventListener('change', queuePreview);
     if (categorySelect) categorySelect.addEventListener('change', queuePreview);
-    actionSelect.addEventListener('change', syncAction);
+    if (citySelect) citySelect.addEventListener('change', queuePreview);
+    if (langSelect) langSelect.addEventListener('change', queuePreview);
+    if (segmentSelect) segmentSelect.addEventListener('change', queuePreview);
+    if (actionSelect) actionSelect.addEventListener('change', syncAction);
 
     syncAudience();
     syncAction();

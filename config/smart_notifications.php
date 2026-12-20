@@ -19,6 +19,7 @@ return [
         'analysis_to_cv' => 4,
         'stale_cv' => 7,
         'matching_job' => 2,
+        'city_daily_digest' => 1,
         'relevant_education' => 4,
         'daily_tip' => 2,
     ],

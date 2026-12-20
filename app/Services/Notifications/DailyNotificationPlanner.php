@@ -55,12 +55,26 @@ class DailyNotificationPlanner
         return compact('planned', 'skipped', 'scanned');
     }
 
+    /**
+     * Denial reasons specific to an individual rule/candidate — planner continues
+     * to the next candidate in priority order instead of starving lower-priority rules.
+     *
+     * @var list<string>
+     */
+    private const PER_RULE_DENIAL_REASONS = [
+        'general_tips_disabled',
+        'city_digest_disabled',
+        'backoff_paused',
+        'rule_cooldown',
+        'already_planned_today',
+    ];
+
     public function planForUser(User $user): string
     {
         $preference = $this->preferences->forUser($user);
-        $candidate = $this->candidates->forUser($user);
+        $candidates = $this->candidates->candidatesForUser($user);
 
-        if ($candidate === null) {
+        if ($candidates === []) {
             return 'skipped';
         }
 
@@ -69,31 +83,41 @@ class DailyNotificationPlanner
             ->where('created_at', '>=', now()->subDays(14))
             ->get();
 
-        $evaluation = $this->policy->evaluate($user, $preference, $candidate, $recent);
+        foreach ($candidates as $candidate) {
+            $evaluation = $this->policy->evaluate($user, $preference, $candidate, $recent);
 
-        if (! ($evaluation['allowed'] ?? false)) {
-            // Optional audit row is intentionally omitted for high-volume skips.
-            return 'skipped';
+            if (! ($evaluation['allowed'] ?? false)) {
+                $reason = $evaluation['reason'] ?? null;
+                if (in_array($reason, self::PER_RULE_DENIAL_REASONS, true)) {
+                    continue;
+                }
+
+                // User-wide denial (opted_out, quiet_hours, daily_cap, weekly_cap, etc.) — short-circuit.
+                return 'skipped';
+            }
+
+            $decision = NotificationDecision::query()->create([
+                'user_id' => $user->id,
+                'source' => NotificationDecision::SOURCE_PLANNER,
+                'rule_key' => $candidate->ruleKey,
+                'template_key' => $candidate->templateKey,
+                'context' => array_merge($candidate->context, [
+                    'type' => $candidate->type,
+                    'action_type' => $candidate->actionType,
+                    'action_url' => $candidate->actionUrl,
+                    'language' => $preference->language,
+                ]),
+                'idempotency_key' => $evaluation['idempotency_key'],
+                'scheduled_for' => $evaluation['scheduled_for'],
+                'status' => 'queued',
+                'queued_at' => now(),
+            ]);
+
+            SendPlannedNotificationJob::dispatch($decision->id);
+
+            return 'planned';
         }
 
-        $decision = NotificationDecision::query()->create([
-            'user_id' => $user->id,
-            'rule_key' => $candidate->ruleKey,
-            'template_key' => $candidate->templateKey,
-            'context' => array_merge($candidate->context, [
-                'type' => $candidate->type,
-                'action_type' => $candidate->actionType,
-                'action_url' => $candidate->actionUrl,
-                'language' => $preference->language,
-            ]),
-            'idempotency_key' => $evaluation['idempotency_key'],
-            'scheduled_for' => $evaluation['scheduled_for'],
-            'status' => 'queued',
-            'queued_at' => now(),
-        ]);
-
-        SendPlannedNotificationJob::dispatch($decision->id);
-
-        return 'planned';
+        return 'skipped';
     }
 }

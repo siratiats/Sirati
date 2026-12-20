@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\City;
+use App\Services\Cities\CityResolver;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Cache;
 
@@ -17,18 +18,121 @@ class SaudiCitySeeder extends Seeder
 {
     public const CACHE_KEY = 'mobile.cities.active.v1';
 
+    /**
+     * Administrative region slug for each of the 13 Saudi provinces.
+     *
+     * @var array<string, string>
+     */
+    public const PROVINCE_REGION_SLUGS = [
+        'Riyadh Province' => 'riyadh_region',
+        'Al-Qassim Province' => 'qassim_region',
+        'Makkah Province' => 'makkah_region',
+        'Madinah Province' => 'madinah_region',
+        'Eastern Province' => 'eastern_region',
+        'Tabuk Province' => 'tabuk_region',
+        'Hail Province' => 'hail_region',
+        'Al-Jouf Province' => 'jouf_region',
+        'Northern Borders Province' => 'northern_borders_region',
+        'Asir Province' => 'asir_region',
+        'Jazan Province' => 'jazan_region',
+        'Najran Province' => 'najran_region',
+        'Al-Baha Province' => 'baha_region',
+    ];
+
+    /**
+     * Metro cluster assignments for closely connected Saudi urban hubs.
+     *
+     * @var array<string, string>
+     */
+    public const METRO_CLUSTERS = [
+        // Eastern Province Metro
+        'dammam' => 'eastern_metro',
+        'khobar' => 'eastern_metro',
+        'dhahran' => 'eastern_metro',
+        'qatif' => 'eastern_metro',
+        'jubail' => 'eastern_metro',
+        'ras_tanura' => 'eastern_metro',
+        'saihat' => 'eastern_metro',
+        'safwa' => 'eastern_metro',
+        'tarout' => 'eastern_metro',
+        'abqaiq' => 'eastern_metro',
+
+        // Makkah / Jeddah Metro
+        'jeddah' => 'makkah_metro',
+        'mecca' => 'makkah_metro',
+        'taif' => 'makkah_metro',
+        'bahrah' => 'makkah_metro',
+        'jumum' => 'makkah_metro',
+
+        // Asir Metro
+        'abha' => 'asir_metro',
+        'khamis_mushait' => 'asir_metro',
+        'ahad_rufaidah' => 'asir_metro',
+
+        // Riyadh Metro
+        'riyadh' => 'riyadh_metro',
+        'diriyah' => 'riyadh_metro',
+        'kharj' => 'riyadh_metro',
+        'muzahmiyah' => 'riyadh_metro',
+    ];
+
+    /**
+     * Explicit sort weights for major cities (higher = appears first in GET /api/cities).
+     *
+     * @var array<string, int>
+     */
+    public const SORT_WEIGHTS = [
+        'riyadh' => 1000,
+        'jeddah' => 950,
+        'dammam' => 900,
+        'khobar' => 880,
+        'mecca' => 860,
+        'medina' => 840,
+        'remote' => 820,
+        'dhahran' => 800,
+        'taif' => 780,
+        'abha' => 760,
+        'khamis_mushait' => 740,
+        'tabuk' => 720,
+        'buraidah' => 700,
+        'ahsa' => 680,
+        'jubail' => 660,
+        'hail' => 640,
+        'jazan' => 620,
+        'najran' => 600,
+        'yanbu' => 580,
+        'qatif' => 560,
+        'hafar_albatin' => 540,
+        'kharj' => 520,
+        'baha' => 500,
+        'arar' => 480,
+        'sakaka' => 460,
+        'neom' => 440,
+        'unaizah' => 420,
+        'qassim' => 400,
+        'jouf' => 380,
+        'alula' => 360,
+        'diriyah' => 340,
+        'other' => 1,
+    ];
+
     public function run(): void
     {
         foreach (self::rows() as $row) {
             City::query()->updateOrCreate(
                 ['code' => $row['code']],
                 [
+                    'slug' => $row['slug'],
                     'name_ar' => $row['name_ar'],
                     'name_en' => $row['name_en'],
                     'region' => $row['region'],
+                    'region_slug' => $row['region_slug'],
+                    'metro_slug' => $row['metro_slug'],
                     'province_ar' => $row['province_ar'],
                     'province_en' => $row['province_en'],
                     'synonyms' => $row['synonyms'],
+                    'aliases' => $row['aliases'],
+                    'sort_weight' => $row['sort_weight'],
                     'is_active' => true,
                     'sort_order' => $row['sort_order'],
                 ],
@@ -36,17 +140,24 @@ class SaudiCitySeeder extends Seeder
         }
 
         Cache::forget(self::CACHE_KEY);
+        Cache::forget('api.cities.active.v1');
+        Cache::forget(CityResolver::CACHE_KEY);
     }
 
     /**
      * @return list<array{
      *     code: string,
+     *     slug: string,
      *     name_ar: string,
      *     name_en: string,
      *     region: string,
+     *     region_slug: string,
+     *     metro_slug: ?string,
      *     province_ar: ?string,
      *     province_en: ?string,
      *     synonyms: list<string>,
+     *     aliases: list<string>,
+     *     sort_weight: int,
      *     sort_order: int,
      * }>
      */
@@ -98,6 +209,7 @@ class SaudiCitySeeder extends Seeder
             ['jouf', 'الجوف', 'Al-Jouf', 'northern', $joufProv, ['الجوف', 'jouf', 'al jouf', 'al-jouf', 'al jawf'], 280],
             ['alula', 'العلا', 'AlUla', 'western', $madinahProv, ['العلا', 'alula', 'al ula', 'al-ula'], 290],
             ['diriyah', 'الدرعية', 'Diriyah', 'central', $riyadhProv, ['الدرعية', 'الدرعيه', 'diriyah', 'ad diriyah'], 300],
+            ['remote', 'عن بُعد', 'Remote', 'remote', [null, null], ['عن بعد', 'عن بُعد', 'عمل عن بعد', 'عمل عن بُعد', 'العمل عن بعد', 'العمل عن بُعد', 'remote', 'work from home', 'wfh', 'anywhere'], 305],
 
             // --- Central: Riyadh Province ---
             ['majmaah', 'المجمعة', 'Al-Majmaah', 'central', $riyadhProv, ['المجمعة', 'المجمعه', 'majmaah', 'al majmaah'], 310],
@@ -228,14 +340,23 @@ class SaudiCitySeeder extends Seeder
 
         $rows = [];
         foreach ($specs as [$code, $nameAr, $nameEn, $region, $province, $synonyms, $sortOrder]) {
+            $regionSlug = $province[1] !== null
+                ? (self::PROVINCE_REGION_SLUGS[$province[1]] ?? $region)
+                : $region;
+
             $rows[] = [
                 'code' => $code,
+                'slug' => $code,
                 'name_ar' => $nameAr,
                 'name_en' => $nameEn,
                 'region' => $region,
+                'region_slug' => $regionSlug,
+                'metro_slug' => self::METRO_CLUSTERS[$code] ?? null,
                 'province_ar' => $province[0],
                 'province_en' => $province[1],
                 'synonyms' => $synonyms,
+                'aliases' => $synonyms,
+                'sort_weight' => self::SORT_WEIGHTS[$code] ?? 100,
                 'sort_order' => $sortOrder,
             ];
         }

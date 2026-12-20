@@ -25,9 +25,25 @@ class DatabaseSeeder extends Seeder
 
         // User::factory(10)->create();
 
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+        // Seed a local/testing demo account idempotently; never create default-password accounts in production.
+        if (app()->environment(['local', 'testing'])) {
+            $raw = User::factory()->raw([
+                'name' => 'Test User',
+                'email' => 'test@example.com',
+            ]);
+            $user = User::query()->firstOrCreate(
+                ['email' => 'test@example.com'],
+                [
+                    'name' => $raw['name'],
+                    'password' => $raw['password'],
+                ],
+            );
+            if ($user->wasRecentlyCreated) {
+                $user->forceFill([
+                    'email_verified_at' => $raw['email_verified_at'],
+                    'remember_token' => $raw['remember_token'],
+                ])->save();
+            }
+        }
     }
 }

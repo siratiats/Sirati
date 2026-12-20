@@ -143,7 +143,7 @@ class JobTaxonomyMatcher
                 if (preg_match('/عمل\s+(?:في|ب)$/u', $cue)) {
                     $window = implode(' ', array_slice(preg_split('/\s+/u', trim($window)) ?: [], 0, 3));
                 }
-                $city = $this->firstNamed($window, SaudiCities::CITIES) ?? $this->firstNamed($window, SaudiCities::PROVINCES);
+                $city = $this->firstNamed($this->maskProvinces($window), SaudiCities::CITIES) ?? $this->firstNamed($window, SaudiCities::PROVINCES);
                 if ($city !== null) {
                     break;
                 }
@@ -152,10 +152,37 @@ class JobTaxonomyMatcher
 
         return [
             'city' => $city
-                ?? $this->firstNamed($haystack, SaudiCities::CITIES)
+                ?? $this->firstNamed($this->maskProvinces($haystack), SaudiCities::CITIES)
                 ?? $this->firstNamed($haystack, SaudiCities::PROVINCES),
             'is_remote' => $isRemote,
         ];
+    }
+
+    /**
+     * Blank out province names ("منطقة مكة المكرمة") so the city words inside
+     * them are not read as cities: "منطقة مكة المكرمة - جدة" is Jeddah.
+     */
+    private function maskProvinces(string $haystack): string
+    {
+        foreach (SaudiCities::PROVINCES as [, , $names]) {
+            foreach ($names as $name) {
+                $haystack = (string) preg_replace($this->namePattern($name), ' ', $haystack);
+            }
+        }
+
+        return $haystack;
+    }
+
+    private function namePattern(string $name): string
+    {
+        $name = $this->normalizeText($name);
+        $alternatives = '(?:[وبلف])?(?:[بل])?'.preg_quote($name, '/');
+        // "ال" collapses to "لل" after the preposition ل: "للرياض".
+        if (str_starts_with($name, 'ال')) {
+            $alternatives .= '|(?:[وبف])?لل'.preg_quote(substr($name, strlen('ال')), '/');
+        }
+
+        return '/(?<![\p{L}\p{N}])(?:'.$alternatives.')(?![\p{L}\p{N}])/u';
     }
 
     /**
@@ -168,9 +195,7 @@ class JobTaxonomyMatcher
 
         foreach ($table as $code => [, , $names]) {
             foreach ($names as $name) {
-                $pattern = '/(?<![\p{L}\p{N}])(?:[وبلف])?(?:[بل])?'
-                    .preg_quote($this->normalizeText($name), '/')
-                    .'(?![\p{L}\p{N}])/u';
+                $pattern = $this->namePattern($name);
                 if (preg_match($pattern, $haystack, $m, PREG_OFFSET_CAPTURE) && $m[0][1] < $bestOffset) {
                     $best = $code;
                     $bestOffset = $m[0][1];

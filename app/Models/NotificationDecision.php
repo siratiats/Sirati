@@ -9,9 +9,17 @@ class NotificationDecision extends Model
 {
     public const ACTIVE_STATUSES = ['queued', 'accepted', 'opened', 'converted'];
 
+    public const SOURCE_PLANNER = 'planner';
+
+    public const SOURCE_CAMPAIGN = 'campaign';
+
+    public const SOURCE_SMART_JOB_ALERT = 'smart_job_alert';
+
     protected $fillable = [
         'user_id',
         'mobile_notification_id',
+        'campaign_id',
+        'source',
         'rule_key',
         'template_key',
         'context',
@@ -30,6 +38,7 @@ class NotificationDecision extends Model
     protected function casts(): array
     {
         return [
+            'campaign_id' => 'integer',
             'context' => 'array',
             'scheduled_for' => 'datetime',
             'queued_at' => 'datetime',
@@ -48,5 +57,10 @@ class NotificationDecision extends Model
     public function mobileNotification(): BelongsTo
     {
         return $this->belongsTo(MobileNotification::class);
+    }
+
+    public function campaign(): BelongsTo
+    {
+        return $this->belongsTo(NotificationCampaign::class, 'campaign_id');
     }
 }

@@ -7,6 +7,7 @@ use App\Models\JobNews;
 use App\Models\NotificationDecision;
 use App\Models\NotificationPreference;
 use App\Models\User;
+use App\Services\Jobs\SaudiCities;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -50,6 +51,27 @@ class SmartJobAlertService
         private readonly NotificationTemplateService $templates,
     ) {}
 
+    /**
+     * Render a stored city slug (e.g. 'hafar_albatin') as a display label; free text passes through.
+     */
+    private function localizedCityLabel(?string $city, string $language): ?string
+    {
+        if ($city === null || trim($city) === '') {
+            return $city;
+        }
+
+        $slug = strtolower(trim($city));
+        if (SaudiCities::label($slug) === null) {
+            return $city;
+        }
+
+        if (str_starts_with(strtolower($language), 'en')) {
+            return app(CityInferenceService::class)->cityLabels($slug)['en'];
+        }
+
+        return SaudiCities::label($slug);
+    }
+
     public function resetBatch(): void
     {
         $this->notifiedUsersInBatch = [];
@@ -88,7 +110,9 @@ class SmartJobAlertService
         $jobCategory = is_string($job->category) ? strtolower(trim($job->category)) : '';
         $hasSpecificCategory = $jobCategory !== '' && $jobCategory !== 'general';
 
-        if ($job->job_title_id !== null) {
+        // Only narrow by title/category when the job carries a real, specific signal. A 'general'
+        // job with a title id would otherwise drop users who still match at >= the threshold.
+        if ($job->job_title_id !== null && $hasSpecificCategory) {
             $usersQuery->where(function ($q) use ($job, $hasSpecificCategory, $jobCategory) {
                 $q->where('job_title_id', $job->job_title_id)
                     ->orWhereNotNull('job_title_other')
@@ -161,7 +185,8 @@ class SmartJobAlertService
                 $actionUrl = $this->scorer->jobActionUrl((int) $job->id);
                 $idempotencyKey = "realtime_job:{$user->id}:{$job->id}";
 
-                $cityLabel = $job->city;
+                $language = (string) ($preference->language ?? config('smart_notifications.default_language', 'ar'));
+                $cityLabel = $this->localizedCityLabel($job->city, $language);
                 if (($cityLabel === null || trim($cityLabel) === '') && $job->location !== null) {
                     $loc = trim($job->location);
                     if ($loc !== '' && $loc !== 'المملكة العربية السعودية' && strcasecmp($loc, 'Saudi Arabia') !== 0) {
@@ -169,7 +194,6 @@ class SmartJobAlertService
                     }
                 }
 
-                $language = $preference->language ?? config('smart_notifications.default_language', 'ar');
                 $text = NotificationTemplateService::categoryFieldLabel($job->category, $language) !== null
                     ? $this->templates->fieldJobAlertText(
                         (string) $job->title,
@@ -191,6 +215,7 @@ class SmartJobAlertService
                     'idempotency_key' => $idempotencyKey,
                 ], [
                     'user_id' => $user->id,
+                    'source' => NotificationDecision::SOURCE_SMART_JOB_ALERT,
                     'rule_key' => 'matching_job',
                     'template_key' => 'matching_job',
                     'context' => [
@@ -236,6 +261,7 @@ class SmartJobAlertService
                         'match_percent' => (string) $match['match_percent'],
                         'action_url' => $actionUrl,
                         'decision_id' => (string) $decision->id,
+                        'channel_id' => 'sirati_job_alerts',
                     ], static fn ($value) => $value !== null),
                     text: $text->toArray(),
                 );

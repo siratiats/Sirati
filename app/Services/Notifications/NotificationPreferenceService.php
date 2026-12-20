@@ -19,6 +19,12 @@ class NotificationPreferenceService
                 'quiet_hours_start' => config('smart_notifications.default_quiet_hours_start', '21:00'),
                 'quiet_hours_end' => config('smart_notifications.default_quiet_hours_end', '09:00'),
                 'max_per_week' => (int) config('smart_notifications.default_max_per_week', 4),
+                'preferred_city' => filled($user->city_code) && $user->city_code !== 'other' ? $user->city_code : null,
+                'city_digest_enabled' => true,
+                'general_tips_enabled' => true,
+                'consecutive_unopened' => 0,
+                'backoff_level' => 0,
+                'last_active_at' => $user->updated_at ?? $user->created_at ?? now(),
             ],
         );
     }
@@ -47,6 +53,52 @@ class NotificationPreferenceService
         return $preference->refresh();
     }
 
+    /**
+     * Increment consecutive_unopened after a push notification is accepted/sent
+     * and recompute backoff_level.
+     */
+    public function recordPushSent(User $user): NotificationPreference
+    {
+        $preference = $this->forUser($user);
+        $nextUnopened = (int) $preference->consecutive_unopened + 1;
+        $preference->forceFill([
+            'consecutive_unopened' => $nextUnopened,
+            'backoff_level' => self::backoffLevelFor($nextUnopened),
+        ])->save();
+
+        return $preference->refresh();
+    }
+
+    /**
+     * Reset consecutive_unopened and backoff_level when the user opens a notification.
+     */
+    public function recordNotificationOpened(User $user): NotificationPreference
+    {
+        $preference = $this->forUser($user);
+        $preference->forceFill([
+            'consecutive_unopened' => 0,
+            'backoff_level' => 0,
+            'last_active_at' => now(),
+        ])->save();
+
+        return $preference->refresh();
+    }
+
+    public static function backoffLevelFor(int $consecutiveUnopened): int
+    {
+        if ($consecutiveUnopened >= 10) {
+            return 3;
+        }
+        if ($consecutiveUnopened >= 6) {
+            return 2;
+        }
+        if ($consecutiveUnopened >= 3) {
+            return 1;
+        }
+
+        return 0;
+    }
+
     public function toArray(NotificationPreference $preference): array
     {
         return [
@@ -57,6 +109,11 @@ class NotificationPreferenceService
             'quiet_hours_start' => $preference->quiet_hours_start,
             'quiet_hours_end' => $preference->quiet_hours_end,
             'max_per_week' => (int) $preference->max_per_week,
+            'preferred_city' => $preference->preferred_city,
+            'city_digest_enabled' => $preference->city_digest_enabled === null ? true : (bool) $preference->city_digest_enabled,
+            'general_tips_enabled' => $preference->general_tips_enabled === null ? true : (bool) $preference->general_tips_enabled,
+            'consecutive_unopened' => (int) ($preference->consecutive_unopened ?? 0),
+            'backoff_level' => (int) ($preference->backoff_level ?? 0),
             'last_active_at' => $preference->last_active_at?->toISOString(),
         ];
     }

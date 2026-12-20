@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Services\Cities\CityResolver;
+use Database\Seeders\SaudiCitySeeder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Cache;
 
 class City extends Model
 {
@@ -29,15 +32,37 @@ class City extends Model
         'qilwah',
         'bariq',
         'damad',
+        'remote',
+        'marat',
+        'rumah',
     ];
+
+    /**
+     * Short synonyms (given names / common words) that may only match the
+     * whole location field, never as a token inside a longer phrase
+     * (e.g. "ليلى العتيبي" is a person, not the Aflaj city).
+     * Compared after {@see self::normalizeText()}.
+     *
+     * @var list<string>
+     */
+    public const EXACT_ONLY_SYNONYMS = [
+        'ليلي',
+        'layla',
+    ];
+
     protected $fillable = [
         'code',
+        'slug',
         'name_ar',
         'name_en',
         'region',
+        'region_slug',
+        'metro_slug',
         'province_ar',
         'province_en',
         'synonyms',
+        'aliases',
+        'sort_weight',
         'is_active',
         'sort_order',
     ];
@@ -46,9 +71,45 @@ class City extends Model
     {
         return [
             'synonyms' => 'array',
+            'aliases' => 'array',
+            'sort_weight' => 'integer',
             'is_active' => 'boolean',
             'sort_order' => 'integer',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $city): void {
+            if (($city->slug === null || $city->slug === '') && is_string($city->code) && $city->code !== '') {
+                $city->slug = $city->code;
+            } elseif (($city->code === null || $city->code === '') && is_string($city->slug) && $city->slug !== '') {
+                $city->code = $city->slug;
+            }
+
+            if ($city->region === null || $city->region === '') {
+                $city->region = 'other';
+            }
+
+            if ($city->aliases === null && is_array($city->synonyms)) {
+                $city->aliases = $city->synonyms;
+            } elseif ($city->synonyms === null && is_array($city->aliases)) {
+                $city->synonyms = $city->aliases;
+            }
+
+            if ($city->sort_weight === null) {
+                $city->sort_weight = 100;
+            }
+        });
+
+        $flush = static function (): void {
+            Cache::forget(SaudiCitySeeder::CACHE_KEY);
+            Cache::forget('api.cities.active.v1');
+            Cache::forget(CityResolver::CACHE_KEY);
+        };
+
+        static::saved($flush);
+        static::deleted($flush);
     }
 
     public function scopeActive(Builder $query): Builder
@@ -59,6 +120,11 @@ class City extends Model
     public function scopeOrdered(Builder $query): Builder
     {
         return $query->orderBy('sort_order')->orderBy('name_ar');
+    }
+
+    public function scopeOrderedByWeight(Builder $query): Builder
+    {
+        return $query->orderByDesc('sort_weight')->orderBy('name_en');
     }
 
     public function isOther(): bool
@@ -100,6 +166,19 @@ class City extends Model
     }
 
     /**
+     * @return list<string>
+     */
+    private static function exactOnlySynonyms(): array
+    {
+        static $normalized = null;
+
+        return $normalized ??= array_map(
+            static fn (string $s): string => self::normalizeText($s),
+            self::EXACT_ONLY_SYNONYMS,
+        );
+    }
+
+    /**
      * Resolves free-text user locations (e.g. "الرياض، السعودية", "جده",
      * "Riyadh, KSA") to an active canonical Saudi city row, or null.
      *
@@ -132,7 +211,7 @@ class City extends Model
             if ($city->code === 'other') {
                 continue;
             }
-            if ($normalized === strtolower($city->code)) {
+            if ($normalized === self::normalizeText((string) $city->code)) {
                 return $city;
             }
 
@@ -150,7 +229,11 @@ class City extends Model
                 if ($normalized === $needle) {
                     return $city;
                 }
-                if ($allowContainment && mb_strlen($needle, 'UTF-8') >= 3) {
+                if (
+                    $allowContainment
+                    && mb_strlen($needle, 'UTF-8') >= 3
+                    && ! in_array($needle, self::exactOnlySynonyms(), true)
+                ) {
                     $candidates[] = ['city' => $city, 'needle' => $needle];
                 }
             }

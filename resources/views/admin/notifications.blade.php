@@ -20,10 +20,58 @@
             <form method="POST" action="{{ route('admin.notifications.send') }}" data-loading-form id="notification-compose-form" data-count-url="{{ route('admin.notifications.count') }}">
                 @csrf
                 <div class="grid grid-2">
-                    <label>Title<input name="title" required maxlength="180" placeholder="e.g. New jobs are live"></label>
-                    <label>Category (type)<input name="type" maxlength="60" placeholder="info" value="info"></label>
+                    <label>Title (Arabic / Default)<input name="title" required maxlength="180" placeholder="e.g. وظائف جديدة في الرياض"></label>
+                    <label>Title (English, optional)<input name="title_en" maxlength="180" placeholder="e.g. New jobs in Riyadh"></label>
                 </div>
-                <label>Message<textarea name="body" required maxlength="1000" placeholder="Write the notification body shown to the user."></textarea></label>
+                <div class="grid grid-2">
+                    <label>Message (Arabic / Default)<textarea name="body" required maxlength="1000" placeholder="Write the notification body shown to the user."></textarea></label>
+                    <label>Message (English, optional)<textarea name="body_en" maxlength="1000" placeholder="Optional English body for EN users."></textarea></label>
+                </div>
+
+                <div class="grid grid-3">
+                    <label>Target city (optional)
+                        <select name="target_city" data-target-city>
+                            <option value="">All cities</option>
+                            @foreach ($cities ?? [] as $city)
+                                <option value="{{ $city->slug ?? $city->code }}">
+                                    {{ $city->name_ar }} · {{ $city->name_en }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label>Target language (optional)
+                        <select name="target_language" data-target-language>
+                            <option value="">All languages</option>
+                            <option value="ar">Arabic (AR)</option>
+                            <option value="en">English (EN)</option>
+                        </select>
+                    </label>
+                    <label>Engagement segment
+                        <select name="target_segment" data-target-segment>
+                            <option value="all">All users</option>
+                            <option value="active">Active (≤ 7d)</option>
+                            <option value="cooling">Cooling (8–30d)</option>
+                            <option value="dormant">Dormant (&gt; 30d)</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="grid grid-3">
+                    <label>Deep-link target
+                        <select name="deep_link_type">
+                            <option value="jobs">Jobs tab (pre-filtered by city)</option>
+                            <option value="improve_cv">Improve / Create CV</option>
+                            <option value="ats_scan">ATS CV Scan</option>
+                            <option value="home">Home</option>
+                            <option value="notifications">Notifications inbox</option>
+                        </select>
+                    </label>
+                    <label>Category (type)<input name="type" maxlength="60" placeholder="info" value="info"></label>
+                    <label style="display:flex; align-items:center; gap:8px; margin-top:22px;">
+                        <input type="checkbox" name="urgent_bypass_quiet_hours" value="1" style="width:auto;">
+                        <span>Urgent (bypass quiet hours &amp; daily cap)</span>
+                    </label>
+                </div>
 
                 <div class="grid grid-2">
                     <label>Audience
@@ -72,10 +120,10 @@
                     <small class="muted" data-action-url-hint>Screen route like <code>analysis/15</code>.</small>
                 </label>
 
-                <p class="muted" data-recipient-preview aria-live="polite" style="margin:4px 0 0;">Estimated recipients: <strong data-recipient-count>—</strong></p>
+                <p class="muted" data-recipient-preview aria-live="polite" aria-atomic="true" style="margin:4px 0 0;">Estimated recipients: <strong data-recipient-count>—</strong></p>
 
                 <div class="filter-actions">
-                    <button class="button" type="submit" name="mode" value="send" data-loading-button><span data-loading-label>Queue notification</span></button>
+                    <button class="button" type="submit" name="mode" value="send" data-loading-button data-confirm="Send this push notification to all matching users?"><span data-loading-label>Queue notification</span></button>
                     <button class="button button-secondary" type="submit" name="mode" value="test">Send test to me</button>
                     <button class="button button-secondary" type="button" data-close-dialog>Cancel</button>
                 </div>
@@ -115,26 +163,31 @@
         </div>
         <div class="table-wrap">
             <table>
-                <thead><tr><th>Title</th><th>Audience</th><th>Queued</th><th>Delivered</th><th>Failed</th><th>Status</th><th>Sent by</th><th>When</th></tr></thead>
+                <thead><tr><th>Title</th><th>Audience</th><th>Sent</th><th>Skipped</th><th>Opened</th><th>Status</th><th>Sent by</th><th>When</th></tr></thead>
                 <tbody>
                     @forelse ($campaigns as $campaign)
                         <tr>
                             <td>{{ $campaign->title }}</td>
-                            <td>{{ ucfirst($campaign->audience) }}</td>
-                            <td>{{ number_format($campaign->recipients_queued) }}</td>
-                            <td>{{ number_format($campaign->delivered) }}</td>
-                            <td>{{ number_format($campaign->failed) }}</td>
                             <td>
-                                @if ($campaign->status === 'completed')
-                                    <span class="badge badge-success">Completed</span>
+                                {{ ucfirst($campaign->audience) }}
+                                @if ($campaign->target_language)
+                                    · {{ strtoupper($campaign->target_language) }}
+                                @endif
+                            </td>
+                            <td>{{ number_format($campaign->sent_count ?: $campaign->delivered) }}</td>
+                            <td>{{ number_format($campaign->skipped_count) }}</td>
+                            <td>{{ number_format($campaign->opened_count) }}</td>
+                            <td>
+                                @if (in_array($campaign->status, ['completed', 'sent'], true))
+                                    <span class="badge badge-success">{{ ucfirst($campaign->status) }}</span>
                                 @elseif ($stalledCampaigns->contains('id', $campaign->id))
                                     <span class="badge" style="background:rgba(250,204,21,.2); color:#92400e;" title="No chunks processed yet — is the queue worker running?">Stalled</span>
                                 @else
-                                    <span class="badge">Sending…</span>
+                                    <span class="badge">{{ ucfirst($campaign->status) }}…</span>
                                 @endif
                             </td>
                             <td>{{ $campaign->sent_by ?? '—' }}</td>
-                            <td>{{ $campaign->created_at->format('Y-m-d H:i') }}</td>
+                            <td>{{ ($campaign->sent_at ?? $campaign->created_at)->format('Y-m-d H:i') }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="8">No notifications have been sent yet.</td></tr>

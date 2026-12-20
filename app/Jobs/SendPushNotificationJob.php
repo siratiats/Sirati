@@ -76,6 +76,10 @@ class SendPushNotificationJob implements ShouldQueue
         $delivered = (int) ($result['successes'] ?? 0) > 0;
         $notificationId = isset($result['notification_id']) ? (int) $result['notification_id'] : null;
         $this->closeDecision($decision, $delivered, $delivered ? null : 'fcm_no_success', $notificationId);
+
+        if ($decision !== null && $delivered) {
+            app(NotificationPreferenceService::class)->recordPushSent($user);
+        }
     }
 
     public function failed(Throwable $exception): void

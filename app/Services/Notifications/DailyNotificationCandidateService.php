@@ -10,6 +10,7 @@ use App\Models\JobTitle;
 use App\Models\User;
 use App\Support\DailyNotificationCandidate;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 class DailyNotificationCandidateService
 {
@@ -46,8 +47,15 @@ class DailyNotificationCandidateService
     /** @var Collection<int, JobTitle>|null */
     private ?Collection $jobTitleTaxonomyMemo = null;
 
+    /** Minimum recent jobs in a city/metro/region/remote scope to satisfy the digest value gate without a role match. */
+    public const CITY_DIGEST_MIN_JOBS = 5;
+
+    /** Recency window (hours) for City Daily Digest job counts. */
+    public const CITY_DIGEST_WINDOW_HOURS = 48;
+
     public function __construct(
         private readonly SmartJobMatchScorer $jobScorer,
+        private readonly ?CityInferenceService $cityInference = null,
     ) {}
 
     /**
@@ -81,6 +89,11 @@ class DailyNotificationCandidateService
 
         $this->jobCandidatesMemoDate = $todayKey;
 
+        $columns = ['id', 'title', 'body', 'company', 'job_title_id', 'category', 'city', 'location', 'is_remote', 'skills_required', 'published_at', 'created_at'];
+        if (Schema::hasColumn('job_news', 'city_slugs')) {
+            $columns[] = 'city_slugs';
+        }
+
         return $this->jobCandidatesMemo = JobNews::query()
             ->where('is_published', true)
             ->where(function ($q) use ($today) {
@@ -92,7 +105,7 @@ class DailyNotificationCandidateService
             ->latest('published_at')
             ->latest('id')
             ->limit(100)
-            ->get(['id', 'title', 'body', 'company', 'job_title_id', 'category', 'city', 'location', 'is_remote', 'skills_required', 'published_at']);
+            ->get($columns);
     }
 
     /**
@@ -123,12 +136,36 @@ class DailyNotificationCandidateService
     }
 
     /**
-     * Return the highest-priority candidate for a user, or null.
+     * Return all eligible candidates for a user in priority order.
      *
      * matching_job is evaluated before first_analysis so a newly registered user
      * who declared a job title can receive a relevant opening instead of only the
      * generic “analyze your CV” tip. Behavioural CV signals (low score, stale CV,
      * etc.) still outrank job matching when present.
+     *
+     * @return list<DailyNotificationCandidate>
+     */
+    public function candidatesForUser(User $user): array
+    {
+        $candidates = [
+            $this->lowAtsScore($user),
+            $this->analysisToCv($user),
+            $this->staleCv($user),
+            $this->matchingJob($user),
+            $this->cityDailyDigest($user),
+            $this->firstAnalysis($user),
+            $this->relevantEducation($user),
+            $this->dailyTip(),
+        ];
+
+        return array_values(array_filter(
+            $candidates,
+            static fn (?DailyNotificationCandidate $c): bool => $c !== null,
+        ));
+    }
+
+    /**
+     * Return the highest-priority candidate for a user, or null.
      */
     public function forUser(User $user): ?DailyNotificationCandidate
     {
@@ -136,6 +173,7 @@ class DailyNotificationCandidateService
             ?? $this->analysisToCv($user)
             ?? $this->staleCv($user)
             ?? $this->matchingJob($user)
+            ?? $this->cityDailyDigest($user)
             ?? $this->firstAnalysis($user)
             ?? $this->relevantEducation($user)
             ?? $this->dailyTip();
@@ -296,6 +334,296 @@ class DailyNotificationCandidateService
                 'match_score' => $bestKeywordHits,
                 'match_percent' => $bestPercent,
             ],
+        );
+    }
+
+    /**
+     * City Daily Digest: Title × City aware with Value Gate & Fallback Ladder.
+     *
+     * Ladder: city -> metro siblings -> region siblings -> remote -> national title match.
+     * Value gate: >= 5 recent jobs in scope OR >= 1 job matching user's job_title_id/category.
+     */
+    public function cityDailyDigest(User $user): ?DailyNotificationCandidate
+    {
+        $user->loadMissing(['notificationPreference', 'jobTitle']);
+        $preference = $user->notificationPreference;
+
+        if ($preference !== null && $preference->city_digest_enabled === false) {
+            return null;
+        }
+
+        $inference = $this->cityInference ?? app(CityInferenceService::class);
+        $preferredCity = null;
+        if (filled($preference?->preferred_city)) {
+            $rawPreferred = trim((string) $preference->preferred_city);
+            $resolvedPreferred = $inference->resolveRaw($rawPreferred);
+            $candidateCity = $resolvedPreferred ?? strtolower($rawPreferred);
+            if ($candidateCity !== '' && $candidateCity !== 'other') {
+                $preferredCity = $candidateCity;
+            }
+        }
+        if ($preferredCity === null) {
+            $inferred = $inference->inferForUser($user);
+            if ($inferred !== null && $inferred !== '' && $inferred !== 'other') {
+                $preferredCity = $inferred;
+            }
+        }
+
+        if ($preferredCity === null || $preferredCity === '') {
+            return null;
+        }
+
+        $cutoff = now()->subHours(self::CITY_DIGEST_WINDOW_HOURS);
+        $recentJobs = $this->jobCandidates()->filter(function (JobNews $job) use ($cutoff): bool {
+            $anchor = $job->published_at ?? $job->created_at;
+
+            return $anchor === null || $anchor->greaterThanOrEqualTo($cutoff);
+        });
+
+        if ($recentJobs->isEmpty()) {
+            return null;
+        }
+
+        $hasSpecificTitle = $user->jobTitle !== null && ! $user->jobTitle->isOther();
+        $userTitleId = $hasSpecificTitle ? (int) $user->job_title_id : null;
+        $userCategory = $hasSpecificTitle && $user->jobTitle?->category
+            ? strtolower(trim((string) $user->jobTitle->category))
+            : null;
+        if ($userCategory === 'general') {
+            $userCategory = null;
+        }
+
+        $roleAr = $hasSpecificTitle ? $user->jobTitle?->name_ar : null;
+        $roleEn = $hasSpecificTitle ? $user->jobTitle?->name_en : null;
+
+        $cityLabels = $inference->cityLabels($preferredCity);
+        $cityAliases = $inference->equivalentSlugs($preferredCity);
+
+        $matchesUserRole = static function (JobNews $job) use ($userTitleId, $userCategory): bool {
+            if ($userTitleId !== null && (int) $job->job_title_id === $userTitleId) {
+                return true;
+            }
+            if ($userCategory !== null && is_string($job->category) && strtolower(trim($job->category)) === $userCategory) {
+                return true;
+            }
+
+            return false;
+        };
+
+        $jobsForSlugs = function (array $slugs) use ($recentJobs, $inference): Collection {
+            $expanded = [];
+            foreach ($slugs as $slug) {
+                foreach ($inference->equivalentSlugs($slug) as $alias) {
+                    $expanded[$alias] = true;
+                }
+            }
+            if ($expanded === []) {
+                return collect();
+            }
+
+            return $recentJobs->filter(function (JobNews $job) use ($expanded, $inference): bool {
+                $jobSlugs = $job->getAttribute('city_slugs');
+                if (is_string($jobSlugs)) {
+                    $decoded = json_decode($jobSlugs, true);
+                    $jobSlugs = is_array($decoded) ? $decoded : null;
+                }
+                if (is_array($jobSlugs) && $jobSlugs !== []) {
+                    foreach ($jobSlugs as $js) {
+                        $norm = strtolower(trim((string) $js));
+                        if (isset($expanded[$norm])) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+
+                // Fallback to legacy `city` column.
+                $rawCity = strtolower(trim((string) ($job->city ?? '')));
+                if ($rawCity === '') {
+                    return false;
+                }
+                if (isset($expanded[$rawCity])) {
+                    return true;
+                }
+                $resolved = $inference->resolveRaw($rawCity);
+
+                return $resolved !== null && isset($expanded[$resolved]);
+            });
+        };
+
+        $minJobs = max(1, (int) config('smart_notifications.city_digest_min_jobs', self::CITY_DIGEST_MIN_JOBS));
+
+        // 1. Exact city scope.
+        if ($preferredCity !== 'remote') {
+            $exactJobs = $jobsForSlugs($cityAliases);
+            $exactRoleMatches = $exactJobs->filter($matchesUserRole)->count();
+            if ($exactJobs->count() >= $minJobs || $exactRoleMatches >= 1) {
+                return $this->buildCityDigestCandidate(
+                    scope: 'city',
+                    targetSlug: $preferredCity,
+                    preferredCity: $preferredCity,
+                    cityLabels: $cityLabels,
+                    count: $exactJobs->count(),
+                    titleMatchCount: $exactRoleMatches,
+                    roleAr: $exactRoleMatches > 0 ? $roleAr : null,
+                    roleEn: $exactRoleMatches > 0 ? $roleEn : null,
+                );
+            }
+
+            // 2. Metro siblings scope.
+            $metroSiblings = $inference->metroSiblings($preferredCity);
+            if ($metroSiblings !== []) {
+                $metroJobs = $jobsForSlugs(array_merge($cityAliases, $metroSiblings));
+                $metroRoleMatches = $metroJobs->filter($matchesUserRole)->count();
+                if ($metroJobs->count() >= $minJobs || $metroRoleMatches >= 1) {
+                    $topSibling = $metroSiblings[0];
+                    $topSiblingCount = -1;
+                    foreach ($metroSiblings as $sibling) {
+                        $siblingCount = $jobsForSlugs([$sibling])->count();
+                        if ($siblingCount > $topSiblingCount) {
+                            $topSiblingCount = $siblingCount;
+                            $topSibling = $sibling;
+                        }
+                    }
+                    $siblingLabels = $inference->cityLabels($topSibling);
+
+                    return $this->buildCityDigestCandidate(
+                        scope: 'metro',
+                        targetSlug: $topSibling,
+                        preferredCity: $preferredCity,
+                        cityLabels: $cityLabels,
+                        count: $metroJobs->count(),
+                        titleMatchCount: $metroRoleMatches,
+                        roleAr: $metroRoleMatches > 0 ? $roleAr : null,
+                        roleEn: $metroRoleMatches > 0 ? $roleEn : null,
+                        regionLabelAr: $siblingLabels['ar'],
+                        regionLabelEn: $siblingLabels['en'],
+                    );
+                }
+            }
+
+            // 3. Region siblings scope.
+            $regionSiblings = $inference->regionSiblings($preferredCity);
+            if ($regionSiblings !== []) {
+                $regionJobs = $jobsForSlugs(array_merge($cityAliases, $regionSiblings));
+                $regionRoleMatches = $regionJobs->filter($matchesUserRole)->count();
+                if ($regionJobs->count() >= $minJobs || $regionRoleMatches >= 1) {
+                    return $this->buildCityDigestCandidate(
+                        scope: 'region',
+                        targetSlug: $preferredCity,
+                        preferredCity: $preferredCity,
+                        cityLabels: $cityLabels,
+                        count: $regionJobs->count(),
+                        titleMatchCount: $regionRoleMatches,
+                        roleAr: $regionRoleMatches > 0 ? $roleAr : null,
+                        roleEn: $regionRoleMatches > 0 ? $roleEn : null,
+                        regionLabelAr: 'المنطقة',
+                        regionLabelEn: 'your region',
+                    );
+                }
+            }
+        }
+
+        // 4. Remote jobs scope.
+        $remoteJobs = $recentJobs->filter(function (JobNews $job) use ($inference): bool {
+            if ((bool) $job->is_remote) {
+                return true;
+            }
+            $jobSlugs = $job->getAttribute('city_slugs');
+            if (is_string($jobSlugs)) {
+                $decoded = json_decode($jobSlugs, true);
+                $jobSlugs = is_array($decoded) ? $decoded : null;
+            }
+            if (is_array($jobSlugs) && $jobSlugs !== []) {
+                foreach ($jobSlugs as $js) {
+                    if (strtolower(trim((string) $js)) === 'remote') {
+                        return true;
+                    }
+                }
+            }
+
+            $rawCity = trim((string) ($job->city ?? ''));
+            if ($rawCity === '') {
+                return false;
+            }
+            if (strtolower($rawCity) === 'remote') {
+                return true;
+            }
+
+            return $inference->resolveRaw($rawCity) === 'remote';
+        });
+        $remoteRoleMatches = $remoteJobs->filter($matchesUserRole)->count();
+        if ($remoteJobs->count() >= $minJobs || $remoteRoleMatches >= 1) {
+            return $this->buildCityDigestCandidate(
+                scope: $preferredCity === 'remote' ? 'city' : 'remote',
+                targetSlug: 'remote',
+                preferredCity: $preferredCity,
+                cityLabels: $cityLabels,
+                count: $remoteJobs->count(),
+                titleMatchCount: $remoteRoleMatches,
+                roleAr: $remoteRoleMatches > 0 ? $roleAr : null,
+                roleEn: $remoteRoleMatches > 0 ? $roleEn : null,
+            );
+        }
+
+        // 5. National title-match fallback (only if user has a role/category match).
+        if ($userTitleId !== null || $userCategory !== null) {
+            $nationalRoleJobs = $recentJobs->filter($matchesUserRole);
+            if ($nationalRoleJobs->count() >= 1) {
+                return $this->buildCityDigestCandidate(
+                    scope: 'national',
+                    targetSlug: null,
+                    preferredCity: $preferredCity,
+                    cityLabels: $cityLabels,
+                    count: $nationalRoleJobs->count(),
+                    titleMatchCount: $nationalRoleJobs->count(),
+                    roleAr: $roleAr,
+                    roleEn: $roleEn,
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array{ar: string, en: string}  $cityLabels
+     */
+    private function buildCityDigestCandidate(
+        string $scope,
+        ?string $targetSlug,
+        string $preferredCity,
+        array $cityLabels,
+        int $count,
+        int $titleMatchCount,
+        ?string $roleAr = null,
+        ?string $roleEn = null,
+        ?string $regionLabelAr = null,
+        ?string $regionLabelEn = null,
+    ): DailyNotificationCandidate {
+        $actionUrl = $targetSlug !== null ? 'jobs?city='.$targetSlug : 'jobs';
+
+        return new DailyNotificationCandidate(
+            ruleKey: 'city_daily_digest',
+            templateKey: 'city_daily_digest',
+            type: 'jobs',
+            actionType: 'screen',
+            actionUrl: $actionUrl,
+            context: array_filter([
+                'scope' => $scope,
+                'city' => $targetSlug,
+                'preferred_city' => $preferredCity,
+                'city_name_ar' => $cityLabels['ar'],
+                'city_name_en' => $cityLabels['en'],
+                'count' => $count,
+                'title_match_count' => $titleMatchCount,
+                'role_ar' => $roleAr,
+                'role_en' => $roleEn,
+                'region_label_ar' => $regionLabelAr,
+                'region_label_en' => $regionLabelEn,
+                'channel_id' => 'sirati_city_digest',
+            ], static fn ($value) => $value !== null),
         );
     }
 

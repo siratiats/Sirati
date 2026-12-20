@@ -33,7 +33,7 @@ final class SaudiCities
         'jubail' => ['الجبيل', 'eastern', ['الجبيل', 'jubail']],
         'qatif' => ['القطيف', 'eastern', ['القطيف', 'qatif']],
         'ahsa' => ['الأحساء', 'eastern', ['الأحساء', 'الهفوف', 'المبرز', 'ahsa', 'alahsa', 'al ahsa', 'al-ahsa', 'hofuf', 'hafuf']],
-        'hafar_albatin' => ['حفر الباطن', 'eastern', ['حفر الباطن', 'hafar al batin', 'hafr al batin']],
+        'hafar_albatin' => ['حفر الباطن', 'eastern', ['حفر الباطن', 'hafar al batin', 'hafr al batin', 'hafar al-batin', 'hafr al-batin']],
         'khafji' => ['الخفجي', 'eastern', ['الخفجي', 'khafji']],
         'ras_tanura' => ['رأس تنورة', 'eastern', ['رأس تنورة', 'ras tanura']],
         'abqaiq' => ['بقيق', 'eastern', ['بقيق', 'abqaiq']],
@@ -47,7 +47,7 @@ final class SaudiCities
         'khamis_mushait' => ['خميس مشيط', 'southern', ['خميس مشيط', 'khamis mushait']],
         'jazan' => ['جازان', 'southern', ['جازان', 'جيزان', 'jazan', 'jizan', 'gizan']],
         'najran' => ['نجران', 'southern', ['نجران', 'najran']],
-        'baha' => ['الباحة', 'southern', ['الباحة', 'al baha', 'albaha']],
+        'baha' => ['الباحة', 'southern', ['الباحة', 'al baha', 'albaha', 'al-baha']],
         'bisha' => ['بيشة', 'southern', ['بيشة', 'bisha']],
     ];
 

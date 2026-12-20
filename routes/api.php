@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\CityController;
 use App\Http\Controllers\Api\CvImproverController;
 use App\Http\Controllers\Api\EducationWaitlistController;
 use App\Http\Controllers\Api\I18nController;
@@ -48,6 +49,10 @@ Route::post('/site-visits', [TelemetryController::class, 'recordSiteVisit'])
 Route::post('/mobile/app-installs', [TelemetryController::class, 'recordAppInstall'])
     ->middleware('throttle:30,1,telemetry-app-installs');
 
+Route::get('/cities', [CityController::class, 'index'])
+    ->middleware('throttle:60,1,api-cities')
+    ->name('api.cities.index');
+
 Route::middleware('throttle:60,1,mobile-public-content')->group(function () {
     Route::get('/mobile/subscription-plans', [SubscriptionPlanController::class, 'index']);
     Route::get('/mobile/education', [MobileContentController::class, 'education']);
@@ -65,9 +70,6 @@ Route::get('/generated-cvs/{generatedCv}/pdf', [GeneratedCvController::class, 'd
 Route::middleware('auth:sanctum')->group(function () {
     // Available before email verification (verify flow + session basics).
     Route::get('/auth/me', [MobileAuthController::class, 'me']);
-    Route::get('/mobile/education-interest/status', [EducationWaitlistController::class, 'status']);
-    Route::post('/mobile/education-interest', [EducationWaitlistController::class, 'store'])
-        ->middleware('throttle:10,1,education-interest');
     Route::post('/subscriptions/restore', [SubscriptionWebhookController::class, 'restore'])
         ->middleware('throttle:6,1,subscriptions-restore');
     Route::post('/auth/logout', [MobileAuthController::class, 'logout']);
@@ -80,6 +82,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Everything else requires a verified email.
     Route::middleware(EnsureEmailIsVerified::class)->group(function () {
+        Route::get('/mobile/education-interest/status', [EducationWaitlistController::class, 'status']);
+        Route::post('/mobile/education-interest', [EducationWaitlistController::class, 'store'])
+            ->middleware('throttle:10,1,education-interest');
         Route::post('/auth/change-password', [MobileAuthController::class, 'changePassword'])
             ->middleware('throttle:5,1,auth-change-password');
         Route::put('/auth/profile', [MobileAuthController::class, 'updateProfile']);

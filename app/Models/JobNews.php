@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Cities\CityResolver;
 use App\Services\Jobs\ApplyLinkExtractor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -30,6 +31,8 @@ class JobNews extends Model
         'company',
         'location',
         'city',
+        'city_raw',
+        'city_slugs',
         'is_remote',
         'body',
         'category',
@@ -71,9 +74,64 @@ class JobNews extends Model
             'salary_min' => 'integer',
             'salary_max' => 'integer',
             'skills_required' => 'array',
+            'city_slugs' => 'array',
             'ai_enriched_at' => 'datetime',
             'link_checked_at' => 'datetime',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $job): void {
+            $location = trim((string) $job->location);
+            $city = trim((string) $job->city);
+            $locationChanged = $job->isDirty('location');
+            $cityChanged = $job->isDirty('city');
+            $cityOrLocationChanged = $locationChanged || $cityChanged;
+            $onlyCityChanged = $cityChanged && ! $locationChanged;
+
+            if (! $job->isDirty('city_raw') && ($cityOrLocationChanged || $job->city_raw === null || trim((string) $job->city_raw) === '')) {
+                // Prefer non-blank location over lossy legacy single-value city, except
+                // when an update explicitly modifies only `city` without touching `location`.
+                $fallbackRaw = $onlyCityChanged
+                    ? ($city !== '' ? $city : $location)
+                    : ($location !== '' ? $location : $city);
+                $job->city_raw = $fallbackRaw !== '' ? Str::limit($fallbackRaw, 255, '') : null;
+            }
+
+            $shouldResolve = ! $job->isDirty('city_slugs')
+                && (
+                    $job->city_slugs === null
+                    || $cityOrLocationChanged
+                    || $job->isDirty(['city_raw', 'is_remote'])
+                );
+
+            if (! $shouldResolve) {
+                return;
+            }
+
+            $resolver = app(CityResolver::class);
+            $cityRaw = trim((string) $job->city_raw);
+            $primaryRaw = $cityRaw !== ''
+                ? $cityRaw
+                : ($onlyCityChanged ? ($city !== '' ? $city : $location) : ($location !== '' ? $location : $city));
+
+            $slugs = $primaryRaw !== '' ? $resolver->resolve($primaryRaw) : [];
+
+            // If primary raw (e.g. location="Saudi Arabia") yielded no slugs, fall back to the other field.
+            if ($slugs === []) {
+                $secondaryRaw = $primaryRaw === $location ? $city : $location;
+                if ($secondaryRaw !== '' && $secondaryRaw !== $primaryRaw) {
+                    $slugs = $resolver->resolve($secondaryRaw, false);
+                }
+            }
+
+            if ($job->is_remote && ! in_array('remote', $slugs, true)) {
+                $slugs[] = 'remote';
+            }
+
+            $job->city_slugs = array_values(array_unique($slugs));
+        });
     }
 
     /**
