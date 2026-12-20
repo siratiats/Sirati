@@ -97,36 +97,133 @@
 
     // Loading forms
     document.querySelectorAll('[data-loading-form]').forEach((form) => {
-        form.addEventListener('submit', () => {
-            const button = form.querySelector('[data-loading-button]');
-            const label = form.querySelector('[data-loading-label]');
-            if (!button || !label) return;
-            let seconds = 0;
-            button.disabled = true;
-            button.classList.add('button-loading');
-            const render = () => {
-                label.textContent = `Working… ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-                seconds += 1;
-            };
-            render();
-            setInterval(render, 1000);
+        let timer = null;
+        let activeButton = null;
+        let activeLabel = null;
+        let originalText = '';
+        let submitting = false;
+
+        const reset = () => {
+            if (timer !== null) {
+                clearInterval(timer);
+                timer = null;
+            }
+            if (activeButton) {
+                activeButton.disabled = false;
+                activeButton.classList.remove('button-loading');
+            }
+            if (activeLabel) {
+                activeLabel.textContent = originalText;
+            }
+            activeButton = null;
+            activeLabel = null;
+            originalText = '';
+            submitting = false;
+        };
+
+        form.addEventListener('submit', (event) => {
+            if (submitting) {
+                event.preventDefault();
+                return;
+            }
+
+            const submitter = event.submitter instanceof HTMLButtonElement || event.submitter instanceof HTMLInputElement
+                ? event.submitter
+                : null;
+            const button = submitter || form.querySelector('[data-loading-button]');
+            if (!button) return;
+
+            const label = button.querySelector('[data-loading-label]')
+                || (button.hasAttribute('data-loading-button') ? form.querySelector('[data-loading-label]') : null)
+                || (button instanceof HTMLButtonElement ? button : null);
+
+            // Defer disabling until after submit listeners (including data-confirm) run and form data is serialized.
+            setTimeout(() => {
+                if (event.defaultPrevented) {
+                    submitting = false;
+                    return;
+                }
+                reset();
+                submitting = true;
+                activeButton = button;
+                activeLabel = label;
+                originalText = label ? label.textContent : '';
+                button.disabled = true;
+                button.classList.add('button-loading');
+                if (label) {
+                    let seconds = 0;
+                    const render = () => {
+                        label.textContent = `Working… ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+                        seconds += 1;
+                    };
+                    render();
+                    timer = setInterval(render, 1000);
+                }
+            }, 0);
         });
+
+        window.addEventListener('pageshow', reset);
     });
 
     // AJAX drawer forms
+    const clearAjaxFieldErrors = (form) => {
+        form.querySelectorAll('[data-ajax-field-error]').forEach((el) => el.remove());
+        form.querySelectorAll('[data-ajax-invalid]').forEach((el) => {
+            el.removeAttribute('aria-invalid');
+            el.removeAttribute('data-ajax-invalid');
+        });
+    };
+
+    const showAjaxFieldErrors = (form, errors) => {
+        if (!errors || typeof errors !== 'object') return;
+        Object.entries(errors).forEach(([field, messages]) => {
+            const text = Array.isArray(messages) ? messages.filter(Boolean).join(' ') : String(messages || '');
+            if (!text) return;
+            const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(field) : field.replace(/["\\]/g, '\\$&');
+            const input = form.querySelector(`[name="${escaped}"], [name="${escaped}[]"]`);
+            if (!input) return;
+            input.setAttribute('aria-invalid', 'true');
+            input.setAttribute('data-ajax-invalid', '1');
+            const hint = document.createElement('span');
+            hint.className = 'error';
+            hint.setAttribute('data-ajax-field-error', field);
+            hint.setAttribute('role', 'alert');
+            hint.textContent = text;
+            const wrapper = input.closest('label') || input.parentElement;
+            if (wrapper) wrapper.appendChild(hint);
+        });
+    };
+
+    const csrfTokenForForm = (form) => (
+        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+        || form.querySelector('input[name="_token"]')?.value
+        || ''
+    );
+
     document.querySelectorAll('[data-ajax-form]').forEach((form) => form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const button = form.querySelector('button[type="submit"]');
         if (button) button.disabled = true;
+        clearAjaxFieldErrors(form);
         try {
+            const headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+            const csrfToken = csrfTokenForForm(form);
+            if (csrfToken) headers['X-CSRF-TOKEN'] = csrfToken;
+
             const response = await fetch(form.action, {
                 method: form.method,
                 body: new FormData(form),
-                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                headers,
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
-                adminToast(payload.message || 'Request failed', 'error');
+                if (response.status === 422 && payload.errors) {
+                    showAjaxFieldErrors(form, payload.errors);
+                }
+                const firstError = payload.errors && typeof payload.errors === 'object'
+                    ? Object.values(payload.errors).flat().find(Boolean)
+                    : null;
+                adminToast(payload.message || firstError || 'Request failed', 'error');
                 return;
             }
             const ajaxTarget = form.dataset.ajaxTarget ? document.querySelector(form.dataset.ajaxTarget) : null;
@@ -196,7 +293,10 @@
 
     document.addEventListener('submit', (event) => {
         const form = event.target;
-        if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+        if (!(form instanceof HTMLFormElement)) return;
+        const submitter = event.submitter instanceof HTMLElement ? event.submitter : null;
+        const confirmText = submitter?.dataset?.confirm || form.dataset.confirm;
+        if (!confirmText) return;
         if (form.dataset.confirmBypass === '1') {
             delete form.dataset.confirmBypass;
             return;
@@ -204,14 +304,14 @@
         if (confirmDialog && typeof confirmDialog.showModal === 'function' && confirmMessage) {
             event.preventDefault();
             pendingConfirmForm = form;
-            pendingConfirmSubmitter = event.submitter || null;
-            confirmMessage.textContent = form.dataset.confirm;
+            pendingConfirmSubmitter = submitter;
+            confirmMessage.textContent = confirmText;
             confirmDialog.showModal();
             // Focus Cancel by default so an accidental Enter never triggers a destructive action.
             confirmCancel?.focus();
             return;
         }
-        if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+        if (!window.confirm(confirmText)) event.preventDefault();
     });
 
     // Segmented control sliding pill
@@ -224,10 +324,17 @@
         nav.prepend(indicator);
 
         const moveTo = (el, instant = false) => {
-            if (!el || el.offsetWidth === 0) return;
+            if (!el) return;
+            const navRect = nav.getBoundingClientRect();
+            const elRect = el.getBoundingClientRect();
+            const width = elRect.width || el.offsetWidth;
+            if (width === 0) return;
+            const offset = navRect.width > 0 && elRect.width > 0
+                ? (elRect.left - navRect.left - nav.clientLeft + nav.scrollLeft)
+                : el.offsetLeft;
             if (instant || reducedMotion) indicator.style.transition = 'none';
-            indicator.style.width = `${el.offsetWidth}px`;
-            indicator.style.transform = `translateX(${el.offsetLeft}px)`;
+            indicator.style.width = `${width}px`;
+            indicator.style.transform = `translateX(${offset}px)`;
             if (instant && !reducedMotion) {
                 indicator.getBoundingClientRect();
                 indicator.style.transition = '';
@@ -287,7 +394,13 @@
         const svg = wrap.querySelector('svg');
         const tip = wrap.querySelector('.chart-tooltip');
         const line = wrap.querySelector('.hover-line');
-        const points = JSON.parse(wrap.dataset.chart || '[]');
+        let points = [];
+        try {
+            const parsed = JSON.parse(wrap.dataset.chart || '[]');
+            points = Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            points = [];
+        }
         if (!svg || !tip || !points.length) return;
 
         const card = wrap.closest('.card') || wrap.parentElement;

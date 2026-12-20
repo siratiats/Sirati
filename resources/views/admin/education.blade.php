@@ -61,21 +61,7 @@
                 <thead><tr><th>Language</th><th>Type</th><th>Title</th><th>Published</th><th>Featured</th><th>Order</th><th>Action</th></tr></thead>
                 <tbody id="education-content-tbody">
                     @forelse ($educationContents as $content)
-                        <tr>
-                            <td>{{ strtoupper($content->language) }}</td>
-                            <td>{{ $content->type }}</td>
-                            <td>{{ $content->title }}</td>
-                            <td>{{ $content->is_published ? 'Yes' : 'No' }}</td>
-                            <td>{{ $content->is_featured ? 'Yes' : 'No' }}</td>
-                            <td>{{ $content->sort_order }}</td>
-                            <td>
-                                <form method="POST" action="{{ route('admin.education-contents.destroy', $content) }}" data-confirm="Delete this content item?">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button class="button button-secondary" type="submit">Delete</button>
-                                </form>
-                            </td>
-                        </tr>
+                        @include('admin.partials.education-row', ['content' => $content])
                     @empty
                         <tr id="education-empty"><td colspan="7"><x-admin.empty-state icon="+" title="No education content yet" description="Create the first learning card, certificate, or news item for the mobile app."><button class="button" type="button" data-open-dialog="education-create-dialog">Create content</button></x-admin.empty-state></td></tr>
                     @endforelse

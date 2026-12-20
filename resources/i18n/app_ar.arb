@@ -4140,6 +4140,94 @@
       }
     }
   },
+  "serverNotifySmartJobTitle": "وظيفة مناسبة لك بشدة",
+  "serverNotifySmartJobBodyCompany": "توافق {matchPercent}% مع {jobTitle} لدى {company}. فصّل سيرتي لهذه الوظيفة الآن.",
+  "@serverNotifySmartJobBodyCompany": {
+    "placeholders": {
+      "matchPercent": {
+        "type": "String"
+      },
+      "jobTitle": {
+        "type": "String"
+      },
+      "company": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifySmartJobBody": "توافق {matchPercent}% مع {jobTitle}. فصّل سيرتي لهذه الوظيفة الآن.",
+  "@serverNotifySmartJobBody": {
+    "placeholders": {
+      "matchPercent": {
+        "type": "String"
+      },
+      "jobTitle": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobTitle": "وظيفة جديدة في {field}",
+  "@serverNotifyFieldJobTitle": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobFallbackTitle": "وظيفة جديدة مناسبة لك",
+  "serverNotifyFieldJobBodyCompanyCity": "{jobTitle} — {company} ({city})",
+  "@serverNotifyFieldJobBodyCompanyCity": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      },
+      "company": {
+        "type": "String"
+      },
+      "city": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobBodyCompany": "{jobTitle} — {company}",
+  "@serverNotifyFieldJobBodyCompany": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      },
+      "company": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobBodyCity": "{jobTitle} — {city}",
+  "@serverNotifyFieldJobBodyCity": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      },
+      "city": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyFieldJobBody": "{jobTitle}",
+  "@serverNotifyFieldJobBody": {
+    "placeholders": {
+      "jobTitle": {
+        "type": "String"
+      }
+    }
+  },
+  "serverNotifyCityDigestTitle": "وظائف جديدة في {city}",
+  "serverNotifyCityDigestTitleNear": "وظائف جديدة قرب {city}",
+  "serverNotifyCityDigestTitleRemote": "وظائف عن بُعد متاحة من {city}",
+  "serverNotifyCityDigestTitleNational": "وظائف مطابقة لتخصصك في السعودية",
+  "serverNotifyCityDigestBodyCity": "تتوفر {count} وظائف جديدة في {city} اليوم. تصفحها الآن.",
+  "serverNotifyCityDigestBodyCityRole": "تتوفر {count} فرص جديدة في {city} منها وظائف في {role}.",
+  "serverNotifyCityDigestBodyNear": "تتوفر {count} وظائف جديدة قرب {city} ({regionLabel}). تصفحها الآن.",
+  "serverNotifyCityDigestBodyRemote": "لم تُنشر وظائف كافية في {city} اليوم — لكن تتوفر {count} وظائف عن بُعد يمكنك التقديم عليها.",
+  "serverNotifyCityDigestBodyNational": "تتوفر {count} وظائف جديدة في {role} على مستوى السعودية.",
   "serverAnalysisNotResume": "يبدو أن الملف المرفوع ليس سيرة ذاتية (مثلاً إيصال بنك أو فاتورة أو مستند غير مهني). يرجى رفع سيرتك الذاتية بصيغة PDF أو نص.",
   "serverPlanFreeTitle": "الخطة المجانية",
   "serverPlanFreeIncludesJobs": "تصفح الوظائف والإشعارات — مجاني دائماً",

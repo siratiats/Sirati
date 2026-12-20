@@ -154,145 +154,63 @@
             </div>
         </form>
 
-        @if ($jobNewsItems->count() > 0)
-            <form id="jobs-bulk-form" method="POST" action="{{ route('admin.job-news.bulk') }}" data-confirm="Apply this action to the selected jobs?">
-                @csrf
-                @foreach ($jobFilters as $key => $value)
-                    @if (filled($value))
-                        <input type="hidden" name="{{ $key }}" value="{{ $value }}">
-                    @endif
-                @endforeach
-            </form>
-            <div class="bulk-bar">
-                <div>
-                    <label style="display:flex; grid-template-columns: none; align-items:center; gap:8px; margin:0;">
-                        <input class="table-check" type="checkbox" data-check-all=".job-row-check">
-                        Select all
-                    </label>
-                </div>
-                <div>
-                    <select name="action" form="jobs-bulk-form" required>
-                        <option value="">Choose action</option>
-                        <option value="publish">Publish</option>
-                        <option value="unpublish">Unpublish</option>
-                        <option value="delete">Delete</option>
-                    </select>
-                    <button class="button button-secondary" type="submit" form="jobs-bulk-form">Apply</button>
-                </div>
-            </div>
-
-            <div class="table-wrap">
-                <table>
-                    <thead><tr><th></th><th>Language</th><th>Title</th><th>Company</th><th>Location</th><th>Validity</th><th>Source</th><th>Published</th><th>Actions</th></tr></thead>
-                    <tbody id="job-news-tbody">
-                        @foreach ($jobNewsItems as $item)
-                            @php
-                                $today = today();
-                                if (! $item->is_published) {
-                                    $status = 'draft';
-                                    $statusClass = 'badge-neutral';
-                                } elseif ($item->valid_from && $item->valid_from->isAfter($today)) {
-                                    $status = 'future';
-                                    $statusClass = 'badge-warning';
-                                } elseif ($item->valid_until && $item->valid_until->isBefore($today)) {
-                                    $status = 'expired';
-                                    $statusClass = 'badge-danger';
-                                } else {
-                                    $status = 'active';
-                                    $statusClass = 'badge-success';
-                                }
-                                $sourceClass = match ($item->source) {
-                                    'google_sheet' => 'badge-info',
-                                    'excel_upload' => 'badge-success',
-                                    default => 'badge-neutral',
-                                };
-                            @endphp
-                            <tr>
-                                <td><input class="table-check job-row-check" type="checkbox" name="ids[]" value="{{ $item->id }}" form="jobs-bulk-form"></td>
-                                <td>{{ strtoupper($item->language) }}</td>
-                                <td><strong>{{ $item->title }}</strong><br><span class="muted">{{ $item->source_row_key ?: 'No key' }}</span></td>
-                                <td>{{ $item->company ?: '-' }}</td>
-                                <td>{{ $item->location ?: '-' }}</td>
-                                <td><span class="badge {{ $statusClass }}">{{ $jobStatusLabels[$status] }}</span><br><span class="muted">Until: {{ $item->valid_until?->format('Y-m-d') ?: '-' }}</span></td>
-                                <td><span class="badge {{ $sourceClass }}">{{ $jobSourceLabels[$item->source] ?? $item->source ?? 'manual' }}</span></td>
-                                <td>{{ $item->is_published ? 'Yes' : 'No' }}</td>
-                                <td>
-                                    <div class="table-actions">
-                                        <button class="button button-secondary" type="button" data-open-dialog="job-edit-{{ $item->id }}">Edit</button>
-                                        <form method="POST" action="{{ route('admin.job-news.destroy', $item) }}" data-confirm="Delete this job?">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button class="button button-danger" type="submit">Delete</button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-
-            <div id="job-dialogs">
-            @foreach ($jobNewsItems as $item)
-                <dialog class="admin-drawer" id="job-edit-{{ $item->id }}">
-                    <div class="drawer-body">
-                        <div class="drawer-header">
-                            <div>
-                                <h3>Edit job</h3>
-                                <p class="muted">{{ $item->title }}</p>
-                            </div>
-                            <button class="drawer-close" type="button" data-close-dialog>×</button>
-                        </div>
-                        <form method="POST" action="{{ route('admin.job-news.update', $item) }}">
-                            @csrf
-                            @method('PATCH')
-                            @foreach ($jobFilters as $key => $value)
-                                @if (filled($value))
-                                    <input type="hidden" name="{{ $key }}" value="{{ $value }}">
-                                @endif
-                            @endforeach
-                            <input type="hidden" name="jobs_page" value="{{ $jobNewsItems->currentPage() }}">
-                            <div class="grid grid-2">
-                                <label>Language
-                                    <select name="language" required>
-                                        <option value="ar" @selected($item->language === 'ar')>Arabic</option>
-                                        <option value="en" @selected($item->language === 'en')>English</option>
-                                    </select>
-                                </label>
-                                <label>Company<input name="company" value="{{ $item->company }}"></label>
-                                <label>Location<input name="location" value="{{ $item->location }}"></label>
-                                <label>Published at<input name="published_at" type="datetime-local" value="{{ $item->published_at?->format('Y-m-d\\TH:i') }}"></label>
-                                <label>Valid from<input name="valid_from" type="date" value="{{ $item->valid_from?->format('Y-m-d') }}"></label>
-                                <label>Valid until<input name="valid_until" type="date" value="{{ $item->valid_until?->format('Y-m-d') }}"></label>
-                                <label>Sort order<input name="sort_order" type="number" value="{{ $item->sort_order }}" min="0"></label>
-                                <label>Source URL<input name="url" type="url" value="{{ $item->url }}"></label>
-                                <label>Apply URL<input name="apply_url" type="url" value="{{ $item->apply_url }}"></label>
-                            </div>
-                            <label>Title<input name="title" value="{{ $item->title }}" required></label>
-                            <label>Description<textarea name="body" required>{{ $item->body }}</textarea></label>
-                            <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;">
-                                <input class="table-check" type="checkbox" name="is_published" value="1" @checked($item->is_published)> Published in app
-                            </label>
-                            <div class="filter-actions">
-                                <button class="button" type="submit">Save changes</button>
-                                <button class="button button-secondary" type="button" data-close-dialog>Cancel</button>
-                            </div>
-                        </form>
-                    </div>
-                </dialog>
+        <form id="jobs-bulk-form" method="POST" action="{{ route('admin.job-news.bulk') }}" data-confirm="Apply this action to the selected jobs?">
+            @csrf
+            @foreach ($jobFilters as $key => $value)
+                @if (filled($value))
+                    <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                @endif
             @endforeach
+        </form>
+        <div class="bulk-bar">
+            <div>
+                <label style="display:flex; grid-template-columns: none; align-items:center; gap:8px; margin:0;">
+                    <input class="table-check" type="checkbox" data-check-all=".job-row-check">
+                    Select all
+                </label>
             </div>
+            <div>
+                <select name="action" form="jobs-bulk-form" aria-label="Bulk action" required>
+                    <option value="">Choose action</option>
+                    <option value="publish">Publish</option>
+                    <option value="unpublish">Unpublish</option>
+                    <option value="delete">Delete</option>
+                </select>
+                <button class="button button-secondary" type="submit" form="jobs-bulk-form">Apply</button>
+            </div>
+        </div>
 
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th></th><th>Language</th><th>Title</th><th>Company</th><th>Location</th><th>Validity</th><th>Source</th><th>Published</th><th>Actions</th></tr></thead>
+                <tbody id="job-news-tbody">
+                    @forelse ($jobNewsItems as $item)
+                        @include('admin.partials.job-row', ['item' => $item, 'jobStatusLabels' => $jobStatusLabels, 'jobSourceLabels' => $jobSourceLabels])
+                    @empty
+                        <tr id="job-news-empty">
+                            <td colspan="9">
+                                <x-admin.empty-state
+                                    icon="+"
+                                    title="No matching jobs"
+                                    description="Create a job, import a jobs file, or clear filters to widen the results."
+                                >
+                                    <div class="filter-actions" style="justify-content:center;"><button class="button" type="button" data-open-dialog="job-create-dialog">Add job</button><a class="button button-secondary" href="#import-jobs">Import jobs</a><a class="button button-secondary" href="{{ route('admin.jobs.index') }}">Reset filters</a></div>
+                                </x-admin.empty-state>
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        <div id="job-dialogs">
+            @foreach ($jobNewsItems as $item)
+                @include('admin.partials.job-edit-dialog', ['item' => $item, 'jobFilters' => $jobFilters, 'jobNewsItems' => $jobNewsItems])
+            @endforeach
+        </div>
+
+        @if ($jobNewsItems->hasPages())
             <div class="pagination-wrap">{{ $jobNewsItems->links('admin.partials.pagination') }}</div>
-        @else
-            <x-admin.empty-state
-                id="job-news-empty"
-                icon="+"
-                title="No matching jobs"
-                description="Create a job, import a jobs file, or clear filters to widen the results."
-            >
-                <div class="filter-actions" style="justify-content:center;"><button class="button" type="button" data-open-dialog="job-create-dialog">Add job</button><a class="button button-secondary" href="#import-jobs">Import jobs</a><a class="button button-secondary" href="{{ route('admin.jobs.index') }}">Reset filters</a></div>
-            </x-admin.empty-state>
         @endif
     </section>
 @endsection

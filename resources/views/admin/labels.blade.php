@@ -30,7 +30,10 @@
             $phone = $sv['phone'];
             $selectedKey = $sv['selectedKey'];
             // Page state carried by every link; `key` and `page` are added only where a link needs them.
-            $pageState = ['lang' => $target->code, 'base' => request()->query('base') ? $baseCode : null, 'q' => $q, 'filter' => $filter, 'screen' => $sv['filter'], 'shot' => $sv['shot'], 'preview' => $sv['preview']];
+            $rawBase = request()->query('base');
+            $rawPage = request()->query('page');
+            $queryPage = is_string($rawPage) && $rawPage !== '' ? $rawPage : null;
+            $pageState = ['lang' => $target->code, 'base' => is_string($rawBase) && $rawBase !== '' ? $baseCode : null, 'q' => $q, 'filter' => $filter, 'screen' => $sv['filter'], 'shot' => $sv['shot'], 'preview' => $sv['preview']];
             $labelsUrl = fn (array $changes = [], ?string $fragment = null) => route('admin.labels.index', array_filter(array_merge($pageState, $changes), fn ($v) => $v !== null && $v !== '')).($fragment ? '#'.$fragment : '');
             $percent = fn (float $value) => rtrim(rtrim(number_format($value, 4, '.', ''), '0'), '.').'%';
             $screenName = fn (string $id) => $sv['screens'][$id]['name'] ?? $id;
@@ -287,7 +290,7 @@
                             <div class="l10n-preview__locales" role="group" aria-label="Screenshot language">
                                 @foreach ($phone['locales'] as $locale)
                                     @php $localeLanguage = $languageFor($locale); @endphp
-                                    <a @class(['l10n-preview__locale', 'is-active' => $locale === $phone['locale']]) href="{{ $labelsUrl(['shot' => $locale, 'key' => $selectedKey, 'page' => request()->query('page')], $selectedKey ? 'label-'.$selectedKey : null) }}" data-shot-locale="{{ $locale }}" @if ($locale === $phone['locale']) aria-current="true" @endif>
+                                    <a @class(['l10n-preview__locale', 'is-active' => $locale === $phone['locale']]) href="{{ $labelsUrl(['shot' => $locale, 'key' => $selectedKey, 'page' => $queryPage], $selectedKey ? 'label-'.$selectedKey : null) }}" data-shot-locale="{{ $locale }}" @if ($locale === $phone['locale']) aria-current="true" @endif>
                                         {{ strtoupper($locale) }}@if ($localeLanguage) <span class="l10n-preview__dir">{{ strtoupper($localeLanguage->direction) }}</span>@endif
                                     </a>
                                 @endforeach
@@ -320,8 +323,8 @@
                             $editedOnPhone = array_flip($phone['editedKeys']);
                         @endphp
                         <div class="l10n-preview__mode" role="group" aria-label="Phone preview">
-                            <a @class(['l10n-preview__locale', 'is-active' => ! $showEdits]) href="{{ $labelsUrl(['preview' => \App\Http\Controllers\Admin\LabelController::PREVIEW_ORIGINAL, 'key' => $selectedKey, 'page' => request()->query('page')], $selectedKey ? 'label-'.$selectedKey : null) }}" data-preview-mode="original" @if (! $showEdits) aria-current="true" @endif>Original screenshot</a>
-                            <a @class(['l10n-preview__locale', 'is-active' => $showEdits]) href="{{ $labelsUrl(['preview' => null, 'key' => $selectedKey, 'page' => request()->query('page')], $selectedKey ? 'label-'.$selectedKey : null) }}" data-preview-mode="edits" @if ($showEdits) aria-current="true" @endif>With edits</a>
+                            <a @class(['l10n-preview__locale', 'is-active' => ! $showEdits]) href="{{ $labelsUrl(['preview' => \App\Http\Controllers\Admin\LabelController::PREVIEW_ORIGINAL, 'key' => $selectedKey, 'page' => $queryPage], $selectedKey ? 'label-'.$selectedKey : null) }}" data-preview-mode="original" @if (! $showEdits) aria-current="true" @endif>Original screenshot</a>
+                            <a @class(['l10n-preview__locale', 'is-active' => $showEdits]) href="{{ $labelsUrl(['preview' => null, 'key' => $selectedKey, 'page' => $queryPage], $selectedKey ? 'label-'.$selectedKey : null) }}" data-preview-mode="edits" @if ($showEdits) aria-current="true" @endif>With edits</a>
                         </div>
 
                         <figure class="l10n-phone">
@@ -359,7 +362,7 @@
                             </div>
                         </figure>
                         @if ($phone['live'])
-                            <script type="application/json" data-phone-labels>{!! json_encode(array_column($phone['overlays'], 'live'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) !!}</script>
+                            <script type="application/json" data-phone-labels>{!! json_encode(array_column($phone['overlays'], 'live'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) !!}</script>
                         @endif
 
                         <p class="l10n-preview__hint">@include('admin.partials.icon', ['name' => 'help', 'class' => 'icon-sm'])Click a highlighted text on the phone to jump to its label.</p>

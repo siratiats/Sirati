@@ -231,5 +231,34 @@
             <a href="/#footer">{{ ($english ?? false) ? 'Report / Employer Removal' : 'إبلاغ أو طلب إزالة وظيفة' }}</a>
         </div>
     </footer>
+    <script>
+        document.querySelectorAll('[data-app-open][data-scheme]').forEach((link) => {
+            link.addEventListener('click', (event) => {
+                const scheme = link.getAttribute('data-scheme') || '';
+                const fallback = link.getAttribute('href') || '';
+                if (!scheme.startsWith('sirati://') || !fallback) return;
+                event.preventDefault();
+                let leftPage = false;
+                const onLeave = () => { leftPage = true; };
+                const timer = window.setTimeout(() => {
+                    window.removeEventListener('pagehide', onLeave);
+                    document.removeEventListener('visibilitychange', onVis);
+                    if (!leftPage && !document.hidden) {
+                        window.location.href = fallback;
+                    }
+                }, 900);
+                const onVis = () => {
+                    if (document.hidden) {
+                        leftPage = true;
+                        window.clearTimeout(timer);
+                    }
+                };
+                window.addEventListener('pagehide', onLeave, { once: true });
+                document.addEventListener('visibilitychange', onVis);
+                window.location.href = scheme;
+            });
+        });
+    </script>
+    @stack('scripts')
 </body>
 </html>

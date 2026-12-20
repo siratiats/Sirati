@@ -17,7 +17,8 @@
     @php
         $enabledCount = $languages->where('is_enabled', true)->count();
         $pendingCount = collect($stats)->filter(fn ($stat) => $stat['drafts'] > 0)->count();
-        $historyCode = $languages->firstWhere('code', (string) request()->query('history'))?->code
+        $rawHistory = request()->query('history');
+        $historyCode = $languages->firstWhere('code', is_string($rawHistory) ? $rawHistory : null)?->code
             ?? $languages->firstWhere('is_default', true)?->code
             ?? $languages->first()?->code;
         $ago = fn ($time) => $time ? $time->locale('en')->diffForHumans(null, true, true).' ago' : null;

@@ -5,7 +5,7 @@
                 <h3>Edit job</h3>
                 <p class="muted">{{ $item->title }}</p>
             </div>
-            <button class="drawer-close" type="button" data-close-dialog>×</button>
+            <button class="drawer-close" type="button" data-close-dialog aria-label="Close">×</button>
         </div>
         <form method="POST" action="{{ route('admin.job-news.update', $item) }}">
             @csrf

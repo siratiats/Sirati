@@ -76,118 +76,35 @@
             </div>
             <div class="filter-actions"><button class="button" type="submit">Apply filters</button><a class="button button-secondary" href="{{ route('admin.cv-templates.index') }}">Clear</a></div>
         </form>
-        @if ($cvTemplates->count() > 0)
-            <div class="table-wrap">
-                <table>
-                    <thead><tr><th>Preview</th><th>Template</th><th>Slug</th><th>Status</th><th>Languages</th><th>Actions</th></tr></thead>
-                    <tbody id="cv-template-tbody">
-                        @foreach ($cvTemplates as $template)
-                            <tr>
-                                <td>
-                                    @if ($template->preview_image_path)
-                                        <img src="{{ asset('storage/'.$template->preview_image_path) }}" alt="{{ $template->name_en }}" style="width: 76px; height: 96px; object-fit: cover; border-radius: 10px; border: 1px solid rgba(148,163,184,.3);">
-                                    @else
-                                        <span class="badge badge-neutral">No image</span>
-                                    @endif
-                                </td>
-                                <td><strong>{{ $template->name_en }}</strong><br><span class="muted">{{ $template->name_ar }} · {{ $template->renderer_key }}</span></td>
-                                <td>{{ $template->slug }}</td>
-                                <td>
-                                    <span class="badge {{ $template->is_active ? 'badge-success' : 'badge-neutral' }}">{{ $template->is_active ? 'Active' : 'Inactive' }}</span>
-                                    @if ($template->is_default)
-                                        <span class="badge badge-info">Default</span>
-                                    @endif
-                                </td>
-                                <td>{{ implode(', ', $template->supported_languages ?: []) }}</td>
-                                <td>
-                                    <div class="table-actions">
-                                        <button class="button button-secondary" type="button" data-open-dialog="cv-template-edit-{{ $template->id }}">Edit</button>
-                                        @unless ($template->is_default)
-                                            <form method="POST" action="{{ route('admin.cv-templates.default', $template) }}">
-                                                @csrf
-                                                <button class="button button-secondary" type="submit">Set default</button>
-                                            </form>
-                                        @endunless
-                                        <form method="POST" action="{{ route('admin.cv-templates.destroy', $template) }}" data-confirm="Archive this template?">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button class="button button-danger" type="submit">Archive</button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-            <div id="cv-template-dialogs">
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Preview</th><th>Template</th><th>Slug</th><th>Status</th><th>Languages</th><th>Actions</th></tr></thead>
+                <tbody id="cv-template-tbody">
+                    @forelse ($cvTemplates as $template)
+                        @include('admin.partials.cv-template-row', ['template' => $template])
+                    @empty
+                        <tr id="cv-template-empty">
+                            <td colspan="6">
+                                <x-admin.empty-state
+                                    icon="+"
+                                    title="No CV templates yet"
+                                    description="Add the first template so users can choose a CV design when exporting."
+                                >
+                                    <button class="button" type="button" data-open-dialog="cv-template-create-dialog">Create template</button>
+                                </x-admin.empty-state>
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        <div id="cv-template-dialogs">
             @foreach ($cvTemplates as $template)
-                <dialog class="admin-drawer" id="cv-template-edit-{{ $template->id }}">
-                    <div class="drawer-body">
-                        <div class="drawer-header">
-                            <div>
-                                <h3>Edit CV template</h3>
-                                <p class="muted">{{ $template->name_en }} · {{ $template->slug }}</p>
-                            </div>
-                            <button class="drawer-close" type="button" data-close-dialog>×</button>
-                        </div>
-                        <form method="POST" action="{{ route('admin.cv-templates.update', $template) }}" enctype="multipart/form-data">
-                            @csrf
-                            @method('PATCH')
-                            <div class="grid grid-2">
-                                <label>Arabic name<input name="name_ar" value="{{ $template->name_ar }}" required></label>
-                                <label>English name<input name="name_en" value="{{ $template->name_en }}" required></label>
-                                <label>Slug<input name="slug" value="{{ $template->slug }}" required></label>
-                                <label>Renderer key
-                                    <select name="renderer_key" required>
-                                        @foreach ($cvTemplateRenderers as $renderer)
-                                            <option value="{{ $renderer }}" @selected($template->renderer_key === $renderer)>{{ $renderer }}</option>
-                                        @endforeach
-                                    </select>
-                                </label>
-                                <label>Language direction
-                                    <select name="language_direction" required>
-                                        <option value="rtl" @selected($template->language_direction === 'rtl')>RTL</option>
-                                        <option value="ltr" @selected($template->language_direction === 'ltr')>LTR</option>
-                                        <option value="both" @selected($template->language_direction === 'both')>RTL + LTR</option>
-                                    </select>
-                                </label>
-                                <label>Sort order<input name="sort_order" type="number" value="{{ $template->sort_order }}" min="0"></label>
-                                <label>Primary color<input name="primary_color" value="{{ $template->color_tokens['primary'] ?? '#1f2937' }}" pattern="^#[0-9a-fA-F]{6}$"></label>
-                                <label>Accent color<input name="accent_color" value="{{ $template->color_tokens['accent'] ?? '#2563eb' }}" pattern="^#[0-9a-fA-F]{6}$"></label>
-                                <label>Preview image<input type="file" name="preview_image" accept="image/png,image/jpeg,image/webp"></label>
-                            </div>
-                            <div class="filter-actions">
-                                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_languages[]" value="ar" @checked(in_array('ar', $template->supported_languages ?: [], true))> Arabic</label>
-                                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_languages[]" value="en" @checked(in_array('en', $template->supported_languages ?: [], true))> English</label>
-                                @foreach (['summary' => 'Summary', 'skills' => 'Skills', 'experience' => 'Experience', 'education' => 'Education'] as $section => $label)
-                                    <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="supported_sections[]" value="{{ $section }}" @checked(in_array($section, $template->supported_sections ?: [], true))> {{ $label }}</label>
-                                @endforeach
-                            </div>
-                            <div class="filter-actions">
-                                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="is_active" value="1" @checked($template->is_active)> Active in app</label>
-                                <label style="display:flex; grid-template-columns:none; gap:8px; align-items:center;"><input class="table-check" type="checkbox" name="is_default" value="1" @checked($template->is_default)> Default template</label>
-                            </div>
-                            @include('admin.partials.cv-template-style-fields', ['template' => $template])
-                            <div class="filter-actions">
-                                <button class="button" type="submit">Save changes</button>
-                                <button class="button button-secondary" type="button" data-close-dialog>Cancel</button>
-                            </div>
-                        </form>
-                    </div>
-                </dialog>
+                @include('admin.partials.cv-template-edit-dialog', ['template' => $template, 'cvTemplateRenderers' => $cvTemplateRenderers])
             @endforeach
-            </div>
+        </div>
+        @if ($cvTemplates->hasPages())
             <div class="pagination-wrap">{{ $cvTemplates->links('admin.partials.pagination') }}</div>
-        @else
-            <x-admin.empty-state
-                id="cv-template-empty"
-                icon="+"
-                title="No CV templates yet"
-                description="Add the first template so users can choose a CV design when exporting."
-            >
-                <button class="button" type="button" data-open-dialog="cv-template-create-dialog">Create template</button>
-            </x-admin.empty-state>
         @endif
     </section>
 @endsection

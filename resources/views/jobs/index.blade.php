@@ -15,6 +15,7 @@
                 type="search"
                 name="q"
                 value="{{ $searchQuery }}"
+                aria-label="{{ $english ? 'Search jobs' : 'ابحث في الوظائف' }}"
                 placeholder="{{ $english ? 'Search job title, company, or city...' : 'ابحث بالمسمى الوظيفي أو الشركة أو المدينة...' }}"
                 style="flex:1 1 220px; min-height:44px; padding:10px 14px; border-radius:999px; border:1px solid #C8D4D0; font-family:inherit; font-size:14.5px;"
             >

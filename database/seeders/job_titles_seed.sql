@@ -1,3 +1,6 @@
+-- DEPRECATED: Stale snapshot missing categories and Arabic keywords.
+-- Use `php artisan db:seed --class=JobTitleSeeder` as the sole source of truth.
+
 START TRANSACTION;
 
 INSERT INTO job_titles

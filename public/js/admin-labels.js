@@ -29,7 +29,8 @@
         if (!lineHeight) return;
         const needed = Math.round(text.scrollHeight / lineHeight);
         const over = needed > (parseInt(patch.dataset.lines, 10) || 1);
-        patch.querySelector('.l10n-patch__warn').hidden = !over;
+        const warn = patch.querySelector('.l10n-patch__warn');
+        if (warn) warn.hidden = !over;
         patch.classList.toggle('is-overflowing', over);
     };
     const checkAll = () => screen.querySelectorAll('.l10n-patch').forEach(checkFit);
@@ -274,19 +275,24 @@
         const values = {};
         articles.forEach((article) => { values[article.dataset.labelKey] = article.querySelector('textarea').value; });
         saveAll.disabled = true;
-        const result = await request(editor.dataset.bulkUrl, { values });
-        if (result.ok) {
-            articles.forEach((article) => {
-                const hadDraft = hasDraft(article);
-                const row = result.data.data[article.dataset.labelKey];
-                if (row) { applyRow(article, row); bumpDraftCount((row.has_draft ? 1 : 0) - (hadDraft ? 1 : 0)); }
-            });
-            window.adminToast?.(`Saved ${result.data.saved} label(s) as drafts.`);
-        } else {
-            articles.forEach((article) => showError(article, result.data.errors?.[article.dataset.labelKey] || []));
-            window.adminToast?.(result.data.message || 'Nothing was saved.', 'error');
+        try {
+            const result = await request(editor.dataset.bulkUrl, { values });
+            if (result.ok) {
+                articles.forEach((article) => {
+                    const hadDraft = hasDraft(article);
+                    const row = result.data.data?.[article.dataset.labelKey];
+                    if (row) { applyRow(article, row); bumpDraftCount((row.has_draft ? 1 : 0) - (hadDraft ? 1 : 0)); }
+                });
+                window.adminToast?.(`Saved ${result.data.saved} label(s) as drafts.`);
+            } else {
+                articles.forEach((article) => showError(article, result.data.errors?.[article.dataset.labelKey] || []));
+                window.adminToast?.(result.data.message || 'Nothing was saved.', 'error');
+            }
+        } catch (_) {
+            window.adminToast?.('Network error while saving drafts. Please try again.', 'error');
+        } finally {
+            refreshDirty();
         }
-        refreshDirty();
     };
 
     editor.addEventListener('click', async (event) => {
@@ -312,25 +318,37 @@
         if (event.target.closest('[data-save]')) {
             const hadDraft = hasDraft(article);
             status.textContent = 'Saving…';
-            const result = await request(editor.dataset.updateUrl, { _method: 'PUT', key, value: input.value });
-            if (result.ok) {
-                applyRow(article, result.data);
-                bumpDraftCount((result.data.has_draft ? 1 : 0) - (hadDraft ? 1 : 0));
-            } else {
+            try {
+                const result = await request(editor.dataset.updateUrl, { _method: 'PUT', key, value: input.value });
+                if (result.ok) {
+                    applyRow(article, result.data);
+                    bumpDraftCount((result.data.has_draft ? 1 : 0) - (hadDraft ? 1 : 0));
+                } else {
+                    status.textContent = 'Not saved';
+                    showError(article, result.data.errors?.value || result.data.errors?.key || [result.data.message || 'Could not save.']);
+                }
+            } catch (_) {
                 status.textContent = 'Not saved';
-                showError(article, result.data.errors?.value || result.data.errors?.key || [result.data.message || 'Could not save.']);
+                showError(article, ['Network error. Please try again.']);
+                window.adminToast?.('Network error while saving draft.', 'error');
             }
             return;
         }
 
         if (event.target.closest('[data-discard]')) {
             status.textContent = 'Discarding…';
-            const result = await request(editor.dataset.discardUrl, { key });
-            if (result.ok && result.data.data) {
-                applyRow(article, result.data.data);
-                bumpDraftCount(-1);
-            } else {
+            try {
+                const result = await request(editor.dataset.discardUrl, { key });
+                if (result.ok && result.data.data) {
+                    applyRow(article, result.data.data);
+                    const discarded = Number.isFinite(Number(result.data.discarded)) ? Number(result.data.discarded) : 0;
+                    if (discarded > 0) bumpDraftCount(-discarded);
+                } else {
+                    status.textContent = 'Could not discard';
+                }
+            } catch (_) {
                 status.textContent = 'Could not discard';
+                window.adminToast?.('Network error while discarding draft.', 'error');
             }
         }
     });

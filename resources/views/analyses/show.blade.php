@@ -30,7 +30,7 @@
         <h2>تفصيل المعايير</h2>
         <div class="grid grid-2">
             @foreach ($analysis->criteria as $criterion)
-                @php($pct = round(($criterion['score'] / $criterion['max']) * 100))
+                @php($pct = ($criterion['max'] ?? 0) > 0 ? round(($criterion['score'] / $criterion['max']) * 100) : 0)
                 <div>
                     <strong>{{ $criterion['label'] }}</strong>
                     <div class="muted">{{ $criterion['score'] }} / {{ $criterion['max'] }}</div>
