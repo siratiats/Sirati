@@ -16,10 +16,12 @@ class StoreLandingLeadRequest extends FormRequest
         $merge = [];
 
         if ($this->has('email')) {
-            $merge['email'] = strtolower(trim((string) $this->input('email')));
+            $raw = $this->input('email');
+            $merge['email'] = is_string($raw) ? strtolower(trim($raw)) : $raw;
         }
         if ($this->has('full_name')) {
-            $merge['full_name'] = trim((string) $this->input('full_name'));
+            $raw = $this->input('full_name');
+            $merge['full_name'] = is_string($raw) ? trim($raw) : $raw;
         }
         if ($this->has('phone')) {
             $raw = $this->input('phone');

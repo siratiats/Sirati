@@ -448,14 +448,37 @@ class TypstCvPdfRenderer
                     $output .= '#text(dir: ltr)['.$this->escapeTypst($core).']';
                 }
                 if ($trailing !== '') {
-                    $output .= $this->escapeTypst($trailing);
+                    $escapedTrailing = $this->escapeTypst($trailing);
+                    if (str_ends_with($output, ']') && str_starts_with($escapedTrailing, ';')) {
+                        $escapedTrailing = '\\'.$escapedTrailing;
+                    }
+                    $output .= $escapedTrailing;
                 }
             } else {
-                $output .= $this->escapeTypst($part);
+                $escapedPart = $this->escapeTypst($part);
+                if (str_ends_with($output, ']') && str_starts_with($escapedPart, ';')) {
+                    $escapedPart = '\\'.$escapedPart;
+                }
+                $output .= $escapedPart;
             }
         }
 
         return $output;
+    }
+
+    /**
+     * Format a date range string without inverting Arabic month/status ranges in RTL documents,
+     * while keeping purely Latin/numeric date ranges (e.g. `2020 – 2024`, `Jan 2020 – Present`) LTR.
+     */
+    private function formatDateRange(string $dateRange, string $lang): string
+    {
+        if ($lang !== 'ar') {
+            return $this->formatText($dateRange, $lang);
+        }
+
+        return preg_match('/\p{Arabic}/u', $dateRange) === 1
+            ? $this->formatText($dateRange, $lang)
+            : $this->formatLtrToken($dateRange, $lang);
     }
 
     /**
@@ -667,15 +690,18 @@ class TypstCvPdfRenderer
         $colors = $template->color_tokens ?: [];
         if (isset($colors['primary']) && $this->isValidHexColor((string) $colors['primary'])) {
             $profile['primary_color'] = (string) $colors['primary'];
+            $profile['name_color'] = (string) $colors['primary'];
             $profile['rule_color'] = (string) $colors['primary'];
         }
         if (isset($colors['accent']) && $this->isValidHexColor((string) $colors['accent'])) {
             $profile['accent_color'] = (string) $colors['accent'];
         }
 
+        $profile['name_color'] ??= $profile['primary_color'];
+
         $style = $template->config_json['style'] ?? [];
         if (is_array($style)) {
-            foreach (['text_color', 'muted_color', 'rule_color', 'divider_color', 'accent_color'] as $colorKey) {
+            foreach (['name_color', 'text_color', 'muted_color', 'rule_color', 'divider_color', 'accent_color'] as $colorKey) {
                 if (isset($style[$colorKey]) && $this->isValidHexColor((string) $style[$colorKey])) {
                     $profile[$colorKey] = (string) $style[$colorKey];
                 }
@@ -734,6 +760,7 @@ class TypstCvPdfRenderer
         $nameSize = $this->formatNumber((float) $profile['name_size']);
         $subSize = $this->formatNumber(max(7.5, (float) $profile['font_size'] - 0.5));
         $primary = (string) $profile['primary_color'];
+        $nameColor = (string) ($profile['name_color'] ?? $primary);
         $muted = (string) $profile['muted_color'];
         $rule = (string) $profile['rule_color'];
 
@@ -769,7 +796,7 @@ class TypstCvPdfRenderer
             $identityLines[] = sprintf(
                 '#text(size: %spt, weight: "bold", fill: rgb("%s")%s)[%s]',
                 $nameSize,
-                $primary,
+                $nameColor,
                 $tracking,
                 $nameMarkup,
             );
@@ -1091,7 +1118,7 @@ class TypstCvPdfRenderer
                         $leftMarkup,
                         $subSize,
                         $muted,
-                        $this->formatLtrToken($dateRange, $lang),
+                        $this->formatDateRange($dateRange, $lang),
                     )
                     : $leftMarkup;
             }
@@ -1176,7 +1203,7 @@ class TypstCvPdfRenderer
                     $roleCell,
                     $subSize,
                     $muted,
-                    $this->formatLtrToken($dateRange, $lang),
+                    $this->formatDateRange($dateRange, $lang),
                 )
                 : $roleCell;
 
@@ -1411,8 +1438,16 @@ class TypstCvPdfRenderer
 
         $existing = [];
         foreach ($paths as $path) {
-            if (is_string($path) && trim($path) !== '' && @is_dir($path)) {
-                $existing[] = $path;
+            if (! is_string($path)) {
+                continue;
+            }
+            $trimmed = trim($path);
+            if ($trimmed === '' || ! @is_dir($trimmed)) {
+                continue;
+            }
+            $resolved = @realpath($trimmed);
+            if ($resolved !== false && @is_dir($resolved)) {
+                $existing[] = $resolved;
             }
         }
 

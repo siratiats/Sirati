@@ -5,6 +5,8 @@ namespace App\Services\Vault;
 use App\Models\User;
 use App\Models\VaultFile;
 use App\Models\VaultFolder;
+use App\Support\Conf;
+use App\Support\FailClosed;
 use App\Support\Utf8Sanitizer;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -38,22 +40,22 @@ class VaultStorageService
 
     public function maxStorageBytes(): int
     {
-        return max(1, (int) config('monetization.vault.max_storage_bytes', 150 * 1024 * 1024));
+        return Conf::positiveInt('monetization.vault.max_storage_bytes', 'Document Vault', 'VAULT_MAX_STORAGE_BYTES');
     }
 
     public function maxFileBytes(): int
     {
-        return max(1, (int) config('monetization.vault.max_file_bytes', 10 * 1024 * 1024));
+        return Conf::positiveInt('monetization.vault.max_file_bytes', 'Document Vault', 'VAULT_MAX_FILE_BYTES');
     }
 
     public function maxFiles(): int
     {
-        return max(1, (int) config('monetization.vault.max_files', 100));
+        return Conf::positiveInt('monetization.vault.max_files', 'Document Vault', 'VAULT_MAX_FILES');
     }
 
     public function maxFolders(): int
     {
-        return max(1, (int) config('monetization.vault.max_folders', 20));
+        return Conf::positiveInt('monetization.vault.max_folders', 'Document Vault', 'VAULT_MAX_FOLDERS');
     }
 
     /**
@@ -85,6 +87,12 @@ class VaultStorageService
             ]);
         }
 
+        // Reject oversized input BEFORE reading it into memory / decoding it with GD.
+        $rawSize = @filesize($realPath);
+        if ($rawSize !== false && $rawSize > $this->maxFileBytes()) {
+            $this->throwFileTooLarge();
+        }
+
         [$payloadBytes, $verifiedMime, $verifiedExt] = $this->verifyAndSanitize($uploaded, $realPath);
         $sizeBytes = strlen($payloadBytes);
 
@@ -95,10 +103,7 @@ class VaultStorageService
         }
 
         if ($sizeBytes > $this->maxFileBytes()) {
-            $maxMb = (int) round($this->maxFileBytes() / (1024 * 1024));
-            throw ValidationException::withMessages([
-                'file' => "File exceeds maximum allowed size of {$maxMb} MB.",
-            ]);
+            $this->throwFileTooLarge();
         }
 
         $diskName = $this->diskName();
@@ -114,7 +119,10 @@ class VaultStorageService
 
         // Write physical file first, then atomically verify quota & insert DB row.
         // If quota fails or DB throws, remove the physical file immediately.
-        Storage::disk($diskName)->put($storagePath, $payloadBytes);
+        if (Storage::disk($diskName)->put($storagePath, $payloadBytes) !== true) {
+            // Non-throwing disks return false on failure: never commit a dangling DB row.
+            throw new \RuntimeException('Vault blob could not be written to storage.');
+        }
 
         try {
             return DB::transaction(function () use (
@@ -195,8 +203,10 @@ class VaultStorageService
     public function deleteFile(VaultFile $file): void
     {
         $disk = Storage::disk($file->disk ?: $this->diskName());
-        if ($disk->exists($file->storage_path)) {
-            $disk->delete($file->storage_path);
+        // Non-throwing disks (e.g. s3 with `'throw' => false`) signal failure via `false`;
+        // never drop the DB row while the blob may still exist (would orphan the object).
+        if ($disk->exists($file->storage_path) && $disk->delete($file->storage_path) !== true) {
+            throw new \RuntimeException('Vault blob could not be deleted from storage.');
         }
         $file->delete();
     }
@@ -267,14 +277,8 @@ class VaultStorageService
 
         // 2. Raster Images (JPEG / PNG / WebP) — re-encode via GD to strip EXIF/GPS & polyglots.
         if (in_array($finfoMime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
-            $sanitized = $this->reencodeImage($rawBytes, $finfoMime);
-            $ext = match ($finfoMime) {
-                'image/png' => 'png',
-                'image/webp' => 'webp',
-                default => 'jpg',
-            };
-
-            return [$sanitized, $finfoMime, $ext];
+            // Returns the ACTUAL output format (e.g. WebP -> JPEG fallback when GD lacks WebP).
+            return $this->reencodeImage($rawBytes, $finfoMime);
         }
 
         // 3. DOCX (verified OOXML archive without VBA macros)
@@ -299,10 +303,19 @@ class VaultStorageService
         ]);
     }
 
-    private function reencodeImage(string $rawBytes, string $mime): string
+    /**
+     * @return array{0: string, 1: string, 2: string} [bytes, actual output mime, actual output ext]
+     */
+    private function reencodeImage(string $rawBytes, string $mime): array
     {
+        $extFor = static fn (string $m): string => match ($m) {
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            default => 'jpg',
+        };
+
         if (! function_exists('imagecreatefromstring')) {
-            return $rawBytes;
+            return [$rawBytes, $mime, $extFor($mime)];
         }
 
         $img = @imagecreatefromstring($rawBytes);
@@ -310,6 +323,7 @@ class VaultStorageService
             throw ValidationException::withMessages(['file' => 'Corrupted image file.']);
         }
 
+        $outMime = $mime;
         ob_start();
         try {
             if ($mime === 'image/png') {
@@ -318,6 +332,8 @@ class VaultStorageService
             } elseif ($mime === 'image/webp' && function_exists('imagewebp')) {
                 imagewebp($img, null, 82);
             } else {
+                // JPEG input, or WebP input on a GD build without WebP encoding.
+                $outMime = 'image/jpeg';
                 imagejpeg($img, null, 85);
             }
             $clean = (string) ob_get_clean();
@@ -325,7 +341,12 @@ class VaultStorageService
             imagedestroy($img);
         }
 
-        return $clean !== '' ? $clean : $rawBytes;
+        if ($clean === '') {
+            // Re-encode produced nothing: keep the original bytes under their original format.
+            return [$rawBytes, $mime, $extFor($mime)];
+        }
+
+        return [$clean, $outMime, $extFor($outMime)];
     }
 
     private function assertSafeDocx(string $realPath): void
@@ -343,13 +364,29 @@ class VaultStorageService
             if ($zip->locateName('[Content_Types].xml') === false || $zip->locateName('word/document.xml') === false) {
                 throw ValidationException::withMessages(['file' => 'Invalid DOCX document structure.']);
             }
-            // Reject macro-enabled Word documents (.docm renamed to .docx).
-            if ($zip->locateName('word/vbaProject.bin') !== false) {
-                throw ValidationException::withMessages(['file' => 'Macro-enabled documents are not allowed.']);
+            // Reject macro-enabled Word documents (.docm renamed to .docx). Entry names are
+            // normalized (case-insensitive, `\` -> `/`) so case/separator variants cannot bypass.
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = $zip->getNameIndex($i);
+                if ($name === false) {
+                    continue;
+                }
+                $normalized = strtolower(str_replace('\\', '/', $name));
+                if ($normalized === 'word/vbaproject.bin' || str_ends_with($normalized, '/vbaproject.bin')) {
+                    throw ValidationException::withMessages(['file' => 'Macro-enabled documents are not allowed.']);
+                }
             }
         } finally {
             $zip->close();
         }
+    }
+
+    private function throwFileTooLarge(): never
+    {
+        $maxMb = (int) round($this->maxFileBytes() / (1024 * 1024));
+        throw ValidationException::withMessages([
+            'file' => "File exceeds maximum allowed size of {$maxMb} MB.",
+        ]);
     }
 
     private function assertDiskHasHeadroom(): void
@@ -363,7 +400,10 @@ class VaultStorageService
         $root = (string) config("filesystems.disks.{$diskName}.root", storage_path('app/private/vault'));
         $checkPath = is_dir($root) ? $root : storage_path('app');
         $free = @disk_free_space($checkPath);
-        $floor = (int) config('monetization.vault.min_free_disk_bytes', 5 * 1024 * 1024 * 1024);
+        $floor = config('monetization.vault.min_free_disk_bytes');
+        if (! is_int($floor) || $floor < 0) {
+            FailClosed::unavailable('Document Vault', 'VAULT_MIN_FREE_DISK_BYTES');
+        }
 
         if ($free !== false && $free < $floor) {
             Log::critical('Vault upload rejected: low VPS disk headroom', [

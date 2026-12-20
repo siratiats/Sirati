@@ -96,11 +96,25 @@ final class AiTimeouts
      */
     public static function worstCaseJobAttemptSeconds(): int
     {
-        if (strtolower((string) config('services.cv_ai.provider', 'openai')) === 'claude') {
-            return self::layerWorstCaseSeconds(
+        $provider = strtolower(trim((string) config('services.cv_ai.provider', 'openai')));
+        $geminiAttempt = (int) config('gemini.generate_timeout', 75);
+
+        if (in_array($provider, ['claude', 'anthropic'], true)) {
+            $claudeLayer = self::layerWorstCaseSeconds(
                 self::ANTHROPIC_LONG_BUDGET_SECONDS,
                 (int) config('services.anthropic.generate_timeout', self::ANTHROPIC_LONG_TIMEOUT),
             );
+
+            // ClaudeCvService falls back to Gemini inside the same job attempt when it is configured.
+            return filled(config('gemini.api_key'))
+                ? $claudeLayer + self::layerWorstCaseSeconds(self::FALLBACK_BUDGET_SECONDS, $geminiAttempt)
+                : $claudeLayer;
+        }
+
+        if (in_array($provider, ['gemini', 'google'], true)) {
+            // GeminiCvService (primary) then OpenAI fallback.
+            return self::layerWorstCaseSeconds(self::FALLBACK_BUDGET_SECONDS, $geminiAttempt)
+                + self::layerWorstCaseSeconds(self::HTTP_BUDGET_SECONDS, (int) config('services.openai.timeout', 30));
         }
 
         $deepinfraAttempt = (int) config(

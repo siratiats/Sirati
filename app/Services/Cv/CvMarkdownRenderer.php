@@ -5,6 +5,7 @@ namespace App\Services\Cv;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
+use DOMProcessingInstruction;
 use Illuminate\Support\Facades\Log;
 use League\CommonMark\CommonMarkConverter;
 use RuntimeException;
@@ -70,10 +71,17 @@ final class CvMarkdownRenderer
         $document = new DOMDocument('1.0', 'UTF-8');
         $previous = libxml_use_internal_errors(true);
         try {
-            $document->loadHTML($html);
+            $document->loadHTML('<?xml encoding="UTF-8"?>'.$html);
         } finally {
             libxml_clear_errors();
             libxml_use_internal_errors($previous);
+        }
+
+        foreach (iterator_to_array($document->childNodes) as $child) {
+            if ($child instanceof DOMProcessingInstruction && strtolower($child->target) === 'xml') {
+                $document->removeChild($child);
+                break;
+            }
         }
 
         foreach ($document->getElementsByTagName('body') as $body) {
@@ -95,9 +103,10 @@ final class CvMarkdownRenderer
      */
     private function protectLtrRuns(string $text): string
     {
-        // Rebuild our display embeddings so fields already prepared for the
-        // preview do not acquire nested embeddings at the final HTML boundary.
-        $text = str_replace([self::LRM, self::LRE, self::PDF], '', $text);
+        // Rebuild our display embeddings and strip any existing BiDi formatting/
+        // isolate controls (U+202A–U+202E, U+2066–U+2069) so no orphaned override
+        // (such as LRO) can survive and reverse surrounding Arabic text.
+        $text = (string) preg_replace('/[\x{200E}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $text);
         // Dots, slashes and hyphens belong inside a technical identifier only
         // when followed by letters/digits. Sentence punctuation stays in the
         // RTL paragraph; +/# remain valid identifier suffixes (C++, F#, etc.).
@@ -127,9 +136,19 @@ final class CvMarkdownRenderer
 
     private function isolateLtr(string $text): string
     {
-        // URL matches can also consume sentence marks. Apply the same boundary
-        // rule to every token recognizer, preserving the original text exactly.
-        $run = (string) preg_replace('/[.\/\-,:;!?،؛؟]+$/u', '', $text);
+        $isUrl = (bool) preg_match('/\Ahttps?:\/\//i', $text);
+        // URL matches can also consume sentence marks or enclosing closing
+        // parentheses. Keep trailing slashes inside URLs and trim only
+        // unbalanced closing parentheses while preserving the original text.
+        $trailingPattern = $isUrl ? '/[.\-,:;!?،؛؟]+$/u' : '/[.\/\-,:;!?،؛؟]+$/u';
+        $run = (string) preg_replace($trailingPattern, '', $text);
+
+        if ($isUrl) {
+            while (str_ends_with($run, ')') && substr_count($run, ')') > substr_count($run, '(')) {
+                $run = substr($run, 0, -1);
+            }
+            $run = (string) preg_replace($trailingPattern, '', $run);
+        }
 
         return self::LRM.self::LRE.$run.self::PDF.substr($text, strlen($run));
     }

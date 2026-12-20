@@ -48,6 +48,7 @@ class CheckDeadJobLinksCommand extends Command
             $status = null;
             try {
                 $response = Http::timeout(5)
+                    ->withoutRedirecting()
                     ->withHeaders(['User-Agent' => 'SiratieJobVerifier/1.0 (+https://siratie.com/jobs)'])
                     ->head($job->apply_url);
                 $status = $response->status();

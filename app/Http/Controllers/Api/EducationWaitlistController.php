@@ -15,6 +15,7 @@ class EducationWaitlistController extends Controller
     public function status(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_unless($user !== null && $user->hasVerifiedEmail(), 403, 'Email address is not verified.');
         $email = strtolower(trim((string) $user->email));
 
         $entry = $this->findExistingForUser($user->id, $email);
@@ -27,12 +28,14 @@ class EducationWaitlistController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $user = $request->user();
+        abort_unless($user !== null && $user->hasVerifiedEmail(), 403, 'Email address is not verified.');
+
         $validated = $request->validate([
             'platform' => ['nullable', 'string', Rule::in(['ios', 'android', 'web'])],
             'app_version' => ['nullable', 'string', 'max:40'],
         ]);
 
-        $user = $request->user();
         $email = strtolower(trim((string) $user->email));
 
         $existing = $this->findExistingForUser($user->id, $email);

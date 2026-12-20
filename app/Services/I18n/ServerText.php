@@ -141,7 +141,7 @@ final class ServerText
         }
 
         return preg_replace_callback(
-            '/\{(\w+)\}/u',
+            '/\{\s*(\w+)\s*\}/u',
             fn (array $m) => array_key_exists($m[1], $params) ? (string) $params[$m[1]] : $m[0],
             $value,
         ) ?? $value;
@@ -202,10 +202,20 @@ final class ServerText
     private function bundled(string $code): array
     {
         if (! array_key_exists($code, $this->bundled)) {
-            $path = rtrim((string) config('i18n.arb_path', resource_path('i18n')), '/\\').DIRECTORY_SEPARATOR."app_{$code}.arb";
+            $dir = rtrim((string) config('i18n.arb_path', resource_path('i18n')), '/\\').DIRECTORY_SEPARATOR;
+            // "pt-br" / "pt_BR" read app_pt_BR.arb; a bare language reads app_<lang>.arb.
+            $parts = explode('-', str_replace('_', '-', $code), 2);
+            $candidates = ["app_{$code}.arb"];
+            if (isset($parts[1]) && $parts[1] !== '') {
+                $candidates[] = "app_{$parts[0]}_".strtoupper($parts[1]).'.arb';
+                $candidates[] = "app_{$parts[0]}_{$parts[1]}.arb";
+            }
             $messages = [];
-            if (is_file($path)) {
-                $messages = ArbFile::parse((string) file_get_contents($path))['messages'];
+            foreach ($candidates as $candidate) {
+                if (is_file($dir.$candidate)) {
+                    $messages = ArbFile::parse((string) file_get_contents($dir.$candidate))['messages'];
+                    break;
+                }
             }
             $this->bundled[$code] = $messages;
         }

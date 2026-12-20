@@ -62,19 +62,7 @@ final class CvImproverApplyService
         if ($request !== null) {
             $existing = Idempotency::find($request, GeneratedCv::query());
             if ($existing instanceof GeneratedCv) {
-                $scoreBefore = (int) $analysis->score_total;
-                $scoreAfter = (int) $existing->score_total;
-
-                return [
-                    'generated_cv' => $existing,
-                    'replayed' => true,
-                    'applied_suggestion_keys' => array_values(array_map('strval', data_get($existing->form_payload, 'cv_improver_audit.applied_suggestion_keys', []))),
-                    'confirmed_fact_keys' => array_values(array_map('strval', data_get($existing->form_payload, 'cv_improver_audit.confirmed_fact_keys', []))),
-                    'template' => data_get($existing->form_payload, 'template', $templateSlug),
-                    'score_before' => $scoreBefore,
-                    'score_after' => $scoreAfter,
-                    'score_delta' => $scoreAfter - $scoreBefore,
-                ];
+                return $this->replayResponse($existing, $analysis);
             }
         }
 
@@ -88,15 +76,16 @@ final class CvImproverApplyService
         $gapAnswers = is_array($input['gap_answers'] ?? null) ? $input['gap_answers'] : [];
 
         $catalog = $this->suggestionService->resolveSuggestionsForApply($analysis, $user, $language);
+        $contact = $this->suggestionService->extractContact((string) $analysis->resume_text, (string) $user->name, $language);
 
-        // Single authorization & hallucination-guard path for both suggestion_keys and gap_answers.
-        $this->assertApplicable($catalog, $suggestionKeys, $confirmedFactKeys, $gapAnswers);
+        // Single authorization & hallucination-guard path for suggestion_keys, gap_answers, and contact overrides.
+        $this->assertApplicable($user, $catalog, $suggestionKeys, $confirmedFactKeys, $gapAnswers, $input, $contact);
 
         // Fast-path quota pre-check before building document or invoking AI.
         $this->gate->assertCanGenerateCv($user);
 
         // Build improved structured payload & deterministic fallback markdown.
-        $payload = $this->buildImprovedPayload($analysis, $user, $catalog, $suggestionKeys, $gapAnswers, $input, $language);
+        $payload = $this->buildImprovedPayload($analysis, $user, $catalog, $suggestionKeys, $gapAnswers, $input, $language, $contact);
         $markdown = $this->buildImprovedMarkdown($payload, $language);
         $headline = (string) $payload['target_job_title'];
         $aiOutputMeta = [
@@ -217,12 +206,16 @@ final class CvImproverApplyService
             return [GeneratedCv::create($attributes), false];
         });
 
+        if ($replayed) {
+            return $this->replayResponse($generatedCv, $analysis);
+        }
+
         $scoreBefore = (int) $analysis->score_total;
         $scoreAfter = (int) $generatedCv->score_total;
 
         return [
             'generated_cv' => $generatedCv,
-            'replayed' => $replayed,
+            'replayed' => false,
             'applied_suggestion_keys' => $suggestionKeys,
             'confirmed_fact_keys' => $confirmedFactKeys,
             'template' => $templateSlug,
@@ -233,19 +226,63 @@ final class CvImproverApplyService
     }
 
     /**
-     * Unified authorization & anti-hallucination gate covering both suggestion_keys
-     * and gap_answers so neither can bypass Premium locks or fact confirmation.
+     * Centralizes idempotent replay validation and response hydration so replays
+     * never cross analyses and always return the originally persisted audit & template.
+     *
+     * @return array{
+     *     generated_cv: GeneratedCv,
+     *     replayed: bool,
+     *     applied_suggestion_keys: list<string>,
+     *     confirmed_fact_keys: list<string>,
+     *     template: ?string,
+     *     score_before: int,
+     *     score_after: int,
+     *     score_delta: int
+     * }
+     */
+    private function replayResponse(GeneratedCv $existing, CvAnalysis $analysis): array
+    {
+        if ($existing->source_analysis_id === null || (int) $existing->source_analysis_id !== (int) $analysis->id) {
+            abort(409, 'Idempotency-Key has already been used for a different analysis.');
+        }
+
+        $scoreBefore = (int) $analysis->score_total;
+        $scoreAfter = (int) $existing->score_total;
+        $storedTemplate = data_get($existing->form_payload, 'template');
+        $storedApplied = data_get($existing->form_payload, 'cv_improver_audit.applied_suggestion_keys', []);
+        $storedConfirmed = data_get($existing->form_payload, 'cv_improver_audit.confirmed_fact_keys', []);
+
+        return [
+            'generated_cv' => $existing,
+            'replayed' => true,
+            'applied_suggestion_keys' => is_array($storedApplied) ? array_values(array_map('strval', $storedApplied)) : [],
+            'confirmed_fact_keys' => is_array($storedConfirmed) ? array_values(array_map('strval', $storedConfirmed)) : [],
+            'template' => is_string($storedTemplate) && trim($storedTemplate) !== '' ? trim($storedTemplate) : null,
+            'score_before' => $scoreBefore,
+            'score_after' => $scoreAfter,
+            'score_delta' => $scoreAfter - $scoreBefore,
+        ];
+    }
+
+    /**
+     * Unified authorization & anti-hallucination gate covering suggestion_keys,
+     * gap_answers, and contact overrides so none can bypass Premium locks or fact confirmation.
      *
      * @param  array<string, array<string, mixed>>  $catalog
      * @param  list<string>  $suggestionKeys
      * @param  list<string>  $confirmedFactKeys
      * @param  array<string, mixed>  $gapAnswers
+     * @param  array<string, mixed>  $overrides
+     * @param  array{full_name: string, email: ?string, phone: ?string, linkedin: ?string}  $contact
      */
     private function assertApplicable(
+        User $user,
         array $catalog,
         array $suggestionKeys,
         array $confirmedFactKeys,
         array $gapAnswers,
+        array $overrides,
+        array $contact,
     ): void {
         foreach ($suggestionKeys as $key) {
             if (! isset($catalog[$key])) {
@@ -294,10 +331,39 @@ final class CvImproverApplyService
             'linkedin' => 'contact_add_linkedin',
         ];
 
+        $overrideLinkedin = $this->filled($overrides['linkedin'] ?? null);
+        $effectiveLinkedin = $overrideLinkedin ?? $this->filled($gapAnswers['linkedin'] ?? null);
+
         foreach ($gapFieldToSuggestionKey as $gapField => $requiredKey) {
-            $value = $gapAnswers[$gapField] ?? null;
-            $hasValue = is_array($value) ? $value !== [] : $this->filled($value) !== null;
-            if (! $hasValue || ! isset($catalog[$requiredKey])) {
+            if ($gapField === 'linkedin') {
+                $hasValue = $effectiveLinkedin !== null;
+                $fieldLabel = $overrideLinkedin !== null ? 'linkedin' : 'gap_answers.linkedin';
+            } else {
+                $value = $gapAnswers[$gapField] ?? null;
+                $hasValue = is_array($value) ? $value !== [] : $this->filled($value) !== null;
+                $fieldLabel = "gap_answers.{$gapField}";
+            }
+
+            if (! $hasValue) {
+                continue;
+            }
+
+            if (! isset($catalog[$requiredKey])) {
+                // Fail closed when contact_add_linkedin is absent (e.g. dropped by MAX_GAPS=5)
+                // and the source CV has no existing LinkedIn URL.
+                if ($gapField === 'linkedin' && $this->filled($contact['linkedin'] ?? null) === null) {
+                    if (! $this->gate->hasFullAccess($user)) {
+                        throw new SubscriptionRequiredException(
+                            feature: 'cv_improver_suggestions',
+                            messageKey: 'serverPaywallEnhance',
+                        );
+                    }
+
+                    throw ValidationException::withMessages([
+                        'confirmed_fact_keys' => ["Applying {$fieldLabel} requires selecting and confirming '{$requiredKey}'."],
+                    ])->errorBag('FACT_CONFIRMATION_REQUIRED');
+                }
+
                 continue;
             }
 
@@ -311,7 +377,7 @@ final class CvImproverApplyService
             $requiresFact = (bool) ($catalog[$requiredKey]['requires_fact_confirmation'] ?? false);
             if ($requiresFact && (! in_array($requiredKey, $suggestionKeys, true) || ! in_array($requiredKey, $confirmedFactKeys, true))) {
                 throw ValidationException::withMessages([
-                    'confirmed_fact_keys' => ["Applying gap_answers.{$gapField} requires selecting and confirming '{$requiredKey}'."],
+                    'confirmed_fact_keys' => ["Applying {$fieldLabel} requires selecting and confirming '{$requiredKey}'."],
                 ])->errorBag('FACT_CONFIRMATION_REQUIRED');
             }
         }
@@ -322,6 +388,7 @@ final class CvImproverApplyService
      * @param  list<string>  $suggestionKeys
      * @param  array<string, mixed>  $gapAnswers
      * @param  array<string, mixed>  $overrides
+     * @param  array{full_name: string, email: ?string, phone: ?string, linkedin: ?string}|null  $contact
      * @return array<string, mixed>
      */
     private function buildImprovedPayload(
@@ -332,9 +399,10 @@ final class CvImproverApplyService
         array $gapAnswers,
         array $overrides,
         string $language,
+        ?array $contact = null,
     ): array {
         $resumeText = (string) $analysis->resume_text;
-        $contact = $this->suggestionService->extractContact($resumeText, (string) $user->name, $language);
+        $contact ??= $this->suggestionService->extractContact($resumeText, (string) $user->name, $language);
 
         $fullName = $this->filled($overrides['full_name'] ?? null) ?? $contact['full_name'];
         $email = $this->filled($overrides['email'] ?? null) ?? $contact['email'];
@@ -406,6 +474,11 @@ final class CvImproverApplyService
 
         // Preserve all original CV skills alongside keywords_found & confirmed additions (case-insensitive dedupe).
         $originalSkills = $this->parseSkillsText($rawSkillsSection);
+        $hasExplicitSkillConfirmation = (array_key_exists('confirmed_keywords', $gapAnswers) && is_array($gapAnswers['confirmed_keywords']))
+            || (array_key_exists('transferable_skills', $gapAnswers) && is_array($gapAnswers['transferable_skills']))
+            || (array_key_exists('confirmed_keywords', $overrides) && is_array($overrides['confirmed_keywords']))
+            || (array_key_exists('transferable_skills', $overrides) && is_array($overrides['transferable_skills']));
+
         $skills = $this->dedupeSkills([
             ...$originalSkills,
             ...($analysis->keywords_found ?? []),
@@ -424,8 +497,10 @@ final class CvImproverApplyService
                 $experience = $this->replaceOnce($experience, $item['before'], $item['after']);
                 $rewrittenBullets[$item['before']] = $item['after'];
             } elseif ($key === 'skills_add_missing') {
-                $missing = $this->stringList($item['meta']['missing_keywords'] ?? []);
-                $skills = $this->dedupeSkills([...$skills, ...$missing]);
+                if (! $hasExplicitSkillConfirmation) {
+                    $missing = $this->stringList($item['meta']['missing_keywords'] ?? []);
+                    $skills = $this->dedupeSkills([...$skills, ...$missing]);
+                }
             } elseif ($key === 'skills_organize_ats') {
                 $organizeSkills = true;
             }
@@ -533,6 +608,7 @@ final class CvImproverApplyService
             'certifications_input' => $payload['certifications_input'],
             'projects_input' => $payload['projects_input'],
             'languages_input' => $payload['languages_input'],
+            'extra_sections' => $payload['extra_sections'] ?? [],
             'enhancement_context' => [
                 'analysis_id' => $analysis->id,
                 'resume_text' => $this->buildImprovedMarkdown($payload, $language),
@@ -541,6 +617,24 @@ final class CvImproverApplyService
                 'gap_answers' => $gapAnswers,
             ],
         ];
+
+        $factCheckPayload = $aiPayload;
+        $extraFacts = [];
+        foreach (($payload['extra_sections'] ?? []) as $extra) {
+            if (! is_array($extra)) {
+                continue;
+            }
+            $heading = trim((string) ($extra['heading'] ?? ''));
+            $body = trim((string) ($extra['body'] ?? ''));
+            if ($heading !== '' || $body !== '') {
+                $extraFacts[] = trim($heading."\n".$body);
+            }
+        }
+        if ($extraFacts !== []) {
+            $factCheckPayload['summary_input'] = trim(
+                ((string) ($factCheckPayload['summary_input'] ?? ''))."\n".implode("\n", $extraFacts),
+            );
+        }
 
         $checker = new PostGenerationInvariantChecker;
 
@@ -552,7 +646,7 @@ final class CvImproverApplyService
             }
 
             $sourceCheck = $checker->check($candidateMarkdown, $aiPayload);
-            $factCheck = $checker->checkGeneratedCv($candidateMarkdown, $aiPayload);
+            $factCheck = $checker->checkGeneratedCv($candidateMarkdown, $factCheckPayload);
             $issues = array_values(array_unique([
                 ...$sourceCheck['all_missing'],
                 ...$factCheck['all_issues'],
@@ -566,7 +660,7 @@ final class CvImproverApplyService
                 $retryMarkdown = trim((string) ($retryOutput['cv_markdown'] ?? ''));
                 if ($retryMarkdown !== '') {
                     $retrySource = $checker->check($retryMarkdown, $aiPayload);
-                    $retryFact = $checker->checkGeneratedCv($retryMarkdown, $aiPayload);
+                    $retryFact = $checker->checkGeneratedCv($retryMarkdown, $factCheckPayload);
                     if ($retrySource['passed'] && $retryFact['passed']) {
                         $aiOutput = $retryOutput;
                         $candidateMarkdown = $retryMarkdown;

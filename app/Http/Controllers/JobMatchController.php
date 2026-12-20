@@ -37,20 +37,22 @@ class JobMatchController extends Controller
 
         [$match, $created] = DB::transaction(function () use ($request, $gate, $scorer, $input, $key): array {
             // Every create for this user takes the same lock, including requests with different keys.
-            User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
-            $cv = GeneratedCv::where('user_id', $request->user()->id)
+            $user = User::whereKey($request->user()->getKey())->lockForUpdate()->firstOrFail();
+            $gate->assertCanAccessJobMatch($user);
+            $cv = GeneratedCv::where('user_id', $user->id)
                 ->lockForUpdate()->findOrFail($input['generated_cv_id']);
             $document = $cv->cvDocument();
             if (mb_strlen(JobMatch::snapshotText($document)) > 7000) {
                 throw ValidationException::withMessages(['generated_cv_id' => 'The CV must not exceed 7000 characters.']);
             }
             $language = $input['language'] ?? $document->exportLanguage;
+            $targetDocument = $document->withExportLanguage($language);
             $title = $input['target_job_title'] ?? $cv->target_job_title;
             $fingerprint = hash('sha256', json_encode([
                 (int) $cv->id, $input['job_description_input'], $language, $title, JobMatch::snapshotHash($document),
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
             if ($key !== null) {
-                $existing = JobMatch::where('user_id', $request->user()->id)->where('idempotency_key', $key)->first();
+                $existing = JobMatch::where('user_id', $user->id)->where('idempotency_key', $key)->first();
                 if ($existing !== null) {
                     abort_unless(hash_equals($existing->request_fingerprint, $fingerprint), 409, 'Idempotency key belongs to a different request.');
 
@@ -58,19 +60,19 @@ class JobMatchController extends Controller
                 }
             }
             // New attempts must pass the quota again under the per-user lock.
-            $gate->assertCanJobMatch($request->user());
+            $gate->assertCanJobMatch($user);
 
             return [JobMatch::create([
-                'user_id' => $request->user()->id,
+                'user_id' => $user->id,
                 'generated_cv_id' => $cv->id,
                 'idempotency_key' => $key,
                 'request_fingerprint' => $fingerprint,
                 'target_job_title' => $title,
                 'job_description_input' => $input['job_description_input'],
                 'language' => $language,
-                'cv_snapshot' => JobMatch::adviceSnapshot($document->withExportLanguage($language)),
+                'cv_snapshot' => JobMatch::adviceSnapshot($targetDocument),
                 'cv_snapshot_hash' => JobMatch::snapshotHash($document),
-                ...JobMatch::scoreAttributes($scorer->scoreDocument($document, null, $input['job_description_input'])),
+                ...JobMatch::scoreAttributes($scorer->scoreDocument($targetDocument, null, $input['job_description_input'])),
             ]), true];
         });
 

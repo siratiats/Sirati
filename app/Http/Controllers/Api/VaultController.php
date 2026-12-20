@@ -196,7 +196,8 @@ class VaultController extends Controller
         $user = $request->user();
         abort_unless($folder->user_id === $user->id, 404);
 
-        $sort = (string) $request->query('sort', 'newest');
+        $sortParam = $request->query('sort', 'newest');
+        $sort = is_string($sortParam) ? $sortParam : 'newest';
         $query = $folder->files();
         match ($sort) {
             'name' => $query->orderBy('display_name'),
@@ -295,8 +296,17 @@ class VaultController extends Controller
         $disk = Storage::disk($file->disk ?: $this->storage->diskName());
         abort_unless($disk->exists($file->storage_path), 404);
 
-        $downloadName = $file->display_name.'.'.$file->extension;
-        $asciiFallback = preg_replace('/[^\x20-\x7E]/', '_', $downloadName) ?: ('document.'.$file->extension);
+        // Path separators and control chars are illegal in Content-Disposition filenames;
+        // `%` and non-ASCII are additionally illegal in the ASCII fallback (Symfony throws).
+        $extension = (string) $file->extension;
+        $downloadName = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '_', $file->display_name.'.'.$extension);
+        if (! is_string($downloadName) || trim($downloadName) === '') {
+            $downloadName = 'document.'.$extension;
+        }
+        $asciiFallback = preg_replace('/[^\x20-\x7E]|[%\/\\\\]/', '_', $downloadName);
+        if (! is_string($asciiFallback) || trim($asciiFallback) === '') {
+            $asciiFallback = 'document.'.$extension;
+        }
         $disposition = HeaderUtils::makeDisposition(
             HeaderUtils::DISPOSITION_ATTACHMENT,
             $downloadName,

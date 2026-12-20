@@ -103,7 +103,13 @@ class JobProfileMatcherService
             [['type' => 'Raw', 'sql' => $place]],
             $query->getQuery()->orders ?? [],
         );
-        $query->addBinding(array_merge($bindings, $placeBindings), 'order');
+        // The caller's own ORDER BY bindings now sit after ours in the SQL, so
+        // ours must come first in the binding list too (never reverse the sort).
+        $base = $query->getQuery();
+        $base->setBindings(
+            array_merge($bindings, $placeBindings, $base->getRawBindings()['order'] ?? []),
+            'order',
+        );
 
         return $query;
     }

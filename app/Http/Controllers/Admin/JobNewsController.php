@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\AuthorizesAdmin;
 use App\Http\Controllers\Concerns\EscapesLikeWildcards;
+use App\Http\Controllers\Concerns\ReadsStringInput;
 use App\Http\Controllers\Concerns\RendersAdminPartial;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\BulkUpdateJobNewsRequest;
@@ -23,6 +24,7 @@ class JobNewsController extends Controller
 {
     use AuthorizesAdmin;
     use EscapesLikeWildcards;
+    use ReadsStringInput;
     use RendersAdminPartial;
 
     public function index(Request $request)
@@ -33,7 +35,7 @@ class JobNewsController extends Controller
             'jobNewsItems' => $this->adminQuery($request)
                 ->paginate(25, ['*'], 'jobs_page')
                 ->withQueryString(),
-            'jobNewsFilters' => $request->only(['job_q', 'job_source', 'job_status', 'job_language']),
+            'jobNewsFilters' => $this->stringOnly($request, ['job_q', 'job_source', 'job_status', 'job_language']),
             'jobNewsSummary' => $this->summary(),
             'jobsSheetLastSync' => Cache::get('jobs_sheet_last_sync'),
         ]);
@@ -72,7 +74,7 @@ class JobNewsController extends Controller
 
         $jobNews->update($request->normalizedData());
 
-        return redirect()->route('admin.jobs.index', $request->only(['job_q', 'job_source', 'job_status', 'job_language', 'jobs_page']))
+        return redirect()->route('admin.jobs.index', $this->stringOnly($request, ['job_q', 'job_source', 'job_status', 'job_language', 'jobs_page']))
             ->with('status', 'Job updated.');
     }
 
@@ -97,7 +99,7 @@ class JobNewsController extends Controller
             'delete' => "{$count} jobs deleted.",
         };
 
-        return redirect()->route('admin.jobs.index', $request->only(['job_q', 'job_source', 'job_status', 'job_language']))
+        return redirect()->route('admin.jobs.index', $this->stringOnly($request, ['job_q', 'job_source', 'job_status', 'job_language']))
             ->with('status', $message);
     }
 
@@ -269,13 +271,13 @@ class JobNewsController extends Controller
     private function adminQuery(Request $request)
     {
         return JobNews::query()
-            ->when($request->filled('job_q'), fn ($query) => $this->whereAnyLike($query, ['title', 'company', 'location', 'source_row_key'], (string) $request->input('job_q')))
-            ->when($request->filled('job_source'), fn ($query) => $query->where('source', $request->input('job_source')))
-            ->when($request->filled('job_language'), fn ($query) => $query->where('language', $request->input('job_language')))
-            ->when($request->filled('job_status'), function ($query) use ($request): void {
+            ->when($this->hasStringInput($request, 'job_q'), fn ($query) => $this->whereAnyLike($query, ['title', 'company', 'location', 'source_row_key'], $this->stringInput($request, 'job_q')))
+            ->when($this->hasStringInput($request, 'job_source'), fn ($query) => $query->where('source', $this->stringInput($request, 'job_source')))
+            ->when($this->hasStringInput($request, 'job_language'), fn ($query) => $query->where('language', $this->stringInput($request, 'job_language')))
+            ->when($this->hasStringInput($request, 'job_status'), function ($query) use ($request): void {
                 $today = today();
 
-                match ($request->input('job_status')) {
+                match ($this->stringInput($request, 'job_status')) {
                     'active' => $query
                         ->where('is_published', true)
                         ->where(fn ($query) => $query->whereNull('valid_from')->orWhereDate('valid_from', '<=', $today))

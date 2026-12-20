@@ -63,15 +63,48 @@ class GeneratedCvController extends Controller
     {
         $isGuest = $request->user() === null;
         $queueAi = ! $isGuest;
-        $generatedCv = $this->createGeneratedCv(
-            $request->validatedPayload(),
-            $openAi,
-            $scorer,
-            $request->user()?->id,
-            $queueAi,
-            $request,
-            $isGuest,
-        );
+
+        if ($isGuest) {
+            $generatedCv = $this->createGeneratedCv(
+                $request->validatedPayload(),
+                $openAi,
+                $scorer,
+                null,
+                false,
+                $request,
+                true,
+            );
+        } else {
+            $existing = Idempotency::find($request, GeneratedCv::query());
+            if ($existing instanceof GeneratedCv) {
+                $generatedCv = $existing;
+            } else {
+                // Fast-path quota pre-check before computing attributes.
+                $this->subscriptionGate()->assertCanGenerateCv($request->user());
+
+                $generatedCv = DB::transaction(function () use ($request, $openAi, $scorer, $queueAi): GeneratedCv {
+                    $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+
+                    $existing = Idempotency::find($request, GeneratedCv::query());
+                    if ($existing instanceof GeneratedCv) {
+                        return $existing;
+                    }
+
+                    // Re-checked under user lock so concurrent free requests cannot double-spend quota.
+                    $this->subscriptionGate()->assertCanGenerateCv($user);
+
+                    return $this->createGeneratedCv(
+                        $request->validatedPayload(),
+                        $openAi,
+                        $scorer,
+                        $user->id,
+                        $queueAi,
+                        $request,
+                        false,
+                    );
+                });
+            }
+        }
 
         if ($generatedCv->wasRecentlyCreated && $generatedCv->ai_status === AiStatus::Queued) {
             GenerateCvContentJob::dispatch($generatedCv->id);
@@ -177,7 +210,7 @@ class GeneratedCvController extends Controller
                 return false;
             }
 
-            $isEditRegeneration = $lockedCv->ai_output !== null && trim((string) $lockedCv->generated_markdown) !== '';
+            $isEditRegeneration = $this->hasPriorEditRegeneration($lockedCv);
 
             if ($isEditRegeneration) {
                 $lockedCv->update([
@@ -223,7 +256,7 @@ class GeneratedCvController extends Controller
             }
 
             if ($lockedCv->ai_status === AiStatus::Cancelled) {
-                $hasPriorAi = $lockedCv->ai_output !== null && trim((string) $lockedCv->generated_markdown) !== '';
+                $hasPriorAi = $this->hasPriorEditRegeneration($lockedCv);
                 if ($hasPriorAi) {
                     $this->subscriptionGate()->assertCanRegenerateCv($user);
                     $this->subscriptionGate()->recordEditRegeneration($user, $lockedCv);
@@ -679,8 +712,29 @@ class GeneratedCvController extends Controller
 
     private function shouldSkipUnchangedUpdate(GeneratedCv $generatedCv, CvAiProvider $openAi): bool
     {
-        return in_array($generatedCv->ai_status, [AiStatus::Completed, AiStatus::Processing], true)
+        return in_array($generatedCv->ai_status, [AiStatus::Completed, AiStatus::Queued, AiStatus::Processing], true)
             || ($generatedCv->ai_status === AiStatus::NotConfigured && ! $openAi->isConfigured());
+    }
+
+    private function hasPriorEditRegeneration(GeneratedCv $generatedCv): bool
+    {
+        if (trim((string) $generatedCv->generated_markdown) === '') {
+            return false;
+        }
+
+        if ($generatedCv->ai_output !== null) {
+            return true;
+        }
+
+        if ($generatedCv->user_id === null) {
+            return false;
+        }
+
+        return DB::table('cv_edit_regenerations')
+            ->where('user_id', $generatedCv->user_id)
+            ->where('generated_cv_id', $generatedCv->id)
+            ->whereNull('refunded_at')
+            ->exists();
     }
 
     private function hasPriorCompletedAi(GeneratedCv $generatedCv): bool
@@ -828,7 +882,13 @@ class GeneratedCvController extends Controller
             $hasPriorAi = $this->hasPriorCompletedAi($lockedCv);
 
             if ($aiResult['status'] === AiStatus::Completed) {
-                $markdown = $this->stripIdentityFromMarkdown((string) ($aiResult['markdown'] ?? $this->localTemplate($formPayload)), $formPayload);
+                $rawAiMarkdown = trim((string) ($aiResult['markdown'] ?? '')) !== ''
+                    ? (string) $aiResult['markdown']
+                    : $this->localTemplate($formPayload);
+                $markdown = $this->stripIdentityFromMarkdown($rawAiMarkdown, $formPayload);
+                if (trim($markdown) === '') {
+                    $markdown = $this->stripIdentityFromMarkdown($this->localTemplate($formPayload), $formPayload);
+                }
                 $score = $this->scoreMarkdownWithIdentity($markdown, $formPayload, $scorer);
                 $language = ($formPayload['language'] ?? 'ar') === 'en' ? 'en' : 'ar';
                 $baseDocument = is_array($documentInput)
@@ -1083,13 +1143,16 @@ class GeneratedCvController extends Controller
                 $aiStatus = $aiResult['status'];
                 $aiOutput = $aiResult['output'];
                 $aiError = $aiResult['error'];
-                if ($aiStatus === AiStatus::Completed && $aiResult['markdown'] !== null) {
-                    $markdown = $aiResult['markdown'];
+                if ($aiStatus === AiStatus::Completed && trim((string) ($aiResult['markdown'] ?? '')) !== '') {
+                    $markdown = (string) $aiResult['markdown'];
                 }
             }
         }
 
         $markdown = $this->stripIdentityFromMarkdown($markdown, $validated);
+        if (trim($markdown) === '') {
+            $markdown = $this->stripIdentityFromMarkdown($this->localTemplate($validated), $validated);
+        }
         $score = $this->scoreMarkdownWithIdentity($markdown, $validated, $scorer);
 
         $document = is_array($documentInput)

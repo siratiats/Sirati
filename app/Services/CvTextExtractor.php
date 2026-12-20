@@ -78,7 +78,16 @@ class CvTextExtractor
             } elseif ($extension === 'txt') {
                 $methodUsed = 'txt';
                 $rawTxt = (string) file_get_contents($realPath, false, null, 0, self::MAX_EXTRACTED_CHARS * 4);
-                $textParts[] = Utf8Sanitizer::sanitize($rawTxt);
+                $txt = $this->decodeTxtUpload($rawTxt);
+                // Fail closed: a legacy-codepage (e.g. Windows-1256 Arabic) or mangled "??????" file
+                // must not be accepted as a CV. Short files keep the dedicated "too short" error below.
+                if ($txt === null
+                    || ($this->meaningfulLength($txt) >= self::MIN_LENGTH && ! $this->hasReadableQuality($txt))) {
+                    throw ValidationException::withMessages([
+                        'resume_file' => ServerText::t('serverCvPdfUnreadable'),
+                    ]);
+                }
+                $textParts[] = Utf8Sanitizer::sanitize($txt);
             } else {
                 throw ValidationException::withMessages([
                     'resume_file' => ServerText::t('serverCvFileTypeUnsupported'),
@@ -114,6 +123,38 @@ class CvTextExtractor
             'filename' => $filename,
             'input_method' => $inputMethod,
         ];
+    }
+
+    /**
+     * Decode an uploaded .txt as UTF-8 (BOM-stripped; UTF-16 BOM files converted). Returns null when
+     * the bytes are not valid text in a supported encoding (e.g. Windows-1256), instead of guessing.
+     */
+    private function decodeTxtUpload(string $raw): ?string
+    {
+        if (str_starts_with($raw, "\xFF\xFE") || str_starts_with($raw, "\xFE\xFF")) {
+            $converted = @mb_convert_encoding(substr($raw, 2), 'UTF-8', str_starts_with($raw, "\xFF\xFE") ? 'UTF-16LE' : 'UTF-16BE');
+
+            return is_string($converted) && mb_check_encoding($converted, 'UTF-8') ? $converted : null;
+        }
+
+        if (str_starts_with($raw, "\xEF\xBB\xBF")) {
+            $raw = substr($raw, 3);
+        }
+
+        if (mb_check_encoding($raw, 'UTF-8')) {
+            return $raw;
+        }
+
+        // The read is byte-capped, so it may end mid-character: tolerate up to 3 cut trailing bytes.
+        $wasCapped = strlen($raw) >= self::MAX_EXTRACTED_CHARS * 4 - 3;
+        for ($cut = 1; $wasCapped && $cut <= 3 && $cut < strlen($raw); $cut++) {
+            $head = substr($raw, 0, -$cut);
+            if (mb_check_encoding($head, 'UTF-8')) {
+                return $head;
+            }
+        }
+
+        return null;
     }
 
     /**

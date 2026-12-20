@@ -33,6 +33,12 @@ class JobsGoogleSheetSyncService
             throw new \RuntimeException('Google Sheet CSV response was empty.');
         }
 
+        // A private/unpublished sheet answers 200 with an HTML login page: fail loudly.
+        $contentType = strtolower((string) $response->header('Content-Type'));
+        if (str_contains($contentType, 'text/html') || preg_match('/^\s*(?:\xEF\xBB\xBF)?\s*<(?:!doctype\s+html|html[\s>])/i', $body)) {
+            throw new \RuntimeException('Google Sheet returned an HTML page instead of CSV (is the sheet published to the web?).');
+        }
+
         $result = $this->importer->importCsvString($body, JobsImportService::SOURCE_SHEET);
 
         Cache::put('jobs_sheet_last_sync', [

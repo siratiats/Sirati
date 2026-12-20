@@ -73,7 +73,8 @@ class MobileAuthController extends Controller
             'device_name' => ['nullable', 'string', 'max:120'],
         ]);
 
-        $user = User::where('email', $validated['email'])->first();
+        $normalizedEmail = mb_strtolower(trim((string) $validated['email']), 'UTF-8');
+        $user = User::query()->whereRaw('LOWER(email) = ?', [$normalizedEmail])->first();
 
         if (! $user || ! Hash::check($validated['password'], $user->password)) {
             throw ValidationException::withMessages([
@@ -136,7 +137,7 @@ class MobileAuthController extends Controller
             'email' => ['required', 'email'],
         ]);
 
-        $normalizedEmail = strtolower(trim((string) $validated['email']));
+        $normalizedEmail = mb_strtolower(trim((string) $validated['email']), 'UTF-8');
         $cooldownKey = 'password_reset_email_throttle:'.hash('sha256', $normalizedEmail);
 
         // Apply the same resend cooldown atomically regardless of whether the
@@ -147,7 +148,7 @@ class MobileAuthController extends Controller
             ]);
         }
 
-        $user = User::where('email', $normalizedEmail)->first();
+        $user = User::query()->whereRaw('LOWER(email) = ?', [$normalizedEmail])->first();
 
         // Same response whether the email exists — avoid account enumeration.
         if ($user) {
@@ -171,7 +172,8 @@ class MobileAuthController extends Controller
             'password' => ['required', 'string', Password::defaults(), 'confirmed'],
         ]);
 
-        $user = User::where('email', $validated['email'])->first();
+        $normalizedEmail = mb_strtolower(trim((string) $validated['email']), 'UTF-8');
+        $user = User::query()->whereRaw('LOWER(email) = ?', [$normalizedEmail])->first();
 
         if (! $user) {
             throw ValidationException::withMessages([
@@ -254,7 +256,7 @@ class MobileAuthController extends Controller
         // Only touch job title fields when the client sends them — older app
         // builds only patch the name and must not wipe existing targeting data.
         if (array_key_exists('job_title_id', $validated) || array_key_exists('job_title_other', $validated)) {
-            [$jobTitleId, $jobTitleOther] = $this->normalizedJobTitleFields($validated);
+            [$jobTitleId, $jobTitleOther] = $this->normalizedJobTitleFields($validated, $user->job_title_id);
             $user->job_title_id = $jobTitleId;
             $user->job_title_other = $jobTitleOther;
         }
@@ -456,9 +458,11 @@ class MobileAuthController extends Controller
      * @param  array<string, mixed>  $validated
      * @return array{0: int|null, 1: string|null}
      */
-    private function normalizedJobTitleFields(array $validated): array
+    private function normalizedJobTitleFields(array $validated, ?int $existingJobTitleId = null): array
     {
-        $jobTitleId = isset($validated['job_title_id']) ? (int) $validated['job_title_id'] : null;
+        $jobTitleId = array_key_exists('job_title_id', $validated)
+            ? ($validated['job_title_id'] !== null ? (int) $validated['job_title_id'] : null)
+            : $existingJobTitleId;
         $jobTitleOther = isset($validated['job_title_other'])
             ? trim((string) $validated['job_title_other'])
             : null;

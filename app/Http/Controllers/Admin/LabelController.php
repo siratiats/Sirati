@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\AuthorizesAdmin;
+use App\Http\Controllers\Concerns\ReadsStringInput;
 use App\Http\Controllers\Controller;
 use App\Models\AppLanguage;
 use App\Models\AppTranslation;
@@ -27,6 +28,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 class LabelController extends Controller
 {
     use AuthorizesAdmin;
+    use ReadsStringInput;
 
     public const FILTERS = [
         'missing' => 'Missing translation',
@@ -57,18 +59,18 @@ class LabelController extends Controller
         $this->authorizeAdmin($request);
 
         $languages = AppLanguage::query()->ordered()->get();
-        $target = $languages->firstWhere('code', (string) $request->query('lang', ''))
+        $target = $languages->firstWhere('code', $this->queryString($request, 'lang'))
             ?? $languages->firstWhere('is_default', true)
             ?? $languages->first();
 
-        $requestedBase = (string) $request->query('base', '');
+        $requestedBase = $this->queryString($request, 'base');
         $base = $target === null ? null : (
             $requestedBase !== '' && $requestedBase !== $target->code
                 ? ($languages->firstWhere('code', $requestedBase) ?? $this->baseLanguageFor($target, $languages))
                 : $this->baseLanguageFor($target, $languages)
         );
-        $q = trim((string) $request->query('q', ''));
-        $filter = array_key_exists((string) $request->query('filter'), self::FILTERS) ? (string) $request->query('filter') : '';
+        $q = trim($this->queryString($request, 'q'));
+        $filter = array_key_exists($this->queryString($request, 'filter'), self::FILTERS) ? $this->queryString($request, 'filter') : '';
 
         $labels = null;
         $filterCounts = [];
@@ -86,7 +88,7 @@ class LabelController extends Controller
 
             $labels = $this->labelQuery($target->code, $baseCode, $q, $filter, $scope)
                 ->paginate(self::PER_PAGE, ['*'], 'page', $page)
-                ->withQueryString();
+                ->appends($this->stringOnly($request, ['lang', 'base', 'q', 'filter', 'screen', 'shot', 'preview', 'key']));
 
             // Chip counts use the same query as the list, so a chip's number is what clicking it shows.
             foreach (['' => null] + self::FILTERS as $value => $unused) {
@@ -149,7 +151,7 @@ class LabelController extends Controller
         }
         $capturedKeys = $knownOnly($catalog->allKeys());
 
-        $requested = (string) $request->query('screen', '');
+        $requested = $this->queryString($request, 'screen');
         $screenFilter = $screens === [] ? '' : ($requested === self::SCREEN_NONE || isset($screens[$requested]) ? $requested : '');
         $scope = match (true) {
             $screenFilter === self::SCREEN_NONE => ['except' => $capturedKeys],
@@ -157,7 +159,7 @@ class LabelController extends Controller
             default => null,
         };
 
-        $requestedKey = (string) $request->query('key', '');
+        $requestedKey = $this->queryString($request, 'key');
         $selectedKey = $requestedKey !== '' && AppTranslationKey::query()->where('key', $requestedKey)->exists() ? $requestedKey : null;
         $keyScreens = $selectedKey === null ? [] : $catalog->screensForKey($selectedKey);
 
@@ -168,7 +170,7 @@ class LabelController extends Controller
             default => array_key_first($screens),
         };
 
-        $requestedShot = (string) $request->query('shot', '');
+        $requestedShot = $this->queryString($request, 'shot');
         $shot = preg_match(LabelScreenCatalog::LOCALE_PATTERN, $requestedShot) === 1 ? $requestedShot : null;
         $meta = $catalog->meta();
         $previewMode = $request->query('preview') === self::PREVIEW_ORIGINAL ? self::PREVIEW_ORIGINAL : null;

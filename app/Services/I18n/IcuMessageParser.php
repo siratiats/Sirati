@@ -182,7 +182,20 @@ final class IcuMessageParser
 
         $start = $this->pos;
         $this->pos++;
-        while ($this->pos < $this->length && $this->chars[$this->pos] !== "'") {
+        $literal = '';
+        while ($this->pos < $this->length) {
+            if ($this->chars[$this->pos] === "'") {
+                // A doubled quote inside quoted text is one literal apostrophe.
+                if (($this->chars[$this->pos + 1] ?? null) === "'") {
+                    $literal .= "'";
+                    $this->pos += 2;
+
+                    continue;
+                }
+
+                break;
+            }
+            $literal .= $this->chars[$this->pos];
             $this->pos++;
         }
 
@@ -192,7 +205,7 @@ final class IcuMessageParser
 
         $this->pos++;
 
-        return implode('', array_slice($this->chars, $start + 1, $this->pos - $start - 2));
+        return $literal;
     }
 
     /** @return string|null the name when the argument is a simple `{name}`, null for plural/select */

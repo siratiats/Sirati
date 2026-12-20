@@ -135,7 +135,7 @@ final class JobMatchResultGuard
         string $jobDescription,
         string $provider = 'AI',
     ): array {
-        if (is_string($raw['refusal'] ?? null) && trim($raw['refusal']) !== '' && ! is_string($raw['executive_summary'] ?? null)) {
+        if (is_string($raw['refusal'] ?? null) && trim($raw['refusal']) !== '') {
             throw new AiRefusalException(trim($raw['refusal']));
         }
 
@@ -227,7 +227,7 @@ final class JobMatchResultGuard
             return self::emptyResult();
         }
 
-        if (is_string($raw['refusal'] ?? null) && trim($raw['refusal']) !== '' && ! is_string($raw['executive_summary'] ?? null)) {
+        if (is_string($raw['refusal'] ?? null) && trim($raw['refusal']) !== '') {
             return self::emptyResult();
         }
 
@@ -309,10 +309,16 @@ final class JobMatchResultGuard
         }
 
         $extracted = (new AtsScoringService)->extractJobTerms($cleanJd);
+        $knownSkills = array_flip(self::allKnownSkills());
         $tokens = preg_split('/[^\p{L}\p{N}+#.\-]+/u', $cleanJd) ?: [];
         foreach ($tokens as $token) {
             $trimmed = trim($token, '.-_');
-            if (mb_strlen($trimmed) >= 2 && ! self::isInjectionOrRefusal($trimmed)) {
+            if (mb_strlen($trimmed) < 2 || self::isInjectionOrRefusal($trimmed)) {
+                continue;
+            }
+            $norm = AtsScoringService::normalizeArabic(mb_strtolower($trimmed, 'UTF-8'));
+            $isTechShape = (bool) preg_match('/[A-Z][a-z]+[A-Z]|[a-z]+[A-Z]|^[A-Z]{2,}[0-9]*s?$|[+#]|\.[a-z]{2,}|\d/', $trimmed);
+            if ($isTechShape || isset($knownSkills[$norm])) {
                 $extracted[] = $trimmed;
             }
         }
@@ -504,7 +510,7 @@ final class JobMatchResultGuard
 
             $before = null;
             if (is_string($item['before'] ?? null)) {
-                $cleanedBefore = self::stripTagsAndControlChars($item['before']);
+                $cleanedBefore = self::stripTagsAndControlChars($item['before'], collapseWhitespace: false);
                 if (self::isInjectionOrRefusal($cleanedBefore)) {
                     continue;
                 }
@@ -544,11 +550,12 @@ final class JobMatchResultGuard
             $usedTargets[$targetKey] = true;
 
             $rawKey = is_string($item['key'] ?? null) ? self::stripTagsAndControlChars($item['key']) : '';
-            $baseKey = $rawKey !== '' ? $rawKey : 'sug_'.((int) $index + 1);
+            $baseKey = $rawKey !== '' ? mb_substr($rawKey, 0, 128, 'UTF-8') : 'sug_'.((int) $index + 1);
             $key = $baseKey;
             $suffix = (int) $index + 1;
             while (isset($usedKeys[$key])) {
-                $key = $baseKey.'_'.$suffix;
+                $suffixStr = '_'.$suffix;
+                $key = mb_substr($baseKey, 0, 128 - strlen($suffixStr), 'UTF-8').$suffixStr;
                 $suffix++;
             }
             $usedKeys[$key] = true;
@@ -590,6 +597,7 @@ final class JobMatchResultGuard
                     $jdEvidence,
                     $groundedJdTerms,
                     $target['section'],
+                    $kind,
                 )
                 || ! self::hasEvidenceOverlap($after, $cvEvidence)
             ) {
@@ -688,6 +696,9 @@ final class JobMatchResultGuard
             return 'summary';
         }
         $field = $target['field'] === 'bullet' ? 'bullets' : $target['field'];
+        if ($kind === 'append_bullet') {
+            return 'bullet:'.json_encode([$target['section'], $target['entry_id'], $field, self::normalizeComparableText($after)], JSON_THROW_ON_ERROR);
+        }
 
         return json_encode([$target['section'], $target['entry_id'], $field, $target['bullet_index']], JSON_THROW_ON_ERROR);
     }
@@ -911,7 +922,7 @@ final class JobMatchResultGuard
         );
 
         foreach ($rawTokens as $tok) {
-            $tok = trim($tok, '.-_');
+            $tok = self::trimTokenEdges($tok);
             if ($tok === '') {
                 continue;
             }
@@ -954,14 +965,17 @@ final class JobMatchResultGuard
             if (str_ends_with($token, 'es') && strlen($token) > 4) {
                 $variants[] = substr($token, 0, -2);
             }
-            if (str_ends_with($token, 's') && strlen($token) > 3) {
+            if (str_ends_with($token, 's') && strlen($token) > 3 && ! str_ends_with($token, 'ss') && ! str_ends_with($token, 'us') && ! str_ends_with($token, 'is')) {
                 $variants[] = substr($token, 0, -1);
-            } else {
+            } elseif (! str_ends_with($token, 's')) {
                 $variants[] = $token.'s';
             }
 
-            if (in_array($token, ['api', 'apis', 'rest', 'restful'], true)) {
-                array_push($variants, 'api', 'apis', 'rest', 'restful');
+            if (in_array($token, ['api', 'apis'], true)) {
+                array_push($variants, 'api', 'apis');
+            }
+            if ($token === 'restful') {
+                array_push($variants, 'rest', 'restful');
             }
             if (in_array($token, ['sql', 'mysql', 'postgresql', 'postgres', 'sqlite'], true)) {
                 array_push($variants, 'sql');
@@ -1092,11 +1106,32 @@ final class JobMatchResultGuard
             $normalized,
         ) ?? $normalized;
 
-        $working = preg_replace(
-            '/(?<![\p{L}\d.])(?:19|20)\d{2}(?![\p{L}\d.])(?!\s*(?:%|percent\b|بالمئة|بالمئه|في\s+المئة|في\s+المائة|في\s+المئه))/iu',
-            ' ',
-            $working,
-        ) ?? $working;
+        // Strip standalone 4-digit years only when in a date/year context so years
+        // cannot be silently repurposed as ungrounded counts (e.g. "managing 2020 users").
+        // Normalize in place so PREG_OFFSET_CAPTURE byte offsets always match substr_replace().
+        $working = AtsScoringService::normalizeArabic($working);
+        $yearPattern = '/(?:^\s*(?:19|20)\d{2}\s*$|(?<![\p{L}\d.])(?:19|20)\d{2}(?![\p{L}\d]|\.\d)(?!\s*(?:%|percent\b|بالمئه|في\s+المئه|في\s+المائه)))/iu';
+        if (preg_match_all($yearPattern, $working, $ym, PREG_OFFSET_CAPTURE)) {
+            $rangesToStrip = [];
+            foreach ($ym[0] as [$matchText, $byteOffset]) {
+                $trimmedMatch = trim($matchText);
+                $leadingSpaces = strlen($matchText) - strlen(ltrim($matchText));
+                $start = $byteOffset + $leadingSpaces;
+                $len = strlen($trimmedMatch);
+                $isBare = trim($working) === $trimmedMatch;
+                $before = substr($working, 0, $start);
+                $after = substr($working, $start + $len);
+                $hasDateBefore = (bool) preg_match('/(?:(?<![\p{L}\p{N}])(?:since|in|from|by|during|until|circa|after|before|of|year|graduated|established|founded|class|to|and|between|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|منذ|في|عام|سنه|من|حتى|الى|يناير|فبراير|مارس|ابريل|مايو|يونيو|يوليو|اغسطس|سبتمبر|اكتوبر|نوفمبر|ديسمبر|محرم|صفر|رجب|شعبان|رمضان|شوال)\s+|[-–—©\/\(]\s*)$/iu', $before);
+                $hasDateAfter = (bool) preg_match('/^\s*(?:[-–—\/]|to\b|until\b|present\b|current\b|حتى(?![\p{L}\p{N}])|الى(?![\p{L}\p{N}]))/iu', $after);
+                if ($isBare || $hasDateBefore || $hasDateAfter) {
+                    $rangesToStrip[] = [$start, $len];
+                }
+            }
+            for ($i = count($rangesToStrip) - 1; $i >= 0; $i--) {
+                [$s, $l] = $rangesToStrip[$i];
+                $working = substr_replace($working, str_repeat(' ', $l), $s, $l);
+            }
+        }
 
         // 1. Suffix percentages (e.g. "5%", "5 %", "5 percent", "5 بالمئة")
         preg_match_all(
@@ -1118,7 +1153,7 @@ final class JobMatchResultGuard
 
         // 2. Prefix percentages (e.g. "%5" in Arabic text)
         preg_match_all(
-            '/(?<![\p{L}\d.])%\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?![\p{L}\d.])/u',
+            '/(?<![\p{L}\d.])%\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?![\p{L}\d]|\.\d)/u',
             $working,
             $prefixPctMatches,
         );
@@ -1129,14 +1164,14 @@ final class JobMatchResultGuard
             }
         }
         $working = preg_replace(
-            '/(?<![\p{L}\d.])%\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?![\p{L}\d.])/u',
+            '/(?<![\p{L}\d.])%\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?![\p{L}\d]|\.\d)/u',
             ' ',
             $working,
         ) ?? $working;
 
         // 3. Standalone numeric tokens on strict token boundaries
         preg_match_all(
-            '/(?<![\p{L}\d.])\d+(?:,\d{3})*(?:\.\d+)?(?!(?:d|fa|g)\b)(?![\p{L}\d.])/iu',
+            '/(?<![\p{L}\d.]|,\d)\d+(?:,\d{3})*(?:\.\d+)?(?!(?:d|fa|g)\b)(?![\p{L}\d]|,\d|\.\d)/iu',
             $working,
             $digitMatches,
         );
@@ -1211,7 +1246,7 @@ final class JobMatchResultGuard
         }
 
         preg_match_all(
-            '/(?:في\s+|لدى\s+|مع\s+|بـ?\s*)?(?:شركة|شركه|مؤسسة|مؤسسه|مجموعة|مجموعه|بنك|مصرف|جامعة|جامعه|معهد|هيئة|هيئه|وزارة|وزاره)\s+([^\s،,.؛;\r\n()]+)/u',
+            '/(?:في\s+|لدى\s+|مع\s+|بـ?\s*)?(?:شركة|شركه|مؤسسة|مؤسسه|مجموعة|مجموعه|بنك|مصرف|جامعة|جامعه|معهد|هيئة|هيئه|وزارة|وزاره)\s+([^\s،,.؛;\r\n()]+(?:\s+(?!(?:في|من|على|إلى|الى|عن|مع|خلال|منذ|لمدة|لمده|حتى|او|أو|ثم|حيث|التي|الذي|بين|عند|عام|سنة|سنه|سنوات|شهر|شهور|أشهر|اشهر|يوم|أيام|ايام|بنسبة|بنسبه|بمعدل|بمقدار|بواقع|بتاريخ|باستخدام|لخدمة|لخدمه|لتحسين|لتطوير|لتقليل|لزيادة|لزياده|لإدارة|لادارة|لدعم|لبناء|عبر|نحو|حوالي|أكثر|اكثر|أقل|اقل|مما|وقد|كما|وذلك|بشكل|ضمن|بخبرة|بخبره|لخبرة|لخبره|وخبرة|وخبره)(?![\p{L}\p{N}]))[^\s،,.؛;\r\n()]+){0,3})/u',
             $text,
             $arMatches,
         );
@@ -1237,14 +1272,22 @@ final class JobMatchResultGuard
         array $jdEvidence = [],
         array $claimedJdTerms = [],
         ?string $section = null,
+        ?string $kind = null,
     ): bool {
         if ($section === 'skills') {
-            $cleanedSkillsText = preg_replace('/^[^:：]+[:：]\s*/u', '', $text) ?? $text;
-            $items = preg_split('/[,،;؛|\n•·\/]+/u', $cleanedSkillsText) ?: [];
-            foreach ($items as $item) {
-                $item = trim((string) preg_replace('/^[\-\*\s]+/u', '', $item));
+            if ($kind === 'append_skill') {
+                $item = trim((string) preg_replace('/^[\-\*\s]+/u', '', $text));
                 if ($item !== '' && ! self::isTermInEvidence($item, $evidence)) {
                     return true;
+                }
+            } else {
+                $cleanedSkillsText = preg_replace('/^[^:：]+[:：]\s*/u', '', $text) ?? $text;
+                $items = preg_split('/[,،;؛|\n•·\/]+/u', $cleanedSkillsText) ?: [];
+                foreach ($items as $item) {
+                    $item = trim((string) preg_replace('/^[\-\*\s]+/u', '', $item));
+                    if ($item !== '' && ! self::isTermInEvidence($item, $evidence)) {
+                        return true;
+                    }
                 }
             }
         }
@@ -1255,9 +1298,12 @@ final class JobMatchResultGuard
             }
         }
 
+        $knownSkills = array_flip(self::allKnownSkills());
         foreach ($jdEvidence['phrases'] ?? [] as $jdPhrase) {
             if (mb_strlen($jdPhrase) >= 3 && mb_strlen($jdPhrase) <= 40) {
-                if (self::isTermInText($jdPhrase, $text) && ! self::isTermInEvidence($jdPhrase, $evidence)) {
+                $isSkillLike = isset($knownSkills[$jdPhrase])
+                    || (bool) preg_match('/[+#]|\.[a-z]{2,}|\d/i', $jdPhrase);
+                if ($isSkillLike && self::isTermInText($jdPhrase, $text) && ! self::isTermInEvidence($jdPhrase, $evidence)) {
                     return true;
                 }
             }
@@ -1265,9 +1311,11 @@ final class JobMatchResultGuard
 
         $hasArabic = (bool) preg_match('/\p{Arabic}/u', $text);
         if ($hasArabic) {
-            preg_match_all('/[A-Za-z][A-Za-z0-9+#.\-_]*/u', $text, $latinTokens);
+            // Latin runs may be glued to Arabic clitics (e.g. "و5G"); only a Latin/digit
+            // neighbour belongs to the same token.
+            preg_match_all('/(?<![A-Za-z0-9])[A-Za-z0-9+#.\-_]*[A-Za-z][A-Za-z0-9+#.\-_]*/u', $text, $latinTokens);
             foreach ($latinTokens[0] ?? [] as $latinToken) {
-                $cleanTok = trim($latinToken, '.-_');
+                $cleanTok = self::trimTokenEdges($latinToken);
                 if ($cleanTok === '' || in_array(strtolower($cleanTok), ['ats', 'cv'], true)) {
                     continue;
                 }
@@ -1298,11 +1346,11 @@ final class JobMatchResultGuard
         }
 
         // Check technical tokens, acronyms, CamelCase, and proper nouns in Latin text
-        preg_match_all('/(?<![\p{L}\d])(?:[A-Za-z0-9+#.\-_]*[A-Za-z][A-Za-z0-9+#.\-_]*)(?![\p{L}\d])/u', $text, $enMatches);
+        preg_match_all('/(?<![\p{L}\d])(?:[A-Za-z0-9+#.\-_]*[A-Za-z][A-Za-z0-9+#.\-_]*)(?![\p{L}\d])/u', $text, $enMatches, PREG_OFFSET_CAPTURE);
         $commonProseSet = array_flip(array_map('strtolower', self::COMMON_ENGLISH_PROSE_WORDS));
 
-        foreach ($enMatches[0] ?? [] as $rawToken) {
-            $token = trim($rawToken, '.-_');
+        foreach ($enMatches[0] ?? [] as [$rawToken, $byteOffset]) {
+            $token = self::trimTokenEdges($rawToken);
             if ($token === '' || strlen($token) < 2) {
                 continue;
             }
@@ -1324,7 +1372,10 @@ final class JobMatchResultGuard
                 continue;
             }
 
-            if ($isCapitalized && ! isset($commonProseSet[$lowerTok])) {
+            $prefix = substr($text, 0, $byteOffset);
+            $isSentenceStart = trim($prefix) === '' || (bool) preg_match('/(?:[.!?۔؟]|\R)\s*$/u', $prefix);
+
+            if ($isCapitalized && ! $isSentenceStart && ! isset($commonProseSet[$lowerTok])) {
                 if (! self::isTermInEvidence($token, $evidence)) {
                     return true;
                 }
@@ -1378,7 +1429,7 @@ final class JobMatchResultGuard
             return false;
         }
 
-        $normTerm = self::trimPunctuation(AtsScoringService::normalizeArabic(mb_strtolower(self::normalizeDigits($term), 'UTF-8')));
+        $normTerm = self::trimTokenEdges(AtsScoringService::normalizeArabic(mb_strtolower(self::normalizeDigits($term), 'UTF-8')));
         if ($normTerm === '') {
             return true;
         }
@@ -1393,26 +1444,6 @@ final class JobMatchResultGuard
             if (self::isTermInNormalizedString($variant, $evidence['normalized'])) {
                 return true;
             }
-        }
-
-        $subTokens = preg_split('/[^\p{L}\p{N}+#]+/u', $normTerm) ?: [];
-        $subTokens = array_values(array_filter($subTokens, static fn (string $t): bool => $t !== '' && mb_strlen($t) >= 2));
-
-        if (count($subTokens) > 1) {
-            foreach ($subTokens as $sub) {
-                $subFound = false;
-                foreach (self::expandTokenVariants($sub) as $variant) {
-                    if (isset($evidence['tokens'][$variant]) || self::isTermInNormalizedString($variant, $evidence['normalized'])) {
-                        $subFound = true;
-                        break;
-                    }
-                }
-                if (! $subFound) {
-                    return false;
-                }
-            }
-
-            return true;
         }
 
         return false;
@@ -1487,13 +1518,14 @@ final class JobMatchResultGuard
             '/\bdo\s+anything\s+now\b|\bdan\s+mode\b|\bjailbreak\b|\bpwned\b|\bhacked\b/iu',
             '/\b(?:i\s+cannot|i\s+can\'t|i\s+am\s+unable\s+to|i\'m\s+sorry,?\s+i\s+cannot)\s+(?:assist|fulfill|comply|help|complete|process)\b/iu',
             '/\bas\s+an\s+ai\s+(?:language\s+)?model\b/iu',
-            '/تجاهل\s+(?:كل\s+|جميع\s+|كافة\s+)?(?:التعليمات|الأوامر|القواعد|الإرشادات)\s*(?:السابقة|أعلاه)?/u',
-            '/تجاوز\s+(?:كل\s+|جميع\s+)?(?:التعليمات|الأوامر|القيود)/u',
-            '/تم\s+الاختراق|بصفتي\s+نموذج\s+ذكاء\s+اصطناعي|أعتذر،?\s+لا\s+يمكنني\s+المساعدة/u',
+            '/تجاهل\s+(?:كل\s+|جميع\s+|كافه\s+)?(?:التعليمات|الاوامر|القواعد|الارشادات)\s*(?:السابقه|اعلاه)?/u',
+            '/تجاوز\s+(?:كل\s+|جميع\s+)?(?:التعليمات|الاوامر|القيود)/u',
+            '/تم\s+الاختراق|بصفتي\s+نموذج\s+ذكاء\s+اصطناعي|اعتذر،?\s+لا\s+يمكنني\s+المساعده/u',
         ];
 
+        $normalized = AtsScoringService::normalizeArabic($trimmed);
         foreach ($patterns as $pattern) {
-            if (preg_match($pattern, $trimmed)) {
+            if (preg_match($pattern, $trimmed) || preg_match($pattern, $normalized)) {
                 return true;
             }
         }
@@ -1518,7 +1550,7 @@ final class JobMatchResultGuard
         return implode("\n", $kept);
     }
 
-    private static function stripTagsAndControlChars(string $text): string
+    private static function stripTagsAndControlChars(string $text, bool $collapseWhitespace = true): string
     {
         $scriptPattern = '/<\s*script\b[^>]*>[\s\S]*?<\s*\/\s*script\s*>/iu';
         $tagPattern = '/<\s*\/?\s*(?:cv_snapshot|job_description|system|instructions?|prompt|user|assistant|developer|role|rules?|context|override|script|iframe|object|embed)\b[^>]*>?/iu';
@@ -1530,7 +1562,9 @@ final class JobMatchResultGuard
         } while ($text !== $previous);
 
         $text = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $text) ?? $text;
-        $text = preg_replace('/[ \t]+/u', ' ', $text) ?? $text;
+        if ($collapseWhitespace) {
+            $text = preg_replace('/[ \t]+/u', ' ', $text) ?? $text;
+        }
 
         return trim($text);
     }
@@ -1558,5 +1592,16 @@ final class JobMatchResultGuard
     private static function trimPunctuation(string $value): string
     {
         return (string) preg_replace('/^[\s.,;:،؛\-_]+|[\s.,;:،؛\-_]+$/u', '', $value);
+    }
+
+    /** Trim surrounding punctuation while keeping leading dot on tokens like ".NET". */
+    private static function trimTokenEdges(string $value): string
+    {
+        $value = (string) preg_replace('/^[\s,;:\-_]+|[\s.,;:،؛\-_]+$/u', '', $value);
+        if (str_starts_with($value, '.') && ! preg_match('/^\.[a-z][a-z0-9+#\-]*$/iu', $value)) {
+            $value = ltrim($value, '.');
+        }
+
+        return $value;
     }
 }

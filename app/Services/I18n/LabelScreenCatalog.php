@@ -86,7 +86,7 @@ class LabelScreenCatalog
     /** @return list<string> */
     public function screenIds(): array
     {
-        return array_keys($this->screens());
+        return array_map('strval', array_keys($this->screens()));
     }
 
     /** @return list<string> */
@@ -109,7 +109,7 @@ class LabelScreenCatalog
             }
         }
 
-        return array_keys($keys);
+        return array_map('strval', array_keys($keys));
     }
 
     /** @return list<string> Every key that appears on any captured screen. */
@@ -122,7 +122,7 @@ class LabelScreenCatalog
             }
         }
 
-        return array_keys($keys);
+        return array_map('strval', array_keys($keys));
     }
 
     /** @return list<string> Ids of the screens showing the key, in screen order. */

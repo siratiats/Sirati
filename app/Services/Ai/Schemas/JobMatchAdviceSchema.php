@@ -43,7 +43,8 @@ final class JobMatchAdviceSchema
             'json_schema' => [
                 'name' => self::NAME,
                 'strict' => true,
-                'schema' => self::schema(),
+                // OpenAI strict mode rejects maxItems/maxLength too; limits stay in descriptions + JobMatchResultGuard.
+                'schema' => self::anthropicSchema(),
             ],
         ];
     }

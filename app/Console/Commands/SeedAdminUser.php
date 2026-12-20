@@ -78,7 +78,11 @@ class SeedAdminUser extends Command
         $updatedLine = 'ADMIN_EMAILS='.implode(',', $emails);
 
         if (preg_match('/^ADMIN_EMAILS=.*$/m', $contents) === 1) {
-            $contents = preg_replace('/^ADMIN_EMAILS=.*$/m', $updatedLine, $contents) ?? $contents;
+            $contents = preg_replace_callback(
+                '/^ADMIN_EMAILS=.*$/m',
+                static fn (): string => $updatedLine,
+                $contents,
+            ) ?? $contents;
         } else {
             $contents = rtrim($contents).$lineEnding.$updatedLine.$lineEnding;
         }

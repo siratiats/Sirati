@@ -21,6 +21,8 @@ final class LogicalTextMpdf extends Mpdf
 {
     private LogicalTextWriter $logicalWriter;
 
+    private LogicalTextOtl $logicalOtl;
+
     public function __construct(array $config = [])
     {
         $services = self::requiredServiceProperties(new ReflectionClass(Mpdf::class));
@@ -31,7 +33,8 @@ final class LogicalTextMpdf extends Mpdf
         $writerProperty->setValue($this, $this->logicalWriter);
 
         $fontCache = $services['fontCache']->getValue($this);
-        $services['otl']->setValue($this, new LogicalTextOtl($this, $fontCache));
+        $this->logicalOtl = new LogicalTextOtl($this, $fontCache);
+        $services['otl']->setValue($this, $this->logicalOtl);
     }
 
     /** @return array<string, ReflectionProperty> */
@@ -60,7 +63,7 @@ final class LogicalTextMpdf extends Mpdf
     public function Cell($w, $h = 0, $txt = '', $border = 0, $ln = 0, $align = '', $fill = 0, $link = '', $currentx = 0, $lcpaddingL = 0, $lcpaddingR = 0, $valign = 'M', $spanfill = 0, $exactWidth = false, $OTLdata = false, $textvar = 0, $lineBox = false)
     {
         $previous = $this->logicalWriter->actualText;
-        $this->logicalWriter->actualText = $OTLdata['logicalText'] ?? ArabicPdfText::unshape($txt);
+        $this->logicalWriter->actualText = $OTLdata['logicalText'] ?? ArabicPdfText::unshape($this->logicalOtl->unmapPuaDigits($txt));
 
         try {
             return parent::Cell($w, $h, $txt, $border, $ln, $align, $fill, $link, $currentx, $lcpaddingL, $lcpaddingR, $valign, $spanfill, $exactWidth, $OTLdata, $textvar, $lineBox);
@@ -73,12 +76,87 @@ final class LogicalTextMpdf extends Mpdf
 /** @internal mPDF's line content is still logical here, before bidiReorder. */
 final class LogicalTextOtl extends Otl
 {
+    /** @var array<string, array<string, string>> */
+    private array $puaDigitMaps = [];
+
+    /** @var array<string, string> */
+    private array $mergedPuaDigits = [];
+
+    private bool $probingPuaDigits = false;
+
+    public function applyOTL($str, $useOTL)
+    {
+        $result = parent::applyOTL($str, $useOTL);
+
+        if (
+            ! $this->probingPuaDigits
+            && $useOTL
+            && trim((string) $str) !== ''
+            && is_string($this->fontkey)
+            && $this->fontkey !== ''
+        ) {
+            $cacheKey = $this->fontkey.'|'.(int) $useOTL;
+            if (! array_key_exists($cacheKey, $this->puaDigitMaps)) {
+                $map = $this->probePuaDigits($useOTL);
+                $this->puaDigitMaps[$cacheKey] = $map;
+                foreach ($map as $pua => $ascii) {
+                    $this->mergedPuaDigits[$pua] ??= $ascii;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return array<string, string> */
+    private function probePuaDigits($useOTL): array
+    {
+        $savedOtlData = $this->OTLdata;
+        $this->probingPuaDigits = true;
+
+        try {
+            // Prepend an Arabic letter so fonts with script-scoped OpenType digit
+            // substitutions (e.g. IBM Plex Sans Arabic) activate their Arabic lookups.
+            $probed = (string) parent::applyOTL("\u{0627}0123456789", $useOTL);
+        } finally {
+            $this->probingPuaDigits = false;
+            $this->OTLdata = $savedOtlData;
+        }
+
+        $chars = preg_split('//u', $probed, -1, PREG_SPLIT_NO_EMPTY);
+        if (! is_array($chars) || count($chars) !== 11) {
+            return [];
+        }
+
+        $map = [];
+        for ($digit = 0; $digit <= 9; $digit++) {
+            $char = $chars[$digit + 1];
+            $ord = mb_ord($char, 'UTF-8');
+            if ($ord >= 0xE000 && $ord <= 0xF8FF) {
+                $map[$char] = (string) $digit;
+            }
+        }
+
+        return $map;
+    }
+
+    public function unmapPuaDigits(string $text): string
+    {
+        if ($this->mergedPuaDigits === [] || $text === '') {
+            return $text;
+        }
+
+        return strtr($text, $this->mergedPuaDigits);
+    }
+
     public function bidiReorder(&$chunkorder, &$content, &$cOTLdata, $blockdir)
     {
         $logical = implode('', array_filter($content, fn ($part) => ! str_starts_with($part, Mpdf::OBJECT_IDENTIFIER)));
-        // Decode the font's presentation glyphs while their order is known.
-        // bidiPrepare has consumed embeddings; omit its remaining display marks
-        // from ActualText. This is renderer metadata, never a stored-field edit.
+        // Decode the font's presentation glyphs (including PUA digit substitutions)
+        // while their order is known. bidiPrepare has consumed embeddings; omit its
+        // remaining display marks from ActualText. This is renderer metadata, never
+        // a stored-field edit.
+        $logical = $this->unmapPuaDigits($logical);
         $logical = str_replace(["\u{200E}", "\u{200F}", "\u{061C}"], '', ArabicPdfText::unshape($logical));
 
         parent::bidiReorder($chunkorder, $content, $cOTLdata, $blockdir);

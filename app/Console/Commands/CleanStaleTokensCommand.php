@@ -13,7 +13,26 @@ class CleanStaleTokensCommand extends Command
 
     public function handle(): int
     {
-        $days = (int) $this->option('days');
+        $rawDays = $this->option('days');
+        if (is_bool($rawDays) || (! is_int($rawDays) && ! is_string($rawDays))) {
+            $this->error('Invalid --days value. Must be a positive integer.');
+
+            return self::FAILURE;
+        }
+
+        $daysString = (string) $rawDays;
+        if (preg_match('/\A[1-9]\d*\z/', $daysString) !== 1) {
+            $this->error("Invalid --days value [{$daysString}]. Must be a positive integer.");
+
+            return self::FAILURE;
+        }
+
+        $days = filter_var($daysString, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($days === false) {
+            $this->error("Invalid --days value [{$daysString}]. Must be a positive integer.");
+
+            return self::FAILURE;
+        }
 
         $count = UserFcmToken::where('is_active', true)
             ->where('last_seen_at', '<', now()->subDays($days))

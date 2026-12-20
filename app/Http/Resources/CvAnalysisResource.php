@@ -68,6 +68,7 @@ class CvAnalysisResource extends JsonResource
             'access' => $this->accessBlock($unlocked, [
                 'strengths' => count($strengths) - count($visibleStrengths),
                 'weaknesses' => count($weaknesses) - count($visibleWeaknesses),
+                'keywords_found' => count($keywordsFound) - count($visibleKeywordsFound),
                 'keywords_missing' => count($keywordsMissing) - count($visibleKeywordsMissing),
                 'quick_wins' => count($quickWins) - count($visibleQuickWins),
                 'ai_feedback' => (! $showFeedback

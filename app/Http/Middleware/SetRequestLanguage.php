@@ -25,11 +25,15 @@ class SetRequestLanguage
     public function handle(Request $request, Closure $next): Response
     {
         $chosen = null;
+        $header = $request->header(self::HEADER);
+        $header = is_string($header) ? $header : null;
+        $lang = $request->query('lang');
+        $lang = is_string($lang) ? $lang : null;
         $candidates = [
-            ServerText::normalizeTag($request->header(self::HEADER)),
-            ServerText::normalize($request->header(self::HEADER)),
-            ServerText::normalizeTag($request->query('lang')),
-            ServerText::normalize($request->query('lang')),
+            ServerText::normalizeTag($header),
+            ServerText::normalize($header),
+            ServerText::normalizeTag($lang),
+            ServerText::normalize($lang),
         ];
         foreach ($candidates as $code) {
             if ($code !== null && $this->text->chain($code)[0] === $code) {

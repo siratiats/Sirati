@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Services\Admin\AdminAllowList;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\URL;
@@ -20,9 +21,15 @@ class SignedRecordAccess
             return;
         }
 
+        $user = $request->user();
         $ownerId = $record->{$ownerColumn} ?? null;
-        $userId = $request->user()?->id;
+        $userId = $user?->id;
         if ($userId !== null && $ownerId !== null && (int) $userId === (int) $ownerId) {
+            return;
+        }
+
+        // Verified admins explicitly listed in ADMIN_EMAILS may inspect user records from the admin panel.
+        if ($user !== null && $user->email_verified_at !== null && app(AdminAllowList::class)->allowsExplicitly($user->email)) {
             return;
         }
 

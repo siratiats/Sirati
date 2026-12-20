@@ -32,7 +32,9 @@ class ResumeClassifier
         '/\b(?:transaction\s*(?:id|number|#|reference)|رقم\s*(?:ال)?عملية|رقم\s*(?:ال)?مرجع|الرقم\s*(?:ال)?مرجعي|مرجع\s*(?:ال)?عملية)/iu' => 4,
         '/\b(?:transfer\s*(?:date|amount|type)|تاريخ\s*(?:ال)?تحويل|مبلغ\s*(?:ال)?تحويل|قيمة\s*(?:ال)?حوالة)/iu' => 4,
         '/\b(?:beneficiary|المستفيد|اسم\s*المستفيد)/iu' => 3,
-        '/\b(?:swift|bic)\s*(?:code)?/iu' => 3,
+        // SWIFT/BIC only as a banking identifier ("SWIFT code", "SWIFT/BIC"): the bare word is a
+        // programming language ("Swift") and "BIC" a common token in CVs.
+        '/\b(?:swift\s*(?:\/\s*bic|bic|code|number)|bic\s*(?:\/\s*swift|code|number))\b/iu' => 3,
         '/\b(?:routing\s*number|رقم\s*(?:ال)?توجيه)/iu' => 3,
         '/\b(?:wire\s*transfer|حوالة\s*دولية)/iu' => 3,
         '/\b(?:debit|credit|مدين|دائن)\b/iu' => 2,
@@ -125,9 +127,10 @@ class ResumeClassifier
             return ResumeClassification::Uncertain;
         }
 
-        $resumeScore = $this->computeSignalScore($text, self::RESUME_PATTERNS);
-        $nonResumeScore = $this->computeSignalScore($text, self::NON_RESUME_PATTERNS);
-        $hasCoreSection = $this->hasAnyMatch($text, self::CORE_RESUME_SECTIONS);
+        $normalized = AtsScoringService::normalizeArabic($text);
+        $resumeScore = $this->computeSignalScore($text, $normalized, self::RESUME_PATTERNS);
+        $nonResumeScore = $this->computeSignalScore($text, $normalized, self::NON_RESUME_PATTERNS);
+        $hasCoreSection = $this->hasAnyMatch($text, $normalized, self::CORE_RESUME_SECTIONS);
 
         // 1. Definite Non-Resume (fast rule match)
         // High non-resume signals:
@@ -166,7 +169,14 @@ class ResumeClassifier
             return ResumeClassification::NotResume;
         }
 
-        if ($nonResumeScore >= 3) {
+        // A single incidental non-resume signal (a bank employer, "National ID"/"Iqama" in personal
+        // details, a licence, a course certificate, "purchase order" in a procurement role) must not
+        // veto a document with clear CV structure: require the CV evidence to clearly dominate.
+        $isHighSignalResume = $hasCoreSection
+            && $resumeScore >= 8
+            && $resumeScore >= 2 * $nonResumeScore;
+
+        if ($nonResumeScore >= 3 && ! $isHighSignalResume) {
             return ResumeClassification::NotResume;
         }
 
@@ -180,11 +190,11 @@ class ResumeClassifier
     /**
      * @param  array<string, int>  $patterns
      */
-    private function computeSignalScore(string $text, array $patterns): int
+    private function computeSignalScore(string $text, string $normalized, array $patterns): int
     {
         $score = 0;
         foreach ($patterns as $pattern => $weight) {
-            if (preg_match($pattern, $text)) {
+            if (preg_match($pattern, $text) || preg_match($pattern, $normalized)) {
                 $score += $weight;
             }
         }
@@ -195,10 +205,10 @@ class ResumeClassifier
     /**
      * @param  list<string>  $patterns
      */
-    private function hasAnyMatch(string $text, array $patterns): bool
+    private function hasAnyMatch(string $text, string $normalized, array $patterns): bool
     {
         foreach ($patterns as $pattern) {
-            if (preg_match($pattern, $text)) {
+            if (preg_match($pattern, $text) || preg_match($pattern, $normalized)) {
                 return true;
             }
         }

@@ -352,7 +352,11 @@ class ClaudeCvService implements CvAiProvider
                 'provider' => 'anthropic',
                 'model' => $model,
                 'operation' => $operation,
-                'input_tokens' => (int) data_get($response, 'usage.input_tokens', 0),
+                // Anthropic's usage.input_tokens excludes cached tokens; store the total prompt
+                // so input_tokens includes cached_tokens like every other provider.
+                'input_tokens' => (int) data_get($response, 'usage.input_tokens', 0)
+                    + (int) data_get($response, 'usage.cache_creation_input_tokens', 0)
+                    + (int) data_get($response, 'usage.cache_read_input_tokens', 0),
                 'output_tokens' => (int) data_get($response, 'usage.output_tokens', 0),
                 'cached_tokens' => (int) data_get($response, 'usage.cache_read_input_tokens', 0),
                 'duration_ms' => $durationMs,

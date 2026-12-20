@@ -237,6 +237,18 @@ class HealthMonitor
         $openaiTimeout = (int) config('services.openai.timeout', 30);
         $anthropicTimeout = (int) config('services.anthropic.timeout', 30);
 
+        foreach ([
+            'DEEPINFRA_GENERATE_TIMEOUT' => $generateTimeout,
+            'DEEPINFRA_TIMEOUT' => $deepinfraTimeout,
+            'OPENAI_TIMEOUT' => $openaiTimeout,
+            'ANTHROPIC_TIMEOUT' => $anthropicTimeout,
+        ] as $knob => $seconds) {
+            // 0 (or a non-numeric env cast to 0) means "no timeout" to Guzzle: an infinite hang.
+            if ($seconds <= 0) {
+                throw new RuntimeException("{$knob} ({$seconds}s) must be a positive number of seconds.");
+            }
+        }
+
         if ($generateTimeout > AiTimeouts::FALLBACK_BUDGET_SECONDS) {
             throw new RuntimeException(
                 "DEEPINFRA_GENERATE_TIMEOUT ({$generateTimeout}s) must be <= fallback budget (".AiTimeouts::FALLBACK_BUDGET_SECONDS.'s).'

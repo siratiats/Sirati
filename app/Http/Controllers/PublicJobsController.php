@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ReadsStringInput;
 use App\Models\JobNews;
 use App\Services\AtsScoringService;
 use App\Services\Jobs\ApplyLinkExtractor;
@@ -17,6 +18,7 @@ use Throwable;
 
 class PublicJobsController extends Controller
 {
+    use ReadsStringInput;
     public const MIN_HUB_INDEX_COUNT = 5;
     public const MAX_SITEMAP_JOBS = 1000;
 
@@ -49,9 +51,9 @@ class PublicJobsController extends Controller
     public function index(Request $request): Response
     {
         $english = $this->isEnglishRequest($request);
-        $city = trim((string) $request->query('city', ''));
-        $category = trim((string) $request->query('category', ''));
-        $search = trim((string) $request->query('q', ''));
+        $city = trim($this->queryString($request, 'city'));
+        $category = trim($this->queryString($request, 'category'));
+        $search = trim($this->queryString($request, 'q'));
 
         $query = JobNews::query()->active();
         if ($city !== '' && SaudiCities::label($city) !== null) {
@@ -540,14 +542,25 @@ class PublicJobsController extends Controller
             return $url;
         }
 
-        $query = [];
+        $keptPairs = [];
         if (isset($parts['query']) && $parts['query'] !== '') {
-            parse_str($parts['query'], $query);
+            $utmKeys = ['utm_source', 'utm_medium', 'utm_campaign'];
+            foreach (explode('&', $parts['query']) as $pair) {
+                if ($pair === '') {
+                    continue;
+                }
+                $eqPos = strpos($pair, '=');
+                $rawKey = $eqPos === false ? $pair : substr($pair, 0, $eqPos);
+                if (in_array(urldecode($rawKey), $utmKeys, true)) {
+                    continue;
+                }
+                $keptPairs[] = $pair;
+            }
         }
 
-        $query['utm_source'] = 'siratie';
-        $query['utm_medium'] = 'job_share';
-        $query['utm_campaign'] = "job_{$jobId}";
+        $keptPairs[] = 'utm_source=siratie';
+        $keptPairs[] = 'utm_medium=job_share';
+        $keptPairs[] = 'utm_campaign=job_'.$jobId;
 
         $auth = '';
         if (isset($parts['user'])) {
@@ -560,7 +573,7 @@ class PublicJobsController extends Controller
 
         $port = isset($parts['port']) ? ':'.$parts['port'] : '';
         $path = $parts['path'] ?? '';
-        $queryString = '?'.http_build_query($query);
+        $queryString = '?'.implode('&', $keptPairs);
         $fragment = isset($parts['fragment']) && $parts['fragment'] !== '' ? '#'.$parts['fragment'] : '';
 
         return $parts['scheme'].'://'.$auth.$parts['host'].$port.$path.$queryString.$fragment;

@@ -115,16 +115,16 @@ class User extends Authenticatable implements MustVerifyEmail
 
                 return;
             }
-            if ($this->activeAdminUntil()?->greaterThanOrEqualTo($expires)) {
-                $this->applyAdminAccess();
-                $this->save();
-
-                return;
-            }
             if (! $allowShorten
                 && $this->subscription_provider === self::STORE_PROVIDER
                 && $this->premium_until !== null
                 && $this->premium_until->greaterThan($expires)) {
+                $this->save();
+
+                return;
+            }
+            if ($this->activeAdminUntil()?->greaterThanOrEqualTo($expires)) {
+                $this->applyAdminAccess();
                 $this->save();
 
                 return;

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Services\Admin\AdminAllowList;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,9 +27,13 @@ class AdminAuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $credentials['email'] = strtolower(trim($credentials['email']));
+        $normalizedEmail = mb_strtolower(trim($credentials['email']), 'UTF-8');
+        $user = User::query()->whereRaw('LOWER(email) = ?', [$normalizedEmail])->first();
 
-        if (! Auth::attempt($credentials, $request->boolean('remember'))) {
+        if (! Auth::attempt([
+            'email' => $user?->email ?? $normalizedEmail,
+            'password' => $credentials['password'],
+        ], $request->boolean('remember'))) {
             throw ValidationException::withMessages([
                 'email' => 'Invalid email or password.',
             ]);

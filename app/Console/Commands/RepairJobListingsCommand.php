@@ -58,7 +58,7 @@ class RepairJobListingsCommand extends Command
                 // work stays bounded by the 21-day lifetime, not the table size.
                 $visible = $job->is_published && ($job->valid_until === null || ! $job->valid_until->isPast() || $job->valid_until->isToday());
 
-                if ($visible && str_starts_with((string) $job->external_source, 'telegram_')) {
+                if ($visible && str_starts_with((string) $job->external_source, 'telegram_') && $job->ai_enriched_at === null) {
                     $this->reclassifyTelegramPost($job, $classifier, $matcher);
                 } elseif ($visible && $aggregated && $job->location === self::UNCHECKED_REMOTE_LOCATION) {
                     $job->is_published = false;

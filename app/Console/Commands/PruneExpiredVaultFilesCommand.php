@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\MobileNotification;
 use App\Models\User;
 use App\Services\Vault\VaultStorageService;
+use App\Support\FailClosed;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -27,8 +28,16 @@ class PruneExpiredVaultFilesCommand extends Command
     public function handle(VaultStorageService $storage): int
     {
         $now = Carbon::now('UTC');
-        $graceDays = max(0, (int) config('monetization.vault.billing_grace_days', 3));
-        $retentionDays = max(1, (int) config('monetization.vault.retention_days', 365));
+        $graceDays = config('monetization.vault.billing_grace_days');
+        if (! is_int($graceDays) || $graceDays < 0) {
+            FailClosed::unavailableForConsole('Document Vault prune', 'VAULT_BILLING_GRACE_DAYS');
+        }
+
+        $retentionDays = config('monetization.vault.retention_days');
+        if (! is_int($retentionDays) || $retentionDays <= 0) {
+            FailClosed::unavailableForConsole('Document Vault prune', 'VAULT_RETENTION_DAYS');
+        }
+
         $graceCutoff = $now->copy()->subDays($graceDays);
 
         $frozenCount = 0;
@@ -54,9 +63,14 @@ class PruneExpiredVaultFilesCommand extends Command
                     $since = $user->premium_until !== null && $user->premium_until->isPast()
                         ? $user->premium_until->copy()->utc()
                         : $now->copy();
+                    $deleteAfter = $since->copy()->addDays($retentionDays);
+                    $minDeleteAfter = $now->copy()->addDays(30);
+                    if ($deleteAfter->lt($minDeleteAfter)) {
+                        $deleteAfter = $minDeleteAfter;
+                    }
                     $user->forceFill([
                         'vault_frozen_since' => $since,
-                        'vault_delete_after' => $since->copy()->addDays($retentionDays),
+                        'vault_delete_after' => $deleteAfter,
                     ])->saveQuietly();
                     $frozenCount++;
                 }
@@ -85,9 +99,12 @@ class PruneExpiredVaultFilesCommand extends Command
 
                     if ($user->vault_delete_after->lte($warn7Threshold) && $user->vault_warned_7d_at === null) {
                         $this->notifyWarning($user, 7);
-                        $user->forceFill(['vault_warned_7d_at' => $now])->saveQuietly();
+                        $user->forceFill([
+                            'vault_warned_7d_at' => $now,
+                            'vault_warned_30d_at' => $user->vault_warned_30d_at ?? $now,
+                        ])->saveQuietly();
                         $warnedCount++;
-                    } elseif ($user->vault_warned_30d_at === null) {
+                    } elseif ($user->vault_delete_after->gt($warn7Threshold) && $user->vault_warned_30d_at === null) {
                         $this->notifyWarning($user, 30);
                         $user->forceFill(['vault_warned_30d_at' => $now])->saveQuietly();
                         $warnedCount++;
@@ -144,7 +161,7 @@ class PruneExpiredVaultFilesCommand extends Command
                     ? 'تنبيه أخير: حذف ملفاتك خلال 7 أيام'
                     : 'تنبيه: سيتم حذف ملفات مخزنك خلال 30 يوماً',
                 'body' => 'انتهت مدة حفظ ملفاتك المجانية لمدة سنة بعد انتهاء الاشتراك. جدّد اشتراكك في سيرتي المميز الآن للاحتفاظ بها وتنزيلها.',
-                'data' => [
+                'text_params' => [
                     'days_remaining' => $daysRemaining,
                     'delete_after' => $user->vault_delete_after?->toISOString(),
                 ],

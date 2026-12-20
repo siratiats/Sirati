@@ -15,7 +15,7 @@ class StoreGeneratedCvRequest extends FormRequest
         $generatedCv = $this->route('generatedCv');
         if ($generatedCv instanceof GeneratedCv) {
             abort_unless($this->user() !== null && $generatedCv->user_id === $this->user()->id, 404);
-        } elseif ($this->is('api/*')) {
+        } else {
             // Fail closed (503) before validation when monetization config is unset/malformed.
             app(SubscriptionGate::class)->isEnforced();
         }

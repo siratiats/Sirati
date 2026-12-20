@@ -20,10 +20,12 @@ class RegisterRequest extends FormRequest
         $merge = [];
 
         if ($this->has('email')) {
-            $merge['email'] = strtolower(trim((string) $this->input('email')));
+            $raw = $this->input('email');
+            $merge['email'] = is_string($raw) ? strtolower(trim($raw)) : $raw;
         }
         if ($this->has('name')) {
-            $merge['name'] = trim((string) $this->input('name'));
+            $raw = $this->input('name');
+            $merge['name'] = is_string($raw) ? trim($raw) : $raw;
         }
         if ($this->has('city_code')) {
             $raw = $this->input('city_code');
@@ -84,7 +86,7 @@ class RegisterRequest extends FormRequest
     private function selectedJobTitleIsOther(): bool
     {
         $jobTitleId = $this->input('job_title_id');
-        if ($jobTitleId === null || $jobTitleId === '') {
+        if ($jobTitleId === null || $jobTitleId === '' || ! is_scalar($jobTitleId)) {
             return false;
         }
 

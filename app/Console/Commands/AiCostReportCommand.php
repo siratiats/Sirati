@@ -8,11 +8,19 @@ use Illuminate\Support\Carbon;
 
 class AiCostReportCommand extends Command
 {
-    private const INPUT_RATE_PER_MTOK = 0.40;
+    /**
+     * Estimated USD per 1M tokens: [input, output, cached input]. Unknown or
+     * legacy (null provider) rows are priced as OpenAI gpt-4.1-mini, the only
+     * provider that existed before ai_call_logs.provider was recorded.
+     */
+    private const PROVIDER_RATES_PER_MTOK = [
+        'openai' => [0.40, 1.60, 0.10],
+        'anthropic' => [1.00, 5.00, 0.10],
+        'gemini' => [0.30, 2.50, 0.03],
+        'deepinfra' => [0.40, 0.40, 0.40],
+    ];
 
-    private const OUTPUT_RATE_PER_MTOK = 1.60;
-
-    private const CACHED_INPUT_RATE_PER_MTOK = 0.10;
+    private const DEFAULT_PROVIDER = 'openai';
 
     protected $signature = 'ai:cost-report {--days=30 : Number of days to include}';
 
@@ -26,7 +34,7 @@ class AiCostReportCommand extends Command
         $logs = AiCallLog::query()
             ->where('created_at', '>=', $since)
             ->orderBy('created_at')
-            ->get(['operation', 'input_tokens', 'output_tokens', 'cached_tokens', 'duration_ms', 'was_response_cache_hit']);
+            ->get(['operation', 'provider', 'model', 'input_tokens', 'output_tokens', 'cached_tokens', 'duration_ms', 'was_response_cache_hit']);
 
         if ($logs->isEmpty()) {
             $this->info("No AI call logs in the last {$days} day(s).");
@@ -47,8 +55,7 @@ class AiCostReportCommand extends Command
                 $responseCacheHits = $group->where('was_response_cache_hit', true)->count();
                 $responseHitRate = $count > 0 ? ($responseCacheHits / $count) * 100 : 0.0;
                 $promptCacheRate = $inputTokens > 0 ? ($cachedTokens / $inputTokens) * 100 : 0.0;
-                $promptCacheSaving = $this->estimatePromptCacheSaving($cachedTokens);
-                $spend = $this->estimateSpend($inputTokens, $outputTokens, $cachedTokens);
+                [$spend, $promptCacheSaving] = $this->estimateGroupCost($group);
 
                 return [
                     $operation,
@@ -90,9 +97,9 @@ class AiCostReportCommand extends Command
         $totalInput = (int) $logs->sum('input_tokens');
         $totalOutput = (int) $logs->sum('output_tokens');
         $totalCached = (int) $logs->sum('cached_tokens');
-        $totalSpend = $this->estimateSpend($totalInput, $totalOutput, $totalCached);
+        // Same per-provider pricing as the rows, so Totals always equals the sum of the row spends.
+        [$totalSpend, $totalPromptCacheSaving] = $this->estimateGroupCost($logs);
         $totalPromptCacheRate = $totalInput > 0 ? ($totalCached / $totalInput) * 100 : 0.0;
-        $totalPromptCacheSaving = $this->estimatePromptCacheSaving($totalCached);
 
         $this->newLine();
         $this->line(sprintf(
@@ -115,27 +122,38 @@ class AiCostReportCommand extends Command
     }
 
     /**
-     * OpenAI bills non-cached prompt tokens at the input rate and cached prompt
-     * tokens at the cached rate. prompt_tokens already includes cached_tokens.
+     * Price each provider's rows at that provider's rates and sum them.
+     * input_tokens is total prompt tokens for every provider (it includes
+     * cached_tokens), so non-cached input is input - cached.
+     *
+     * @param  \Illuminate\Support\Collection<int, AiCallLog>  $group
+     * @return array{0: float, 1: float} [estimated spend, prompt-cache saving]
      */
-    private function estimateSpend(int $inputTokens, int $outputTokens, int $cachedTokens): float
+    private function estimateGroupCost($group): array
     {
-        $cached = min($cachedTokens, $inputTokens);
-        $uncachedInput = max(0, $inputTokens - $cached);
+        $spend = 0.0;
+        $saving = 0.0;
 
-        return ($uncachedInput / 1_000_000) * self::INPUT_RATE_PER_MTOK
-            + ($cached / 1_000_000) * self::CACHED_INPUT_RATE_PER_MTOK
-            + ($outputTokens / 1_000_000) * self::OUTPUT_RATE_PER_MTOK;
+        foreach ($group->groupBy(fn ($log) => $this->rateKey($log->provider)) as $provider => $rows) {
+            [$inputRate, $outputRate, $cachedRate] = self::PROVIDER_RATES_PER_MTOK[$provider];
+            $input = (int) $rows->sum('input_tokens');
+            $output = (int) $rows->sum('output_tokens');
+            $cached = min((int) $rows->sum('cached_tokens'), $input);
+
+            $spend += (($input - $cached) / 1_000_000) * $inputRate
+                + ($cached / 1_000_000) * $cachedRate
+                + ($output / 1_000_000) * $outputRate;
+            $saving += ($cached / 1_000_000) * ($inputRate - $cachedRate);
+        }
+
+        return [$spend, $saving];
     }
 
-    /**
-     * Dollars saved by paying $0.10/MTok for cached input instead of $0.40/MTok.
-     */
-    private function estimatePromptCacheSaving(int $cachedTokens): float
+    private function rateKey(?string $provider): string
     {
-        $delta = self::INPUT_RATE_PER_MTOK - self::CACHED_INPUT_RATE_PER_MTOK;
+        $key = strtolower(trim((string) $provider));
 
-        return ($cachedTokens / 1_000_000) * $delta;
+        return isset(self::PROVIDER_RATES_PER_MTOK[$key]) ? $key : self::DEFAULT_PROVIDER;
     }
 
     /**

@@ -32,6 +32,12 @@ class ApplyLinkExtractor
         'short.gy', 'lnkd.in', 'surl.li', 'shorturl.asia', 'urlz.fr', 'qr.ae',
     ];
 
+    /** Hosts and DNS suffixes that resolve to local, internal, or arbitrary IP targets (SSRF surface). */
+    private const BLOCKED_SSRF_SUFFIXES = [
+        'localhost', 'localdomain', 'local', 'internal', 'arpa',
+        'nip.io', 'sslip.io', 'xip.io',
+    ];
+
     /**
      * Hosts that are application pages by nature (government, Jadarat, ATS,
      * forms). Links to other hosts count only with an apply cue on their line
@@ -79,7 +85,7 @@ class ApplyLinkExtractor
         $contextual = null;
         $plain = null;
         for ($i = 0; $i < $kept; $i++) {
-            if (! preg_match_all('/<a\b[^>]*href="([^"]+)"/iu', $htmlLines[$i], $m)) {
+            if (! preg_match_all('/<a\b[^>]*\shref="([^"]+)"/iu', $htmlLines[$i], $m)) {
                 continue;
             }
             // Promotion never applies; a "المصدر:" line counts only through a
@@ -112,9 +118,34 @@ class ApplyLinkExtractor
     /** Visible text of an HTML fragment, entities decoded. */
     public function htmlToText(string $html): string
     {
-        $decoded = $this->stripScriptAndStyle($this->decodeEntities($html, 2));
+        // Strip real tags BEFORE decoding entities so escaped text such as
+        // "&lt;3 years" or "&lt;hr@acme.com&gt;" is not mistaken for a tag. Entity-
+        // encoded markup ("&lt;p&gt;") is still unwrapped on the second pass.
+        $text = $html;
+        for ($i = 0; $i < 2; $i++) {
+            $text = $i === 0
+                ? strip_tags($this->stripScriptAndStyle($text))
+                : $this->stripKnownMarkup($text);
+            $decoded = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if ($decoded === $text) {
+                break;
+            }
+            $text = $decoded;
+        }
+        // Markup revealed by the last decode: only genuine HTML element names.
+        $text = $this->stripKnownMarkup($text);
 
-        return trim($this->replaceNbsp(strip_tags($decoded)));
+        return trim($this->replaceNbsp($text));
+    }
+
+    /** Remove script/style blocks and tags with real HTML element names (never "<3" or "<a@b.c>"). */
+    private function stripKnownMarkup(string $text): string
+    {
+        return (string) preg_replace(
+            '/<\/?(?:a|abbr|b|blockquote|br|code|div|em|h[1-6]|hr|i|img|li|ol|p|pre|script|span|strong|style|table|tbody|td|th|thead|tr|u|ul)(?=[\s\/>])[^>]*>/i',
+            '',
+            $this->stripScriptAndStyle($text),
+        );
     }
 
     /**
@@ -271,10 +302,13 @@ class ApplyLinkExtractor
         }
 
         $host = strtolower(rtrim((string) ($parts['host'] ?? ''), '.'));
-        if ($host === '' || ! str_contains($host, '.') || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP)) {
+        $bareHost = trim($host, '[]');
+        if ($bareHost === ''
+            || ! str_contains($bareHost, '.')
+            || $this->isDisallowedHost($bareHost)) {
             return false;
         }
-        if ($this->hostIn($host, self::DENIED_HOSTS)) {
+        if ($this->hostIn($bareHost, self::DENIED_HOSTS)) {
             return false;
         }
 
@@ -287,11 +321,35 @@ class ApplyLinkExtractor
         }
 
         // LinkedIn is an application page only for job postings, not profiles or posts.
-        if ($this->hostIn($host, ['linkedin.com'])) {
+        if ($this->hostIn($bareHost, ['linkedin.com'])) {
             return str_contains($path, '/jobs/');
         }
 
-        return ! $this->looksLikeShortener($host, (string) ($parts['path'] ?? ''));
+        return ! $this->looksLikeShortener($bareHost, (string) ($parts['path'] ?? ''));
+    }
+
+    /**
+     * Reject all literal IP hosts (IPv4, IPv6, IPv4-mapped IPv6, private/loopback/
+     * link-local/reserved ranges), non-canonical numeric/octal/hex/shortened IPv4
+     * forms (e.g. `127.1`, `0177.0.0.1`, `0x7f000001`, `2130706433`), and local,
+     * internal, or wildcard-DNS hostnames.
+     */
+    private function isDisallowedHost(string $host): bool
+    {
+        if (str_contains($host, ':')) {
+            return true;
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return true;
+        }
+
+        // Reject shortened/octal/hex/integer IPv4 forms where every label is decimal or 0x-hex.
+        if (preg_match('/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$/i', $host)) {
+            return true;
+        }
+
+        return $this->hostIn($host, self::BLOCKED_SSRF_SUFFIXES);
     }
 
     /**

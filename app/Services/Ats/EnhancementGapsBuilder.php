@@ -18,6 +18,14 @@ final class EnhancementGapsBuilder
     public const MAX_METRIC_BULLETS = 2;
 
     /**
+     * Units / nouns that make a bare number a metric (regex alternation, case-insensitive).
+     */
+    private const METRIC_WORD_UNITS = 'SAR|USD|AED|EUR|ريال|دولار|ألف|مليون|مستخدم(?:اً|ًا|ا)?|مستخدمين|عميل(?:اً|ًا|ا)?|عملاء|مشروع(?:اً|ًا|ا)?|مشاريع|موظف(?:اً|ًا|ا)?|موظفين|فريق|ساعة|يوم|أسبوع|شهر|سن(?:ة|وات)|users?|clients?|customers?|patients?|projects?|teams?|members?|engineers?|hours?|days?|weeks?|months?|years?';
+
+    /** Single-letter magnitude suffixes are valid after a metric number but too ambiguous after a bare year. */
+    private const METRIC_UNITS = 'K|M|B|x|X|'.self::METRIC_WORD_UNITS;
+
+    /**
      * @return array{
      *     analysis_id: int,
      *     current_score: int,
@@ -242,7 +250,9 @@ final class EnhancementGapsBuilder
 
     private function hasLinkedIn(string $normalizedText): bool
     {
-        return (bool) preg_match('/\blinkedin\.com\/(?:in|pub)\/[^\s|,;)]+/iu', $normalizedText);
+        // Same rule as AtsScoringService (only /in/ profile URLs count), so the gap list and the
+        // score never disagree about a missing LinkedIn link.
+        return (bool) preg_match('/\blinkedin\.com\/in\/[^\s|,;)]+/iu', $normalizedText);
     }
 
     private function isMissingExperienceDates(string $normalizedText): bool
@@ -259,11 +269,26 @@ final class EnhancementGapsBuilder
 
     private function countQuantifiedMetrics(string $normalizedText): int
     {
-        $stripped = preg_replace('/\b(?:19|20)\d{2}\b/u', '', $normalizedText) ?? $normalizedText;
-        $stripped = preg_replace('/\+?\d[\d\s\-().]{7,}\d/u', '', $stripped) ?? $stripped;
+        $unitLookahead = '(?!\s*(?:'.self::METRIC_WORD_UNITS.')(?![\p{L}\p{N}_]))';
+
+        // MM/YYYY and YYYY/MM date tokens are never metrics.
+        $stripped = preg_replace(
+            '/(?<!\d)(?:0?[1-9]|1[0-2])\s*[\/.]\s*(?:19|20)\d{2}(?!\d)|(?<!\d)(?:19|20)\d{2}\s*[\/.]\s*(?:0?[1-9]|1[0-2])(?!\d)/u',
+            ' ',
+            $normalizedText,
+        ) ?? $normalizedText;
+        // Years are dates, except a number directly followed by a unit ("2000 clients").
+        $stripped = preg_replace('/\b(?:19|20)\d{2}\b'.$unitLookahead.'/iu', '', $stripped) ?? $stripped;
+        // Phone-like digit runs are stripped, but never a range or grouped number that ends in a
+        // unit ("100 - 150 users", "1 000 000 SAR"); the (?!\d) stops backtracking to a shorter run.
+        $stripped = preg_replace(
+            '/(?<![\d])\+?\d[\d\s\-().]{7,}\d(?!\d)'.$unitLookahead.'/iu',
+            '',
+            $stripped,
+        ) ?? $stripped;
 
         preg_match_all(
-            '/(?:\d+(?:[.,]\d+)?\s*[%٪]|\$\s*\d[\d,.]*\s*[kKmMbB]?|\b\d[\d,.]*\+(?!\d)|\b\d[\d,.]*\s*(?:SAR|USD|AED|EUR|K|M|B|x|X|ريال|دولار|ألف|مليون|مستخدم(?:اً|ًا|ا)?|مستخدمين|عميل(?:اً|ًا|ا)?|عملاء|مشروع(?:اً|ًا|ا)?|مشاريع|موظف(?:اً|ًا|ا)?|موظفين|فريق|ساعة|يوم|أسبوع|شهر|سن(?:ة|وات)|users?|clients?|customers?|projects?|teams?|members?|engineers?|hours?|days?|weeks?|months?|years?)(?![\p{L}\p{N}_]))/iu',
+            '/(?:\d+(?:[.,]\d+)?\s*[%٪]|\$\s*\d[\d,.]*\s*[kKmMbB]?|\b\d[\d,.]*\+(?!\d)|\b\d[\d,.]*\s*(?:'.self::METRIC_UNITS.')(?![\p{L}\p{N}_]))/iu',
             $stripped,
             $matches,
         );
@@ -291,7 +316,8 @@ final class EnhancementGapsBuilder
             }
 
             $isBullet = (bool) preg_match('/^[-•*▪–—]\s+/u', $line);
-            if (! $isBullet && $experienceLines === []) {
+            // Only real bullets: role headers, dates and company lines are not achievements.
+            if (! $isBullet) {
                 continue;
             }
 

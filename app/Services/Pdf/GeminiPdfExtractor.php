@@ -149,16 +149,37 @@ class GeminiPdfExtractor
 
     private function consumeDailyBudget(): bool
     {
-        $limit = (int) config('services.pdf.gemini_daily_limit', 150);
-        if ($limit <= 0) {
-            return true;
+        $limit = config('services.pdf.gemini_daily_limit');
+        if (! is_int($limit) || $limit <= 0) {
+            Log::warning('Gemini PDF extraction disabled: invalid daily limit configuration', [
+                'configuration' => 'PDF_GEMINI_DAILY_LIMIT',
+            ]);
+
+            return false;
         }
 
         $key = 'gemini_pdf:daily:'.now()->toDateString();
-        Cache::add($key, 0, now()->endOfDay()->addHour());
-        $count = (int) Cache::increment($key);
 
-        if ($count > $limit) {
+        try {
+            Cache::add($key, 0, now()->endOfDay()->addHour());
+            $rawCount = Cache::increment($key);
+        } catch (Throwable $e) {
+            Log::warning('Gemini PDF extraction daily budget check failed; failing closed', [
+                'error' => $e::class,
+            ]);
+
+            return false;
+        }
+
+        if (! is_int($rawCount) || $rawCount <= 0) {
+            Log::warning('Gemini PDF extraction daily budget returned invalid counter; failing closed', [
+                'counter_type' => get_debug_type($rawCount),
+            ]);
+
+            return false;
+        }
+
+        if ($rawCount > $limit) {
             Log::warning('Gemini PDF extraction daily limit reached', [
                 'limit' => $limit,
             ]);

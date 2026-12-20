@@ -547,16 +547,19 @@ final readonly class CvDocument implements JsonSerializable
                 $entries = [];
                 foreach ($this->projects as $entry) {
                     $name = $entry->name->resolve($language);
+                    $role = $entry->role->resolve($language);
                     $desc = $entry->description->resolve($language);
                     $bullets = array_values(array_filter(array_map(
                         fn (LocalizedText $b) => $b->resolve($language),
                         $entry->bullets
                     ), fn ($b) => trim((string) $b) !== ''));
 
-                    if ($name !== '' || $desc !== '' || $bullets !== []) {
+                    if ($name !== '' || $role !== '' || $desc !== '' || $bullets !== []) {
                         $entries[] = [
                             'title' => $name,
-                            'subtitle' => $entry->url,
+                            'role' => $role,
+                            // The role is what the renderers print under the name; the link follows it.
+                            'subtitle' => implode(' | ', array_filter([$role, (string) $entry->url], fn (string $part): bool => trim($part) !== '')),
                             'bullets' => $bullets,
                             'description' => $desc,
                         ];
@@ -674,11 +677,13 @@ final readonly class CvDocument implements JsonSerializable
             $keys[] = 'languages';
         }
         if ($this->listHasContent($this->certifications, fn (Certification $entry) => ! $entry->name->isEmpty()
-            || ! $entry->narrative->isEmpty())) {
+            || ! $entry->narrative->isEmpty()
+            || ! $entry->issuer->isEmpty())) {
             $keys[] = 'certifications';
         }
         if ($this->listHasContent($this->projects, fn (Project $entry) => ! $entry->name->isEmpty()
             || ! $entry->description->isEmpty()
+            || ! $entry->role->isEmpty()
             || $entry->bullets !== [])) {
             $keys[] = 'projects';
         }
@@ -880,6 +885,7 @@ final readonly class CvDocument implements JsonSerializable
     private static function skillsFromBlob(string $blob, string $language): array
     {
         $skills = [];
+        $blob = LegacySectionParser::stripEditorial($blob);
 
         foreach (preg_split('/\R/u', $blob) ?: [] as $line) {
             // "Category | a, b" or "Category: a, b" (optionally bulleted/bold) keeps its group.
@@ -893,7 +899,7 @@ final readonly class CvDocument implements JsonSerializable
             }
 
             // Uncategorised lines may also use "a | b | c" or the Arabic comma.
-            $separators = $category === '' ? '/[,;،]+(?![^()]*\))|\s+\|\s+/u' : '/[,;]+(?![^()]*\))/u';
+            $separators = $category === '' ? '/[,;،]+(?![^()]*\))|\s+\|\s+/u' : '/[,;،]+(?![^()]*\))/u';
             foreach (preg_split($separators, $line) ?: [] as $part) {
                 $part = trim($part, " \t*");
                 if ($part !== '') {

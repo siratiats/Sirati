@@ -20,8 +20,9 @@ final class CvTextLayout
     private const QUALIFICATION = '/^(?:[-*•–—]\s+)?(?:'
         .'(?:master|bachelor|associate)(?:\'s|s)?\s+(?:of|in|degree)\b'
         .'|doctor\s+of\b|doctorate\b|ph\.?\s?d\b'
-        .'|(?:e?mba|m\.?sc|b\.?sc|m\.?a|b\.?a|m\.?s|b\.?s|b\.?eng|m\.?eng|ll\.?b|ll\.?m|pharm\.?\s?d)(?=[\s(,.:|\-–—]|$)'
+        .'|(?:e?mba|m\.?sc|b\.?sc|m\.?a|b\.?a|m\.s|b\.s|b\.?eng|m\.?eng|ll\.?b|ll\.?m|pharm\.?\s?d)(?=[\s(,.:|\-–—]|$)'
         .'|(?:(?:postgraduate|higher|advanced)\s+)?diploma\s+(?:in|of)\b'
+        .'|(?:ms|bs)\s+(?:in|of)\b'
         .'|high\s+school\s+(?:diploma|certificate)\b'
         .'|graduate\s+certificate\b'
         .'|(?:ال)?(?:ماجستير|بكالوريوس|دبلوم|دكتوراه)(?=\s|$)'
@@ -102,7 +103,8 @@ final class CvTextLayout
             $rest = mb_substr($rest, 0, $at).' '.mb_substr($rest, $at + mb_strlen($bullet));
         }
 
-        $rest = trim(self::collapse($rest), " \t|,;.–—-");
+        // Unicode-aware: a byte-wise trim() charlist containing "–—" strips UTF-8 continuation bytes of Arabic letters.
+        $rest = (string) preg_replace('/^[\s|,;.–—-]+|[\s|,;.–—-]+$/u', '', self::collapse($rest));
 
         return $rest === '' || (str_contains($rest, '|') && mb_strlen($rest) <= 160);
     }
@@ -271,7 +273,13 @@ final class CvTextLayout
             return $entry;
         }
         // Certification::fromArray reads "authority" before "issuer"; keep both in step.
-        $issuer = self::localized($entry['authority'] ?? $entry['issuer'] ?? null) ?? ['ar' => '', 'en' => ''];
+        // An empty authority in one language must not hide the issuer stored for it.
+        $authority = self::localized($entry['authority'] ?? null) ?? ['ar' => '', 'en' => ''];
+        $storedIssuer = self::localized($entry['issuer'] ?? null) ?? ['ar' => '', 'en' => ''];
+        $issuer = [
+            'ar' => $authority['ar'] !== '' ? $authority['ar'] : $storedIssuer['ar'],
+            'en' => $authority['en'] !== '' ? $authority['en'] : $storedIssuer['en'],
+        ];
         foreach (['ar', 'en'] as $language) {
             if ($issuer[$language] === '' && $name[$language] !== '') {
                 [$name[$language], $issuer[$language]] = self::splitIssuer($name[$language]);
@@ -298,8 +306,8 @@ final class CvTextLayout
             $texts = [];
 
             if ($bullets !== null) {
-                $texts = array_map(fn (mixed $bullet): string => self::localized($bullet)[$language], $bullets);
-                $otherEmpty = array_filter($bullets, fn (mixed $bullet): bool => self::localized($bullet)[$other] !== '') === [];
+                $texts = array_map(fn (mixed $bullet): string => (self::localized($bullet) ?? [])[$language] ?? '', $bullets);
+                $otherEmpty = array_filter($bullets, fn (mixed $bullet): bool => ((self::localized($bullet) ?? [])[$other] ?? '') !== '') === [];
                 // Unwrapping changes the count; only safe while the other
                 // language has no bullets to stay aligned with.
                 if ($otherEmpty && array_filter($texts, fn (string $text): bool => trim($text) !== '') !== []) {

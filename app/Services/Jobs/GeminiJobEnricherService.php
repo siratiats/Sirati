@@ -128,20 +128,36 @@ class GeminiJobEnricherService
      */
     private function reserveDailySlot(): bool
     {
-        $limit = (int) config('gemini_jobs.daily_limit', 250);
-        if ($limit <= 0) {
+        $limit = config('gemini_jobs.daily_limit');
+        if (! is_int($limit) || $limit <= 0) {
+            Log::warning('Gemini job enrichment disabled: invalid daily limit configuration', [
+                'configuration' => 'gemini_jobs.daily_limit',
+            ]);
+
             return false;
         }
 
         try {
             $key = $this->dailyCounterKey();
             Cache::add($key, 0, now()->endOfDay());
-            $count = (int) Cache::increment($key);
+            $rawCount = Cache::increment($key);
+        } catch (Throwable $e) {
+            Log::warning('Gemini job enrichment daily budget check failed; failing closed', [
+                'error' => $e::class,
+            ]);
 
-            return $count <= $limit;
-        } catch (Throwable) {
-            return true;
+            return false;
         }
+
+        if (! is_int($rawCount) || $rawCount <= 0) {
+            Log::warning('Gemini job enrichment daily budget returned invalid counter; failing closed', [
+                'counter_type' => get_debug_type($rawCount),
+            ]);
+
+            return false;
+        }
+
+        return $rawCount <= $limit;
     }
 
     /**

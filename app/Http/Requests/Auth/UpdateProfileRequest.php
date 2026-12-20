@@ -19,7 +19,8 @@ class UpdateProfileRequest extends FormRequest
         $merge = [];
 
         if ($this->has('name')) {
-            $merge['name'] = trim((string) $this->input('name'));
+            $raw = $this->input('name');
+            $merge['name'] = is_string($raw) ? trim($raw) : $raw;
         }
         if ($this->has('city_code')) {
             $raw = $this->input('city_code');
@@ -72,7 +73,7 @@ class UpdateProfileRequest extends FormRequest
     private function selectedJobTitleIsOther(): bool
     {
         $jobTitleId = $this->input('job_title_id');
-        if ($jobTitleId === null || $jobTitleId === '') {
+        if ($jobTitleId === null || $jobTitleId === '' || ! is_scalar($jobTitleId)) {
             return false;
         }
 

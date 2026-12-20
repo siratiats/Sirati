@@ -178,17 +178,41 @@ class DeepInfraCvService implements CvAiProvider
         $fallback = app(OpenAiCvService::class);
 
         return AiProviderFallback::attempt(
-            fn (): array => $this->requestJson(
+            fn (): array => $this->normalizeClassification($this->requestJson(
                 'classify_document',
                 "You are a strict document auditor for an ATS CV analysis platform. Return only valid JSON. Determine whether the provided document is a genuine Curriculum Vitae (CV) / Resume or NOT a CV (e.g. bank transfer receipt, invoice, bill, payment slip, certificate of attendance, contract, academic transcript, ID card, random text, poetry, recipe, code snippet).\n\nYou MUST return a valid JSON object with keys: is_resume boolean, document_type string (one of: resume, bank_receipt, invoice, certificate, contract, id_document, academic_transcript, other_non_resume), confidence number, reason_ar string, reason_en string.",
                 "Determine if this document is a resume or not:\n\n".mb_substr($text, 0, 3000)."\n\nReturn JSON with keys: is_resume boolean, document_type string, confidence number, reason_ar string, reason_en string.",
                 $model
-            ),
+            )),
             $fallback->isConfigured()
                 ? fn (): array => $fallback->classifyDocument($text)
                 : null,
             'DeepInfra classifyDocument failed, falling back to OpenAI',
         );
+    }
+
+    /**
+     * Open-weight models sometimes emit is_resume as a string ("false"), which is
+     * truthy in PHP and would classify a bank receipt as a Resume. Coerce to a real
+     * bool; an unparseable value is dropped so the caller falls back to heuristics.
+     *
+     * @param  array<string, mixed>  $result
+     * @return array<string, mixed>
+     */
+    private function normalizeClassification(array $result): array
+    {
+        if (! array_key_exists('is_resume', $result)) {
+            return $result;
+        }
+
+        $isResume = filter_var($result['is_resume'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($isResume === null) {
+            unset($result['is_resume']);
+        } else {
+            $result['is_resume'] = $isResume;
+        }
+
+        return $result;
     }
 
     /**

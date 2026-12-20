@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\JobNews;
 use App\Services\Jobs\ApplyLinkExtractor;
+use App\Services\JobsImportService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -15,6 +16,15 @@ class CleanupLegacyJobsCommand extends Command
                             {--dry-run : Report counts without deleting}';
 
     protected $description = 'Delete legacy, non-direct, expired, or unformatted job_news rows in chunks';
+
+    /** Active job_news source values that must never be purged as legacy. */
+    public const ACTIVE_SOURCES = [
+        'direct',
+        JobsImportService::SOURCE_MANUAL,
+        JobsImportService::SOURCE_UPLOAD,
+        JobsImportService::SOURCE_SHEET,
+        'Saudi Aggregator',
+    ];
 
     public function handle(ApplyLinkExtractor $extractor): int
     {
@@ -51,7 +61,7 @@ class CleanupLegacyJobsCommand extends Command
                     $scanned++;
                     $delete = false;
 
-                    if (trim((string) ($job->source ?? '')) !== 'direct') {
+                    if (! in_array(trim((string) ($job->source ?? '')), self::ACTIVE_SOURCES, true)) {
                         $reasons['non_direct']++;
                         $delete = true;
                     }

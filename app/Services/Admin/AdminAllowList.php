@@ -32,6 +32,21 @@ class AdminAllowList
         return $email !== null && in_array(self::normalize($email), $allowed, true);
     }
 
+    /**
+     * Checks explicit membership in ADMIN_EMAILS without the local-dev empty-list
+     * bypass and without aborting 503 when unconfigured (always fails closed).
+     */
+    public function allowsExplicitly(?string $email): bool
+    {
+        if ($email === null) {
+            return false;
+        }
+
+        $allowed = $this->emails();
+
+        return $allowed !== [] && in_array(self::normalize($email), $allowed, true);
+    }
+
     /** @return list<string> */
     private function emails(): array
     {

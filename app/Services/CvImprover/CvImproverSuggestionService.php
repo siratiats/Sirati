@@ -160,6 +160,7 @@ final class CvImproverSuggestionService
 
         $capturing = false;
         $headingLevel = 0; // 0 = plain-text heading (do not break on markdown subheadings like ## Role)
+        $isExperienceSection = false; // role headings (## Senior Engineer) share the section's level
         $captured = [];
         $previousBlank = false;
 
@@ -167,13 +168,20 @@ final class CvImproverSuggestionService
             $trimmed = trim((string) $rawLine);
             $unbolded = trim((string) preg_replace('/^\*\*(.+)\*\*$/u', '$1', $trimmed));
 
-            if (! $capturing) {
-                if ($unbolded !== '' && preg_match($headingPattern, $unbolded)) {
-                    $capturing = true;
-                    $headingLevel = preg_match('/^(#{1,3})\s/u', $unbolded, $m) ? strlen($m[1]) : 0;
-                    $previousBlank = false;
+            // Every block whose heading matches $headingPattern contributes (e.g. Technical Skills + Core Skills).
+            if ($unbolded !== '' && preg_match($headingPattern, $unbolded)) {
+                if ($captured !== [] && ! $previousBlank) {
+                    $captured[] = '';
                 }
+                $capturing = true;
+                $headingLevel = preg_match('/^(#{1,3})\s/u', $unbolded, $m) ? strlen($m[1]) : 0;
+                $isExperienceSection = (bool) preg_match('/experience|history|الخبر/iu', $unbolded);
+                $previousBlank = true;
 
+                continue;
+            }
+
+            if (! $capturing) {
                 continue;
             }
 
@@ -187,10 +195,14 @@ final class CvImproverSuggestionService
             }
 
             if (preg_match($anyHeadingPattern, $unbolded)) {
-                break;
+                $capturing = false;
+
+                continue;
             }
-            if ($headingLevel > 0 && preg_match('/^(#{1,3})\s/u', $unbolded, $m) && strlen($m[1]) <= $headingLevel) {
-                break;
+            if (! $isExperienceSection && $headingLevel > 0 && preg_match('/^(#{1,3})\s/u', $unbolded, $m) && strlen($m[1]) <= $headingLevel) {
+                $capturing = false;
+
+                continue;
             }
 
             $captured[] = $trimmed;
@@ -300,7 +312,7 @@ final class CvImproverSuggestionService
         // 1. Summary strengthening (grounded strictly in existing CV facts)
         $existingSummary = $this->extractHeadingSection(
             $resumeText,
-            '/^(?:#{1,3}\s*)?(?:summary|professional\s+summary|objective|profile|الملخص(?:\s+المهني)?|نبذة(?:\s+عن[ي])?)\s*:?$/iu',
+            '/^(?:#{1,3}\s*)?(?:summary|professional\s+summary|executive\s+summary|objective|career\s+objective|profile|about\s+me|الملخص(?:\s+المهني)?|نبذة(?:\s+عن[ي])?)\s*:?$/iu',
         );
         $aiRewrittenSummary = is_array($analysis->ai_feedback) && is_string($analysis->ai_feedback['rewritten_summary'] ?? null)
             ? trim((string) $analysis->ai_feedback['rewritten_summary'])
@@ -534,7 +546,7 @@ final class CvImproverSuggestionService
     {
         $experienceBlock = $this->extractHeadingSection(
             $resumeText,
-            '/^(?:#{1,3}\s*)?(?:professional\s+experience|work\s+experience|experience|employment\s+history|الخبرات\s+العملية|الخبرة\s+المهنية|الخبرات\s+المهنية|الخبرات)\s*:?$/iu',
+            '/^(?:#{1,3}\s*)?(?:professional\s+experience|work\s+experience|experience|work\s+history|career\s+history|employment\s+history|الخبرات\s+العملية|الخبرة\s+المهنية|الخبرات\s+المهنية|الخبرات)\s*:?$/iu',
         );
 
         $source = $experienceBlock ?? $resumeText;

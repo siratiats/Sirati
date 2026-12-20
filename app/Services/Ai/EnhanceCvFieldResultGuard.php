@@ -6,6 +6,28 @@ use App\Support\ArabicIndicDigits;
 
 final class EnhanceCvFieldResultGuard
 {
+    /** A plain or comma-grouped number with an optional decimal part (digits already ASCII). */
+    private const NUM = '\d+(?:,\d+)*(?:\.\d+)?';
+
+    /** Unicode-aware "end of word" guard (`\b` is not reliable around Arabic marks). */
+    private const TERM = '(?![\p{L}\p{M}\p{N}_])';
+
+    /** Magnitude suffixes that change what a number means (`5K` is not `5 years`). */
+    private const SCALES = 'k|m|b|x|×|thousand|million|billion|ألف|مليون|مليار';
+
+    /** Non-scale unit words/currencies that can follow a number. */
+    private const UNITS = 'SAR|USD|AED|EUR|ريال|دولار|مستخدمين|مستخدم|عملاء|عميل|مشاريع|مشروع|موظفين|موظف|فريق|ساعات|ساعة|أيام|يوم|أسبوع|أشهر|شهر|سنوات|سنة|users?|clients?|customers?|projects?|teams?|members?|engineers?|hours?|days?|weeks?|months?|years?';
+
+    /** Arabic accusative/tanween endings (`مستخدماً`, `مستخدمًا`, `مستخدما`) plus trailing harakat. */
+    private const ARABIC_SUFFIX = '(?:\x{064B}ا|ا)?[\x{064B}-\x{0652}]*';
+
+    private const SCALE_CANON = [
+        'k' => 'k', 'thousand' => 'k', 'ألف' => 'k',
+        'm' => 'm', 'million' => 'm', 'مليون' => 'm',
+        'b' => 'b', 'billion' => 'b', 'مليار' => 'b',
+        'x' => 'x', '×' => 'x',
+    ];
+
     /** @param array<string, mixed> $result
      *  @return array{
      *      enhanced_text: string,
@@ -23,10 +45,13 @@ final class EnhanceCvFieldResultGuard
         $claims = $this->claims($result['unverified_claims'] ?? []);
         $normalizedDraft = ArabicIndicDigits::normalize($draft);
         $compactDraft = preg_replace('/(?<=\d),(?=\d)/u', '', $normalizedDraft) ?? $normalizedDraft;
+        $compactDraft = $this->expandRanges($compactDraft);
 
-        preg_match_all('/(?<!\d)(?:19|20)\d{2}(?!\d)|(?<!\d)\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?!\d)/u', $enhanced, $dateMatches);
+        // Dates are matched on the digit-normalized text so `٢٠٢٣` is checked like `2023`.
+        $normalizedEnhanced = ArabicIndicDigits::normalize($enhanced);
+        preg_match_all('/(?<![\d.,])(?:19|20)\d{2}(?!\d)(?![.,]\d)|(?<![\d.,])\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?!\d)/u', $normalizedEnhanced, $dateMatches);
         foreach (array_unique($dateMatches[0] ?? []) as $date) {
-            if (! str_contains($normalizedDraft, ArabicIndicDigits::normalize($date))) {
+            if (! preg_match('/(?<!\d)'.preg_quote($date, '/').'(?!\d)/u', $normalizedDraft)) {
                 $unsupported[] = $language === 'en'
                     ? "Confirm and add the date {$date}; it was not in your draft."
                     : "أكد وأضف التاريخ {$date}؛ فهو غير موجود في مسودتك.";
@@ -95,31 +120,86 @@ final class EnhanceCvFieldResultGuard
         return $claims;
     }
 
+    /** What may follow a number to make it a metric: a percent sign, a scale or a unit word. */
+    private function tail(): string
+    {
+        return '\s*(?:[%٪]|(?:'.self::SCALES.'|'.self::UNITS.')'.self::ARABIC_SUFFIX.self::TERM.')';
+    }
+
+    /**
+     * Removes numbers that are dates or phone numbers (not metrics) from
+     * digit-normalized text. Only formatted phones are removed, so a bare
+     * `100000000 users` stays a metric, and a year range never glues itself to a
+     * following count (`2021-2023 999 users`).
+     */
+    private function stripNonMetricNumbers(string $normalized): string
+    {
+        $tail = $this->tail();
+        $dash = '[-–—−\/]';
+        $presentWords = 'present|current|now|ongoing|الآن|الحاضر|حاليا|حاليًا';
+
+        $patterns = [
+            // Full dates: 12/05/2020, 2021-12-31.
+            '/(?<![\d.,])\d{1,4}[\/-]\d{1,2}[\/-]\d{1,4}(?!\d)/u',
+            // Year ranges: 2021-2023, 2021 – Present.
+            '/(?<![\d.,])(?:19|20)\d{2}\s*'.$dash.'\s*(?:(?:19|20)\d{2}|'.$presentWords.')'.self::TERM.'/iu',
+            // Abbreviated end year: 2021-23 (but not "2021-23%" / "2021-23 users").
+            '/(?<![\d.,])(?:19|20)\d{2}\s*'.$dash.'\s*\d{2}(?!\d)(?!'.$tail.')/iu',
+            // Formatted phones only: leading "+", grouped digits (>= 9 digits) or a long 0-prefixed number.
+            '/(?<![\d.,])(?:\+\d[\d \t\-().]{6,}\d|(?=(?:[ \t\-.()]*\d){9})(?:\(\d{2,4}\)[ \t\-.]?\d{2,4}(?:[ \t\-.]?\d{2,4}){0,3}|\d{2,4}(?:[ \t\-.]\d{2,4}){2,4})|0\d{8,})(?!\d)/u',
+            // Month-year: 05-2020 (month must be 1-12 and the year 4 digits, so 20-30% survives).
+            '/(?<![\d.,])(?:0?[1-9]|1[0-2])[\/-](?:19|20)\d{2}(?!\d)/u',
+            // Standalone years, unless the year is itself counted: "2020 users".
+            '/(?<![\d.,])(?:19|20)\d{2}(?!\d)(?![.,]\d)(?!'.$tail.')/iu',
+        ];
+
+        $cleaned = $normalized;
+        foreach ($patterns as $pattern) {
+            $cleaned = preg_replace($pattern, ' ', $cleaned) ?? $cleaned;
+        }
+
+        return $cleaned;
+    }
+
+    /**
+     * Expands `20-30%` into `20% 30%` and `5-10 years` into `5 years 10 years`
+     * so both bounds of a range are verified, not only the one with the unit.
+     */
+    private function expandRanges(string $text): string
+    {
+        return preg_replace_callback(
+            '/(?<![\d.,])('.self::NUM.')\s*[-–—~]\s*('.self::NUM.')(?=('.$this->tail().'))/iu',
+            static fn (array $m): string => $m[1].$m[3].' '.$m[2],
+            $text,
+        ) ?? $text;
+    }
+
     /** @return list<string> */
     private function metrics(string $text): array
     {
-        $normalized = ArabicIndicDigits::normalize($text);
-        // Strip phone numbers and standalone 4-digit years / MM-YYYY dates.
-        $cleaned = preg_replace('/\+?\d[\d \t\-().]{7,}\d/u', ' ', $normalized) ?? $normalized;
-        $cleaned = preg_replace('/(?<!\d)\d{1,2}[\/-]\d{2,4}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
-        $cleaned = preg_replace('/\b(?:19|20)\d{2}\b/u', ' ', $cleaned) ?? $cleaned;
+        $cleaned = $this->expandRanges($this->stripNonMetricNumbers(ArabicIndicDigits::normalize($text)));
 
-        preg_match_all(
-            '/(?:\d+(?:,\d+)*(?:\.\d+)?\s*[%٪]|\$\s*\d+(?:,\d+)*(?:\.\d+)?(?:\s*[kKmMbB]\b)?|\b\d+(?:,\d+)*(?:\.\d+)?\+(?!\d)|\b\d+(?:,\d+)*(?:\.\d+)?\s*(?:SAR|USD|AED|EUR|K|M|B|x|X|ريال|دولار|ألف|مليون|مستخدم|مستخدمين|عميل|عملاء|مشروع|مشاريع|موظف|موظفين|فريق|ساعة|ساعات|يوم|أيام|أسبوع|شهر|أشهر|سنوات|سنة|users?|clients?|customers?|projects?|teams?|members?|engineers?|hours?|days?|weeks?|months?|years?)\b)/iu',
-            $cleaned,
-            $matches,
-        );
+        $num = self::NUM;
+        $pattern = '/(?:'
+            .'(?<![\d.,])'.$num.'\s*[%٪]'
+            .'|\$\s*'.$num.'(?:\s*(?:k|m|b|thousand|million|billion)'.self::TERM.')?'
+            .'|(?<![\d.,])'.$num.'\+(?!\d)'
+            .'|(?<![\d.,])'.$num.'\s*(?:'.self::SCALES.'|'.self::UNITS.')'.self::ARABIC_SUFFIX.self::TERM
+            .')/iu';
+        preg_match_all($pattern, $cleaned, $matches);
 
         return array_values(array_unique(array_filter(array_map('trim', $matches[0] ?? []))));
     }
 
     private function containsMetric(string $metric, string $normalizedDraft, string $compactDraft): bool
     {
-        if (! preg_match('/\d+(?:,\d+)*(?:\.\d+)?/u', $metric, $m)) {
+        if (! preg_match('/'.self::NUM.'/u', $metric, $m, PREG_OFFSET_CAPTURE)) {
             return true;
         }
-        $core = str_replace(',', '', $m[0]);
+        $core = str_replace(',', '', $m[0][0]);
         $quoted = preg_quote($core, '/');
+        // `5M` and `5 years` share a number but not a meaning: the scale must agree.
+        $scale = $this->scaleAt($metric, $m[0][1] + strlen($m[0][0]));
 
         if (str_contains($metric, '%') || str_contains($metric, '٪')) {
             $percentDraft = str_replace('٪', '%', $compactDraft);
@@ -128,14 +208,36 @@ final class EnhanceCvFieldResultGuard
         }
 
         if (str_contains($metric, '$')) {
-            if (preg_match('/\$\s*\d+(?:,\d+)*(?:\.\d+)?\s*([kmb])\b/iu', $metric, $scaleMatch)) {
-                return (bool) preg_match('/\$\s*'.$quoted.'\s*'.strtolower($scaleMatch[1]).'\b/iu', $compactDraft);
-            }
-
-            return (bool) preg_match('/\$\s*'.$quoted.'(?!\d)(?!\.\d)/iu', $compactDraft);
+            return $this->hasNumberWithScale('/\$\s*'.$quoted.'(?!\d)(?!\.\d)/u', $compactDraft, $scale);
         }
 
-        return (bool) preg_match('/(?<!\d\.)(?<!\d)'.$quoted.'(?!\d)(?!\.\d)/u', $compactDraft);
+        return $this->hasNumberWithScale('/(?<!\d\.)(?<!\d)'.$quoted.'(?!\d)(?!\.\d)/u', $compactDraft, $scale);
+    }
+
+    private function hasNumberWithScale(string $pattern, string $haystack, string $scale): bool
+    {
+        if (! preg_match_all($pattern, $haystack, $found, PREG_OFFSET_CAPTURE)) {
+            return false;
+        }
+
+        foreach ($found[0] as [$text, $offset]) {
+            if ($this->scaleAt($haystack, $offset + strlen($text)) === $scale) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Canonical magnitude (`k`/`m`/`b`/`x`) directly after a number at `$byteOffset`, or `''`. */
+    private function scaleAt(string $text, int $byteOffset): string
+    {
+        $pattern = '/\G[ \t]*('.self::SCALES.')'.self::TERM.'/iu';
+        if (preg_match($pattern, $text, $m, 0, $byteOffset) !== 1) {
+            return '';
+        }
+
+        return self::SCALE_CANON[mb_strtolower($m[1], 'UTF-8')] ?? '';
     }
 
     /** @return list<string> */

@@ -155,11 +155,17 @@ class SubscriptionWebhookController extends Controller
         $previousExpiry = $user->premium_until;
         $productId = (string) ($event['product_id'] ?? 'pro');
         $externalId = (string) ($event['original_transaction_id'] ?? $eventId);
+        $rawTxId = $event['original_transaction_id'] ?? null;
+        $eventTxId = is_string($rawTxId) && trim($rawTxId) !== '' ? $rawTxId : null;
 
         // Enforce configured RevenueCat entitlement when the event includes entitlement_ids.
-        $expectedEntitlement = trim((string) config('services.revenuecat.entitlement_id', 'pro'));
+        $configuredEntitlement = config('services.revenuecat.entitlement_id');
+        $expectedEntitlement = is_string($configuredEntitlement) ? trim($configuredEntitlement) : '';
+        if ($expectedEntitlement === '' && ! FailClosed::allowsMissingConfiguration()) {
+            FailClosed::unavailable('RevenueCat webhook', 'services.revenuecat.entitlement_id');
+        }
         $rawEntitlements = $event['entitlement_ids'] ?? (isset($event['entitlement_id']) ? [$event['entitlement_id']] : null);
-        if (is_array($rawEntitlements) && $expectedEntitlement !== '' && ! in_array($expectedEntitlement, $rawEntitlements, true)) {
+        if (is_array($rawEntitlements) && ($expectedEntitlement === '' || ! in_array($expectedEntitlement, $rawEntitlements, true))) {
             SubscriptionWebhookEvent::create([
                 'event_id' => $eventId,
                 'event_type' => $type,
@@ -212,12 +218,17 @@ class SubscriptionWebhookController extends Controller
             case 'PRODUCT_CHANGE':
             case 'UNCANCELLATION':
             case 'NON_RENEWING_PURCHASE':
+                $sameStoreTx = $eventTxId !== null
+                    && $user->subscription_provider === User::STORE_PROVIDER
+                    && $user->subscription_external_id !== null
+                    && $user->subscription_external_id === $eventTxId;
+
                 $user->grantSubscription(
                     expiresAt: $expiresAt,
                     planId: $productId,
                     provider: 'revenuecat',
                     externalId: $externalId,
-                    allowShorten: $type === 'PRODUCT_CHANGE',
+                    allowShorten: $type === 'PRODUCT_CHANGE' && $sameStoreTx,
                 );
 
                 SubscriptionAuditLog::create([
@@ -267,9 +278,7 @@ class SubscriptionWebhookController extends Controller
             case 'CANCELLATION':
                 // Ignore out-of-order cancellations from a different, older transaction
                 // when the user already holds a newer active store period.
-                $cancelTxId = isset($event['original_transaction_id']) && is_string($event['original_transaction_id']) && $event['original_transaction_id'] !== ''
-                    ? $event['original_transaction_id']
-                    : null;
+                $cancelTxId = $eventTxId;
                 if ($cancelTxId !== null
                     && $user->subscription_provider === User::STORE_PROVIDER
                     && $user->subscription_external_id !== null
@@ -282,12 +291,20 @@ class SubscriptionWebhookController extends Controller
                 if ($expiresAt->isPast()) {
                     $user->revokeStoreSubscription();
                 } else {
+                    $txMatchesOrNull = $cancelTxId === null
+                        || $user->subscription_external_id === null
+                        || $user->subscription_external_id === $cancelTxId;
+                    if ($user->subscription_provider !== User::STORE_PROVIDER
+                        || ! $user->isPremium()
+                        || ! $txMatchesOrNull) {
+                        break;
+                    }
                     // Retain current entitlement until the end of the paid period
                     $user->grantSubscription(
                         expiresAt: $expiresAt,
                         planId: $productId,
                         provider: 'revenuecat',
-                        externalId: $externalId,
+                        externalId: $cancelTxId ?? $user->subscription_external_id ?? $externalId,
                         allowShorten: false,
                     );
                 }

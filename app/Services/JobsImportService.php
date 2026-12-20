@@ -82,7 +82,7 @@ class JobsImportService
         $spreadsheet = $reader->load($path);
         $worksheet = $spreadsheet->getActiveSheet();
         $formatData = in_array($extension, ['csv', 'txt'], true);
-        $data = $worksheet->toArray(null, true, $formatData, false);
+        $data = $worksheet->toArray(null, ! $formatData, $formatData, false);
         if (count($data) < 2) {
             return [];
         }
@@ -309,7 +309,11 @@ class JobsImportService
 
         $string = trim((string) $value);
         foreach (['Y-m-d', 'Y-m-d H:i:s', 'd/m/Y', 'd-m-Y', 'd/m/Y H:i', 'm/d/Y', \DateTimeInterface::ATOM] as $format) {
-            $parsed = Carbon::createFromFormat($format, $string);
+            try {
+                $parsed = Carbon::createFromFormat($format, $string);
+            } catch (\Throwable) {
+                continue;
+            }
             if ($parsed instanceof Carbon) {
                 return $parsed;
             }

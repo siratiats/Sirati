@@ -241,7 +241,7 @@ class JobPostClassifier
     public function remoteOpenToSaudi(?string $requiredLocation): bool
     {
         $required = mb_strtolower(trim((string) $requiredLocation));
-        if ($required === '' || preg_match('/(?<![a-z])(?:except|excluding|exclude|excl|not|outside|without)(?![a-z])/', $required)) {
+        if ($required === '' || preg_match('/(?<![a-z])(?:except|excluding|exclude|excl|not|no|outside|without)(?![a-z])/', $required)) {
             return false;
         }
 
@@ -249,7 +249,7 @@ class JobPostClassifier
             'kingdom of saudi arabia', 'middle east', 'mena', 'emea', 'gcc', 'gulf', 'gulf region'];
         foreach (preg_split('/\s*(?:[,;\/|()\[\]]|\s[–—-]\s|\band\b|&)\s*/u', $required) ?: [] as $place) {
             // "Saudi Arabia only", "Remote – KSA": qualifiers around a place.
-            $place = trim((string) preg_replace('/(?<![a-z])(?:only|remote|fully remote|based|residents?|time ?zones?)(?![a-z])/', ' ', $place), " \t.-–—");
+            $place = trim((string) preg_replace('/(?<![a-z])(?:only|remote|fully remote|based|residents?)(?![a-z])/', ' ', $place), " \t.-–—");
             $place = (string) preg_replace('/\s+/', ' ', $place);
             if (in_array($place, $open, true)) {
                 return true;

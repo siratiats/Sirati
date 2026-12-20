@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\AuthorizesAdmin;
 use App\Http\Controllers\Concerns\EscapesLikeWildcards;
+use App\Http\Controllers\Concerns\ReadsStringInput;
 use App\Http\Controllers\Concerns\RendersAdminPartial;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreCvTemplateRequest;
@@ -16,6 +17,7 @@ class CvTemplateController extends Controller
 {
     use AuthorizesAdmin;
     use EscapesLikeWildcards;
+    use ReadsStringInput;
     use RendersAdminPartial;
 
     public function index(Request $request)
@@ -28,7 +30,7 @@ class CvTemplateController extends Controller
                 ->paginate(12, ['*'], 'templates_page')
                 ->withQueryString(),
             'cvTemplateRenderers' => array_keys(config('cv_templates.renderers', [])),
-            'cvTemplateFilters' => $request->only(['template_q', 'template_status', 'template_direction', 'template_renderer']),
+            'cvTemplateFilters' => $this->stringOnly($request, ['template_q', 'template_status', 'template_direction', 'template_renderer']),
         ]);
     }
 
@@ -127,12 +129,12 @@ class CvTemplateController extends Controller
     private function adminQuery(Request $request)
     {
         return CvTemplate::query()
-            ->when($request->filled('template_q'), fn ($query) => $this->whereAnyLike($query, ['name_en', 'name_ar', 'slug'], (string) $request->input('template_q')))
-            ->when($request->input('template_status') === 'active', fn ($query) => $query->where('is_active', true))
-            ->when($request->input('template_status') === 'inactive', fn ($query) => $query->where('is_active', false))
-            ->when($request->input('template_status') === 'default', fn ($query) => $query->where('is_default', true))
-            ->when($request->filled('template_direction'), fn ($query) => $query->where('language_direction', $request->input('template_direction')))
-            ->when($request->filled('template_renderer'), fn ($query) => $query->where('renderer_key', $request->input('template_renderer')));
+            ->when($this->hasStringInput($request, 'template_q'), fn ($query) => $this->whereAnyLike($query, ['name_en', 'name_ar', 'slug'], $this->stringInput($request, 'template_q')))
+            ->when($this->stringInput($request, 'template_status') === 'active', fn ($query) => $query->where('is_active', true))
+            ->when($this->stringInput($request, 'template_status') === 'inactive', fn ($query) => $query->where('is_active', false))
+            ->when($this->stringInput($request, 'template_status') === 'default', fn ($query) => $query->where('is_default', true))
+            ->when($this->hasStringInput($request, 'template_direction'), fn ($query) => $query->where('language_direction', $this->stringInput($request, 'template_direction')))
+            ->when($this->hasStringInput($request, 'template_renderer'), fn ($query) => $query->where('renderer_key', $this->stringInput($request, 'template_renderer')));
     }
 
     private function storePreview(Request $request, CvTemplate $template): void

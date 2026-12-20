@@ -131,6 +131,23 @@ class AtsScoringService
         'certifications' => '/\b(certif\w*|license\w*|licence\w*|accreditat\w*|credential\w*|awards?)\b|(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:شهادات|دورات(?:\s+تدريبيه)?|اعتماد(?:ات)?|رخص|جوائز)\b/iu',
     ];
 
+    /**
+     * Seniority / rank words that say nothing about the profession; ignored when matching the
+     * target job title against the CV so "Senior Accountant" does not match "Senior Engineer".
+     *
+     * @var list<string>
+     */
+    private const TITLE_SENIORITY_WORDS = [
+        'senior', 'junior', 'lead', 'principal', 'staff', 'chief', 'head', 'associate', 'assistant',
+        'intern', 'trainee', 'entry', 'level', 'executive', 'sr', 'jr',
+        'كبير', 'مساعد', 'متدرب', 'رئيسي',
+    ];
+
+    /**
+     * Metric noun/unit vocabulary shared by quantified-achievement detection (regex alternation).
+     */
+    private const METRIC_UNIT_ALTERNATION = 'users?|clients?|customers?|patients?|students?|employees?|members?|accounts?|cases?|transactions?|orders?|requests?|calls?|tickets?|leads?|subscribers?|beds?|points?|shifts?|resuscitations?|sessions?|packages?|rfis?|مستخدم|عميل|عملاء|مريض|مرضى|طالب|طلاب|موظف|موظفين|معاملة|معاملات|طلب|طلبات|تذكرة|تذاكر|مشترك|مشتركين|صفقة|صفقات|سرير|نقطة|نقاط|حالة|حالات|مطور|مطورين|جلسة|جلسات';
+
     private const ACTION_VERBS = [
         'led', 'managed', 'developed', 'built', 'created', 'increased', 'reduced', 'improved', 'launched', 'optimized', 'implemented', 'analyzed',
         'trained', 'supervised', 'directed', 'designed', 'automated', 'saved', 'negotiated', 'delivered', 'administered', 'resolved', 'instructed', 'coordinated', 'monitored',
@@ -138,6 +155,23 @@ class AtsScoringService
         'دربت', 'أشرفت', 'وجهت', 'صممت', 'أتمتت', 'وفرت', 'فاوضت', 'سلمت', 'أعددت', 'نسقت', 'راقبت', 'حققت', 'ساعدت', 'نظمت',
         'تطوير', 'إدارة', 'تصميم', 'قيادة', 'تحليل', 'تنفيذ', 'بناء', 'تحسين', 'تأسيس', 'إطلاق', 'تدريب', 'تنظيم', 'تنسيق', 'إشراف', 'أتمتة', 'توفير', 'رفع', 'خفض', 'تقديم',
     ];
+
+    /**
+     * A bullet item ("- Built tools") or a role/company line ("Technical Lead - Acme Corp",
+     * "Engineer | Acme") is content, never a section heading.
+     */
+    private static function looksLikeBulletOrRoleLine(string $line): bool
+    {
+        if (preg_match('/^(?:[•▪●◦·]|[\-*–—](?![\-–—*=]))\s*\S/u', $line)) {
+            return true;
+        }
+
+        if (preg_match('/^\d+[.)]\s+\S/u', $line)) {
+            return true;
+        }
+
+        return (bool) preg_match('/\s[\-–—|]\s/u', $line);
+    }
 
     /**
      * Extract sections and their contained lines from resume text.
@@ -161,7 +195,11 @@ class AtsScoringService
             // Check if this line is a section heading:
             // Must be relatively short (<= 45 chars, <= 5 words), without commas or bullet markers
             $matched = null;
-            if (mb_strlen($trimmed) <= 45 && count(preg_split('/\s+/u', $trimmed) ?: []) <= 5 && ! str_contains($trimmed, '،') && ! str_contains($trimmed, ',')) {
+            if (mb_strlen($trimmed) <= 45
+                && count(preg_split('/\s+/u', $trimmed) ?: []) <= 5
+                && ! str_contains($trimmed, '،')
+                && ! str_contains($trimmed, ',')
+                && ! self::looksLikeBulletOrRoleLine($trimmed)) {
                 foreach (self::SECTION_PATTERNS as $name => $pattern) {
                     if (preg_match($pattern, $trimmed) || preg_match($pattern, $normalizedLine)) {
                         $matched = $name;
@@ -446,11 +484,18 @@ class AtsScoringService
         // Preserve the raw coverage BEFORE any bonuses or curve are applied, so the caller can
         // report a clean "you matched X% of terms" number as job_match (SIRATI-91).
         $rawCoverage = $ratio;
-        // Smooth concave/diminishing-returns curve on ratio for the base 18 keyword points.
+        // Smooth concave/diminishing-returns curve on ratio for the base 21 keyword points
+        // (21 + 6 title + 3 early mention = the 30-point criterion maximum, B34).
         $concaveRatio = $ratio > 0 ? (1 - exp(-2.2 * $ratio)) / (1 - exp(-2.2)) : 0.0;
-        $score = (int) round(18 * $concaveRatio);
+        $score = (int) round(21 * $concaveRatio);
 
-        $titleWords = preg_split('/\s+/u', mb_strtolower($jobTitle)) ?: [];
+        // Seniority words ("senior", "lead"...) carry no profession signal: ignore them so a title
+        // like "Senior Accountant" gets no free points from an unrelated "Senior ..." CV.
+        $seniority = array_flip(self::TITLE_SENIORITY_WORDS);
+        $titleWords = array_values(array_filter(
+            preg_split('/\s+/u', mb_strtolower($jobTitle)) ?: [],
+            fn ($word) => ! isset($seniority[trim($word, ".,;:()[]\"'")]),
+        ));
         $titleMatch = collect($titleWords)->contains(fn ($word) => mb_strlen($word) > 3 && str_contains($text, $word));
 
         if ($titleMatch) {
@@ -703,7 +748,7 @@ class AtsScoringService
             'accounting' => 'account\w*',
             'recruitment' => 'recruit\w*',
             'api' => 'apis?|rest(?:ful)?',
-            'sql' => 'mysql|postgresql|sqlite|nosql|sql',
+            'sql' => 'mysql|postgresql|sqlite|sql',
             'backend' => 'backend|back-end|خلفي\w*',
             'frontend' => 'frontend|front-end|أمامي\w*',
             default => null,
@@ -758,7 +803,12 @@ class AtsScoringService
         $skillsContent = trim($extractedSections['skills']['content'] ?? '');
 
         // Check if experience is an identical copy of summary (sham section)
-        $isExpDuplicate = ($summaryContent !== '' && $expContent !== '' && str_contains($expContent, $summaryContent));
+        // Only a sham when the experience body is (near-)identical to the summary: a short summary
+        // merely quoted inside a genuine, much longer Experience section must not discard it.
+        $isExpDuplicate = $summaryContent !== ''
+            && $expContent !== ''
+            && str_contains($expContent, $summaryContent)
+            && mb_strlen($summaryContent) >= 0.8 * mb_strlen($expContent);
 
         if (isset($extractedSections['experience']) && mb_strlen($expContent) >= 20 && ! $isExpDuplicate) {
             $sections['experience'] = true;
@@ -922,7 +972,8 @@ class AtsScoringService
             }
 
             // Exclude lines that are purely date headers (e.g. 2021 – Present, 2018 - 2021)
-            if (preg_match('/^(?:\d{4}\s*[-—–]\s*(?:\d{4}|present|حتى الآن|الآن)?)$/iu', $trimmed)) {
+            if (preg_match('/^(?:\d{4}\s*[-—–]\s*(?:\d{4}|present|حتى الآن|الآن)?)$/iu', $trimmed)
+                || preg_match('/^(?:\d{1,2}[\/.]\d{4}\s*[-—–]\s*(?:\d{1,2}[\/.]\d{4}|present|حتى الآن|الآن)?)$/iu', $trimmed)) {
                 continue;
             }
 
@@ -930,17 +981,28 @@ class AtsScoringService
             // 1. Percentage (e.g. 25%, 30.5%, 25 بالمئة)
             $hasPercentage = (bool) preg_match('/\d+(?:\.\d+)?\s*(?:%|بالمئة|بالمائة|في المائة|في المئة)/u', $trimmed);
             // 2. Currency (e.g. $40M, 3,500,000 SAR, 250,000 ريال)
-            $hasCurrency = (bool) preg_match('/(?:[\$€£]|SAR|AED|USD|ر\.س|ريال)\s*[\d,.]+[kmbt]?\b|\b[\d,.]+\s*(?:SAR|AED|USD|ر\.س|ريال|دولار|k|m|b|مليون|ألف)\b/iu', $trimmed);
+            $hasCurrency = (bool) preg_match('/(?:[\$€£]|SAR|AED|USD|ر\.س|ريال)\s*\d[\d,.]*[kmbt]?\b|(?<![\p{L}\p{N}])\d[\d,.]*\s*(?:SAR|AED|USD|ر\.س|ريال|دولار|k|m|b|مليون|ألف)\b/iu', $trimmed);
             // 3. Multiplier (e.g. 2x, 3x, 3 أضعاف)
             $hasMultiplier = (bool) preg_match('/\b\d+(?:\.\d+)?x\b|\b\d+(?:\.\d+)?\s*(?:ضعف|أضعاف)\b/iu', $trimmed);
             // 4. Quantified duration with metric context (e.g. 15 hours per week, 50+ emergency resuscitations)
             $hasDuration = (bool) preg_match('/\b\d+\+?\s*(?:hours?|hrs?|ساعات|أسابيع|أيام)\b/iu', $trimmed);
 
             // 5. Explicit metric units or quantified objects
-            $hasUnitOrNoun = (bool) preg_match('/\b(users?|clients?|customers?|patients?|students?|employees?|members?|accounts?|cases?|transactions?|orders?|requests?|calls?|tickets?|leads?|subscribers?|beds?|points?|shifts?|resuscitations?|sessions?|packages?|rfis?|مستخدم|عميل|عملاء|مريض|مرضى|طالب|طلاب|موظف|موظفين|معاملة|معاملات|طلب|طلبات|تذكرة|تذاكر|مشترك|مشتركين|صفقة|صفقات|سرير|نقطة|نقاط|حالة|حالات|مطور|مطورين|جلسة|جلسات)\b/iu', $trimmed);
+            $hasUnitOrNoun = (bool) preg_match('/\b('.self::METRIC_UNIT_ALTERNATION.')\b/iu', $trimmed);
 
-            // Check for numbers that are NOT 4-digit years (19xx, 20xx)
-            $nonYearNumbers = preg_replace('/\b(19|20)\d{2}\b/u', '', $trimmed);
+            // Check for numbers that are NOT dates: strip MM/YYYY (and YYYY/MM) tokens first, then
+            // 4-digit years (19xx, 20xx) — except a number directly followed by a metric unit
+            // ("2000 patients" is a count, not a year).
+            $nonYearNumbers = preg_replace(
+                '/(?<!\d)(?:0?[1-9]|1[0-2])\s*[\/.]\s*(?:19|20)\d{2}(?!\d)|(?<!\d)(?:19|20)\d{2}\s*[\/.]\s*(?:0?[1-9]|1[0-2])(?!\d)/u',
+                ' ',
+                $trimmed,
+            ) ?? $trimmed;
+            $nonYearNumbers = preg_replace(
+                '/\b(19|20)\d{2}\b(?!\s*(?:'.self::METRIC_UNIT_ALTERNATION.')\b)/iu',
+                '',
+                $nonYearNumbers,
+            ) ?? $nonYearNumbers;
             $hasNumber = (bool) preg_match('/\b\d+(?:\.\d+)?\+?\b/u', $nonYearNumbers);
 
             $hasActionVerb = $this->lineHasActionVerb($trimmed);
@@ -958,7 +1020,7 @@ class AtsScoringService
         $score = 0;
         $normalized = self::normalizeArabic($resumeText);
 
-        if (preg_match('/\b(bachelor\w*|master\w*|phd\w*|mba\w*|bsc\w*|msc\w*|bsn\w*|pharm\w*|بكالوريوس|ماجستير|دكتوراه)\b/iu', $resumeText)
+        if (preg_match('/\b(bachelor\w*|master\w*|phd\w*|mba\w*|bsc\w*|msc\w*|bsn\w*|pharm\.?\s?d|b\.?\s?pharm\w*|m\.?\s?pharm\w*|doctor\s+of\s+pharmacy|بكالوريوس|ماجستير|دكتوراه)\b/iu', $resumeText)
             || preg_match('/(?:وال|بال|لل|ال|و|ب|ل)?(?:بكالوريوس|ماجستير|دكتوراه)/u', $normalized)) {
             $score += 4;
         } elseif (preg_match('/\b(diploma\w*|associate\w*|degrees?|دبلوم)\b/iu', $resumeText)
@@ -970,7 +1032,7 @@ class AtsScoringService
             $score += 1;
         }
 
-        if (preg_match('/\b(certif\w*|license\w*|licence\w*|accreditat\w*|credential\w*|awards?|google|aws|pmp|cpa|cfa|cma|cpd|microsoft|salesforce|hubspot|meta|scfhs|bls|acls|cpr|osha|sce|etec|شهادة|اعتماد)\b/iu', $resumeText)
+        if (preg_match('/\b(certif\w*|license\w*|licence\w*|accreditat\w*|credential\w*|awards?|(?:google|microsoft|aws|amazon\s+web\s+services|salesforce|hubspot|meta)\s+(?:certified|certificate|certification|associate|practitioner|solutions?\s+architect)|pmp|cpa|cfa|cma|cpd|scfhs|bls|acls|cpr|osha|sce|etec|شهادة|اعتماد)\b/iu', $resumeText)
             || preg_match('/(?:وال|بال|لل|ال|و|ب|ل)?(?:شهاده|شهادات|اعتماد|رخصه|ترخيص)/u', $normalized)) {
             $score += 5;
         }

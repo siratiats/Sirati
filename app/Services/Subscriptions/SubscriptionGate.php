@@ -7,6 +7,7 @@ use App\Models\CvAnalysis;
 use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Services\I18n\ServerText;
+use App\Support\Conf;
 use App\Support\FailClosed;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -134,45 +135,38 @@ class SubscriptionGate
 
     public function dailyCvLimit(): ?int
     {
-        return $this->parseNullableNonNegativeInt(config('monetization.free.daily_cv_generations'));
+        return Conf::quota(
+            'monetization.free.daily_cv_generations',
+            'Daily CV quota',
+            'FREE_DAILY_CV_GENERATIONS',
+        );
     }
 
     public function dailyCvEditLimit(): ?int
     {
-        return $this->parseNullableNonNegativeInt(config('monetization.free.daily_cv_edit_regenerations'));
+        return Conf::quota(
+            'monetization.free.daily_cv_edit_regenerations',
+            'Daily CV edit quota',
+            'FREE_DAILY_CV_EDIT_REGENERATIONS',
+        );
     }
 
     public function dailyAnalysisLimit(): ?int
     {
-        return $this->parseNullableNonNegativeInt(config('monetization.free.daily_analyses'));
+        return Conf::quota(
+            'monetization.free.daily_analyses',
+            'Daily analysis quota',
+            'FREE_DAILY_ANALYSES',
+        );
     }
 
     public function freeImproverSuggestionsLimit(): int
     {
-        $parsed = $this->parseNullableNonNegativeInt(
-            config('monetization.free.cv_improver_free_suggestions', 3)
-        );
-
-        return $parsed ?? 3;
-    }
-
-    private function parseNullableNonNegativeInt(mixed $value): ?int
-    {
-        if ($value === null) {
-            return null;
-        }
-        if (is_string($value)) {
-            $trimmed = trim($value);
-            if ($trimmed === '' || strcasecmp($trimmed, 'null') === 0) {
-                return null;
-            }
-            $value = $trimmed;
-        }
-        $parsed = is_int($value) || is_string($value)
-            ? filter_var($value, FILTER_VALIDATE_INT)
-            : false;
-
-        return $parsed === false ? null : max(0, (int) $parsed);
+        return Conf::quota(
+            'monetization.free.cv_improver_free_suggestions',
+            'CV improver quota',
+            'FREE_CV_IMPROVER_SUGGESTIONS',
+        ) ?? 3;
     }
 
     public function jobMatchDailyLimit(): int
@@ -409,8 +403,15 @@ class SubscriptionGate
             return;
         }
 
-        if ($user === null || $limit === null) {
+        if ($user === null) {
             return;
+        }
+
+        if ($limit === null) {
+            if (FailClosed::allowsMissingConfiguration()) {
+                return;
+            }
+            $limit = 0;
         }
 
         $used = $usedToday($user);

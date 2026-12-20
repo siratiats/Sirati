@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\AuthorizesAdmin;
 use App\Http\Controllers\Concerns\EscapesLikeWildcards;
+use App\Http\Controllers\Concerns\ReadsStringInput;
 use App\Http\Controllers\Concerns\RendersAdminPartial;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreEducationContentRequest;
@@ -14,6 +15,7 @@ class EducationController extends Controller
 {
     use AuthorizesAdmin;
     use EscapesLikeWildcards;
+    use ReadsStringInput;
     use RendersAdminPartial;
 
     public function index(Request $request)
@@ -27,7 +29,7 @@ class EducationController extends Controller
                 ->latest()
                 ->paginate(25, ['*'], 'education_page')
                 ->withQueryString(),
-            'educationFilters' => $request->only(['education_q', 'education_language', 'education_type', 'education_published', 'education_featured']),
+            'educationFilters' => $this->stringOnly($request, ['education_q', 'education_language', 'education_type', 'education_published', 'education_featured']),
         ]);
     }
 
@@ -65,10 +67,10 @@ class EducationController extends Controller
     private function adminQuery(Request $request)
     {
         return EducationContent::query()
-            ->when($request->filled('education_q'), fn ($query) => $this->whereAnyLike($query, ['title', 'body', 'target_role'], (string) $request->input('education_q')))
-            ->when($request->filled('education_language'), fn ($query) => $query->where('language', $request->input('education_language')))
-            ->when($request->filled('education_type'), fn ($query) => $query->where('type', $request->input('education_type')))
-            ->when($request->filled('education_published'), fn ($query) => $query->where('is_published', $request->input('education_published') === '1'))
-            ->when($request->filled('education_featured'), fn ($query) => $query->where('is_featured', $request->input('education_featured') === '1'));
+            ->when($this->hasStringInput($request, 'education_q'), fn ($query) => $this->whereAnyLike($query, ['title', 'body', 'target_role'], $this->stringInput($request, 'education_q')))
+            ->when($this->hasStringInput($request, 'education_language'), fn ($query) => $query->where('language', $this->stringInput($request, 'education_language')))
+            ->when($this->hasStringInput($request, 'education_type'), fn ($query) => $query->where('type', $this->stringInput($request, 'education_type')))
+            ->when($this->hasStringInput($request, 'education_published'), fn ($query) => $query->where('is_published', $this->stringInput($request, 'education_published') === '1'))
+            ->when($this->hasStringInput($request, 'education_featured'), fn ($query) => $query->where('is_featured', $this->stringInput($request, 'education_featured') === '1'));
     }
 }

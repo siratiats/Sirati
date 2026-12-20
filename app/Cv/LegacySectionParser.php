@@ -131,7 +131,8 @@ final class LegacySectionParser
             if (preg_match('/^(?:language|lang|اللغة|لغة)$/iu', $name) === 1) {
                 $words = preg_split('/\s+/u', $level, 2) ?: [$level];
                 $name = trim($words[0]);
-                $level = trim($words[1] ?? '', " \t-–—,،");
+                // Unicode-aware: a byte-wise trim() charlist holding "–—،" strips UTF-8 lead/continuation bytes of Arabic letters.
+                $level = (string) preg_replace('/^[\s\-–—,،]+|[\s\-–—,،]+$/u', '', $words[1] ?? '');
             }
             if ($name === '') {
                 continue;
@@ -186,7 +187,7 @@ final class LegacySectionParser
      */
     public static function markdownSections(string $markdown): array
     {
-        $markdown = trim($markdown);
+        $markdown = self::unicodeTrim($markdown);
         if ($markdown === '') {
             return [];
         }
@@ -197,18 +198,19 @@ final class LegacySectionParser
         foreach ($parts as $index => $part) {
             // Text before the first "##" is the name/contact header, never a custom section.
             $isPreamble = $index === 0 && preg_match('/^##\s+/u', $markdown) !== 1;
-            $part = trim($part);
+            // The preamble is the name/contact header: it never feeds any section, not even a "summary".
+            if ($isPreamble) {
+                continue;
+            }
+            $part = self::unicodeTrim($part);
             if ($part === '') {
                 continue;
             }
             $newline = strpos($part, "\n");
-            $heading = trim($newline === false ? $part : substr($part, 0, $newline));
-            $body = $newline === false ? '' : trim(substr($part, $newline + 1));
+            $heading = self::unicodeTrim($newline === false ? $part : substr($part, 0, $newline));
+            $body = $newline === false ? '' : self::unicodeTrim(substr($part, $newline + 1));
             $key = self::sectionKey($heading);
             if ($key === 'custom') {
-                if ($isPreamble) {
-                    continue;
-                }
                 $body = self::stripEditorial($body);
                 if ($body !== '' && ! self::isEditorialLine($heading)) {
                     $sections['custom'][] = ['title' => trim($heading, " \t:#*"), 'body' => $body];
@@ -220,10 +222,21 @@ final class LegacySectionParser
                 continue;
             }
             // e.g. "Professional Experience" + "Volunteer Experience" both feed experience.
-            $sections[$key] = isset($sections[$key]) && $body !== '' ? $sections[$key]."\n\n".$body : $body;
+            // A repeated heading with an empty body must never wipe what an earlier one collected.
+            if (! isset($sections[$key])) {
+                $sections[$key] = $body;
+            } elseif ($body !== '') {
+                $sections[$key] = $sections[$key] === '' ? $body : $sections[$key]."\n\n".$body;
+            }
         }
 
         return $sections;
+    }
+
+    /** Whole-character trim of Unicode whitespace; never cuts inside a multibyte sequence. */
+    private static function unicodeTrim(string $text): string
+    {
+        return (string) preg_replace('/^\s+|\s+$/u', '', $text);
     }
 
     public static function stripEditorial(string $text): string
@@ -328,7 +341,8 @@ final class LegacySectionParser
             startDate: $header['start'],
             endDate: $header['is_current'] ? null : $header['end'],
             isCurrent: $header['is_current'],
-            narrative: LocalizedText::forLanguage($language, $extra),
+            // "BSc | University | GPA 3.9": the third slot has no dedicated field, so it leads the details.
+            narrative: LocalizedText::forLanguage($language, trim(implode("\n", array_filter([$header['location'], $extra], fn (string $part): bool => $part !== '')))),
         );
     }
 

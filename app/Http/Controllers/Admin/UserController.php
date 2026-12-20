@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\AuthorizesAdmin;
 use App\Http\Controllers\Concerns\EscapesLikeWildcards;
+use App\Http\Controllers\Concerns\ReadsStringInput;
 use App\Http\Controllers\Controller;
 use App\Models\JobMatch;
 use App\Models\SubscriptionAuditLog;
@@ -17,13 +18,14 @@ class UserController extends Controller
 {
     use AuthorizesAdmin;
     use EscapesLikeWildcards;
+    use ReadsStringInput;
 
     public function index(Request $request)
     {
         $this->authorizeAdmin($request);
 
         $filters = [
-            'q' => trim((string) $request->query('q', '')),
+            'q' => trim($this->queryString($request, 'q')),
             'premium' => in_array($request->query('premium'), ['yes', 'no'], true) ? $request->query('premium') : '',
             'verified' => in_array($request->query('verified'), ['yes', 'no'], true) ? $request->query('verified') : '',
         ];
@@ -70,7 +72,7 @@ class UserController extends Controller
         $validated = $request->validate([
             'days' => ['nullable', 'integer', 'min:1', 'max:3650'],
             'plan_id' => ['nullable', 'string', 'max:100'],
-            'reason' => ['nullable', 'string', 'max:500'],
+            'reason' => ['nullable', 'string', 'max:255'],
         ]);
 
         $days = (int) ($validated['days'] ?? 30);
@@ -119,7 +121,7 @@ class UserController extends Controller
         $this->authorizeAdmin($request);
 
         $validated = $request->validate([
-            'reason' => ['nullable', 'string', 'max:500'],
+            'reason' => ['nullable', 'string', 'max:255'],
         ]);
 
         $previousUntil = $user->premium_until;

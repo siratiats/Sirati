@@ -7,6 +7,7 @@ use App\Services\Admin\AdminAllowList;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class StoreCvTemplateRequest extends FormRequest
 {
@@ -18,11 +19,26 @@ class StoreCvTemplateRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         if (! filled($this->input('slug'))) {
-            $derived = Str::slug((string) ($this->input('name_en') ?: $this->input('name_ar')));
+            $name = $this->input('name_en') ?: $this->input('name_ar');
+            $derived = is_string($name) ? Str::slug($name) : '';
             if ($derived !== '') {
                 $this->merge(['slug' => $derived]);
             }
         }
+    }
+
+    /**
+     * A name without Latin letters or digits cannot derive a slug; a new template then needs one.
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                if ($this->route('cvTemplate') === null && ! filled($this->input('slug')) && ! $validator->errors()->has('slug')) {
+                    $validator->errors()->add('slug', 'The slug field is required when the template name has no Latin letters or digits.');
+                }
+            },
+        ];
     }
 
     /**
@@ -74,7 +90,7 @@ class StoreCvTemplateRequest extends FormRequest
     {
         $validated = $this->validated();
 
-        $validated['slug'] = $validated['slug'] ?: Str::slug($validated['name_en'] ?: $validated['name_ar']);
+        $validated['slug'] = ($validated['slug'] ?? '') ?: ($template?->slug ?? '') ?: Str::slug($validated['name_en'] ?: $validated['name_ar']);
         $validated['supported_sections'] = array_values($validated['supported_sections'] ?? []);
         $validated['color_tokens'] = array_filter([
             'primary' => $validated['primary_color'] ?? null,

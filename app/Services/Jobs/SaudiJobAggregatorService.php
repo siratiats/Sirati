@@ -288,7 +288,7 @@ class SaudiJobAggregatorService
             $postSlug = $pm[1]; // e.g. "jobmag/124146"
             $externalId = (string) (explode('/', $postSlug)[1] ?? $postSlug);
 
-            if (! preg_match('/<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)<\/div>/s', $part, $tm)) {
+            if (! preg_match('/<div class="tgme_widget_message_text(?![^"]*js-message_reply_text)[^"]*"[^>]*>(.*?)<\/div>/s', $part, $tm)) {
                 continue;
             }
 
@@ -336,7 +336,7 @@ class SaudiJobAggregatorService
             // Published timestamp
             $pubDate = now();
             if (preg_match('/<time[^>]*datetime="([^"]+)"/', $part, $dm)) {
-                $pubDate = Carbon::parse($dm[1]);
+                $pubDate = $this->parsePublishedAt($dm[1]);
             }
 
             $title = $this->classifier->titleFrom($cleanText);
@@ -788,72 +788,86 @@ class SaudiJobAggregatorService
         $rejected = [];
         $withApply = 0;
 
-        foreach ($cities as $cityQuery) {
-            $response = Http::timeout(25)
-                ->acceptJson()
-                ->post("https://jooble.org/api/{$apiKey}", [
-                    'keywords' => '',
-                    'location' => $cityQuery,
-                    'page' => 1,
-                ]);
+        try {
+            $successfulCalls = 0;
+            foreach ($cities as $cityQuery) {
+                $response = Http::timeout(25)
+                    ->acceptJson()
+                    ->post("https://jooble.org/api/{$apiKey}", [
+                        'keywords' => '',
+                        'location' => $cityQuery,
+                        'page' => 1,
+                    ]);
 
-            if (! $response->successful()) {
-                continue;
-            }
-
-            $jobs = $response->json('jobs');
-            if (! is_array($jobs)) {
-                continue;
-            }
-
-            foreach (array_slice($jobs, 0, 25) as $item) {
-                $title = trim((string) ($item['title'] ?? ''));
-                $applyUrl = trim((string) ($item['link'] ?? ''));
-                if ($title === '' || ! $this->applyLinks->isAllowedApplyUrl($applyUrl)) {
+                if (! $response->successful()) {
                     continue;
                 }
 
-                $fetched++;
-                $company = trim((string) ($item['company'] ?? ''));
-                $location = trim((string) ($item['location'] ?? $cityQuery));
-                $markdown = $this->applyLinks->htmlToMarkdown((string) ($item['snippet'] ?? ''));
-                $cleanBody = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
-                $pubDate = $this->parsePublishedAt($item['updated'] ?? null);
-                if ($this->isTooOld($pubDate)) {
-                    $rejected['expired'] = ($rejected['expired'] ?? 0) + 1;
+                $successfulCalls++;
+                $jobs = $response->json('jobs');
+                if (! is_array($jobs)) {
                     continue;
                 }
-                $match = $this->matcher->match($title, $cleanBody, $location);
 
-                $jobData = [
-                    'language' => $this->classifier->languageOf($title."\n".$cleanBody),
-                    'title' => Str::limit($title, 180, ''),
-                    'company' => $company !== '' ? Str::limit($company, 160, '') : null,
-                    'location' => Str::limit($location, 160, ''),
-                    'body' => $cleanBody !== '' ? $cleanBody : $title,
-                    'url' => $applyUrl,
-                    'apply_url' => $applyUrl,
-                    'apply_email' => null,
-                    'published_at' => $pubDate,
-                    'valid_from' => $pubDate->toDateString(),
-                    'valid_until' => $pubDate->copy()->addDays(30)->toDateString(),
-                    'is_published' => true,
-                    'source' => 'direct',
-                    'external_source' => $feed['source'],
-                    'external_id' => (string) ($item['id'] ?? md5($applyUrl)),
-                    'job_title_id' => $match['job_title_id'],
-                    'category' => $match['category'],
-                    'city' => $match['city'],
-                    'is_remote' => $match['is_remote'],
-                ];
+                foreach (array_slice($jobs, 0, 25) as $item) {
+                    $title = trim((string) ($item['title'] ?? ''));
+                    $applyUrl = trim((string) ($item['link'] ?? ''));
+                    if ($title === '' || ! $this->applyLinks->isAllowedApplyUrl($applyUrl)) {
+                        continue;
+                    }
 
-                $withApply++;
-                match ($this->persistAggregatedJob($jobData)) {
-                    'created' => $created++,
-                    'updated' => $updated++,
-                    default => null,
-                };
+                    $fetched++;
+                    $company = trim((string) ($item['company'] ?? ''));
+                    $location = trim((string) ($item['location'] ?? $cityQuery));
+                    $markdown = $this->applyLinks->htmlToMarkdown((string) ($item['snippet'] ?? ''));
+                    $cleanBody = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
+                    $pubDate = $this->parsePublishedAt($item['updated'] ?? null);
+                    if ($this->isTooOld($pubDate)) {
+                        $rejected['expired'] = ($rejected['expired'] ?? 0) + 1;
+                        continue;
+                    }
+                    $match = $this->matcher->match($title, $cleanBody, $location);
+
+                    $jobData = [
+                        'language' => $this->classifier->languageOf($title."\n".$cleanBody),
+                        'title' => Str::limit($title, 180, ''),
+                        'company' => $company !== '' ? Str::limit($company, 160, '') : null,
+                        'location' => Str::limit($location, 160, ''),
+                        'body' => $cleanBody !== '' ? $cleanBody : $title,
+                        'url' => $applyUrl,
+                        'apply_url' => $applyUrl,
+                        'apply_email' => null,
+                        'published_at' => $pubDate,
+                        'valid_from' => $pubDate->toDateString(),
+                        'valid_until' => $pubDate->copy()->addDays(30)->toDateString(),
+                        'is_published' => true,
+                        'source' => 'direct',
+                        'external_source' => $feed['source'],
+                        'external_id' => (string) ($item['id'] ?? md5($applyUrl)),
+                        'job_title_id' => $match['job_title_id'],
+                        'category' => $match['category'],
+                        'city' => $match['city'],
+                        'is_remote' => $match['is_remote'],
+                    ];
+
+                    $withApply++;
+                    match ($this->persistAggregatedJob($jobData)) {
+                        'created' => $created++,
+                        'updated' => $updated++,
+                        default => null,
+                    };
+                }
             }
+
+            if ($successfulCalls === 0) {
+                throw new \RuntimeException('Jooble API: every request failed (no successful HTTP response).');
+            }
+        } catch (\Throwable $e) {
+            $sanitized = $this->redactSecret($e->getMessage(), $apiKey);
+            throw new \RuntimeException(
+                $sanitized !== '' ? $sanitized : 'Jooble API request failed.',
+                (int) $e->getCode(),
+            );
         }
 
         $this->recordFeedRun($feed['source'], $fetched, $rejected, $withApply);
@@ -939,7 +953,11 @@ class SaudiJobAggregatorService
             $markdown = $this->applyLinks->htmlToMarkdown((string) ($item['description'] ?? ''));
             $cleanDesc = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
             $urlLink = trim((string) ($item['url'] ?? ''));
-            $pubDate = ! empty($item['publication_date']) ? Carbon::parse((string) $item['publication_date']) : now();
+            $pubDate = $this->parsePublishedAt($item['publication_date'] ?? null);
+            if ($this->isTooOld($pubDate)) {
+                $rejected['expired'] = ($rejected['expired'] ?? 0) + 1;
+                continue;
+            }
 
             $match = $this->matcher->match($title, $cleanDesc !== '' ? $cleanDesc : $markdown, 'remote');
             $directUrl = $this->applyLinks->isAllowedApplyUrl($urlLink) ? $urlLink : null;
@@ -1029,7 +1047,7 @@ class SaudiJobAggregatorService
             $link = trim((string) $item->link);
             $markdown = $this->applyLinks->htmlToMarkdown((string) $item->description);
             $cleanDesc = Str::limit($this->applyLinks->sanitizeBodyForDisplay($markdown), 3000, '');
-            $pubDate = ! empty($item->pubDate) ? Carbon::parse((string) $item->pubDate) : now();
+            $pubDate = $this->parsePublishedAt((string) $item->pubDate);
             $guid = ! empty($item->guid) ? trim((string) $item->guid) : md5($link ?: $title);
 
             if ($title === '') continue;
@@ -1145,20 +1163,24 @@ class SaudiJobAggregatorService
         $hasApply = $jobData['apply_url'] !== null || $jobData['apply_email'] !== null;
 
         if ($existing === null && $jobData['fingerprint'] !== null) {
-            $original = JobNews::query()
+            $candidates = JobNews::query()
                 ->active()
                 ->where('fingerprint', $jobData['fingerprint'])
                 ->orderBy('id')
-                ->first();
+                ->get();
 
             // Different apply destinations mean different vacancies (e.g. two
-            // requisitions with the same title): never merge those.
-            $originalDestination = $original?->apply_url ?? $original?->apply_email;
+            // requisitions with the same title): never merge those. Every active
+            // row sharing the fingerprint is checked, not just the oldest.
             $newDestination = $jobData['apply_url'] ?? $jobData['apply_email'];
-            $conflict = $originalDestination !== null && $newDestination !== null
-                && JobNews::normalizeDestination($originalDestination) !== JobNews::normalizeDestination($newDestination);
+            $original = $candidates->first(function (JobNews $candidate) use ($newDestination) {
+                $candidateDestination = $candidate->apply_url ?? $candidate->apply_email;
 
-            if ($original !== null && ! $conflict) {
+                return ! ($candidateDestination !== null && $newDestination !== null
+                    && JobNews::normalizeDestination($candidateDestination) !== JobNews::normalizeDestination($newDestination));
+            });
+
+            if ($original !== null) {
                 if ($hasApply && $original->apply_url === null && $original->apply_email === null) {
                     $original->forceFill([
                         'apply_url' => $jobData['apply_url'],
@@ -1254,6 +1276,27 @@ class SaudiJobAggregatorService
         Cache::put("job_feed:{$source}:last_fetched_count", $fetched, now()->addDays(7));
         Cache::forget("job_feed:{$source}:consecutive_failures");
         Cache::forget("job_feed:{$source}:consecutive_zero_fetches");
+        Cache::forget("job_feed:{$source}:last_error");
+        Cache::forget("job_feed:{$source}:last_failure_at");
+        Cache::forget("job_feed:{$source}:last_warning");
+        Cache::forget("job_feed:{$source}:last_warning_at");
+    }
+
+    private function redactSecret(string $message, string $secret): string
+    {
+        if ($secret === '') {
+            return $message;
+        }
+
+        $message = str_replace($secret, '[REDACTED]', $message);
+
+        foreach (array_unique([rawurlencode($secret), urlencode($secret)]) as $encoded) {
+            if ($encoded !== '' && $encoded !== $secret) {
+                $message = str_ireplace($encoded, '[REDACTED]', $message);
+            }
+        }
+
+        return $message;
     }
 
     public function recordFeedWarning(string $source, string $reason): void

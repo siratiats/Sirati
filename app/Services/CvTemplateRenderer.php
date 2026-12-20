@@ -318,7 +318,7 @@ class CvTemplateRenderer
                             template: $template,
                             language: $language,
                             watermark: false,
-                            arrangedSections: $arrangedSections !== [] ? $arrangedSections : null,
+                            arrangedSections: $arrangedSections,
                             avatarPath: null,
                         ),
                         'cacheable' => true,
@@ -540,18 +540,23 @@ class CvTemplateRenderer
             $this->formatPdfText($location, $language),
         ], fn (string $value): bool => trim($value) !== ''));
 
-        $bodyMarkdown = $this->bodyMarkdown($generatedCv, $resolved, $language);
-        $contentHtml = $this->markdownRenderer->render(
-            $bodyMarkdown,
-            $language,
-            $generatedCv->id,
-        );
-
+        $rawSections = $this->stripEditorialFromSections($resolved->toStructuredSections());
         $structuredSections = $this->arrangeSections(
-            $this->stripEditorialFromSections($resolved->toStructuredSections()),
+            $rawSections,
             $template,
             $language,
         );
+
+        if ($structuredSections === [] && $rawSections !== []) {
+            $contentHtml = '';
+        } else {
+            $bodyMarkdown = $this->bodyMarkdown($generatedCv, $resolved, $language);
+            $contentHtml = $this->markdownRenderer->render(
+                $bodyMarkdown,
+                $language,
+                $generatedCv->id,
+            );
+        }
 
         return [
             'style' => $this->styleFor($template),
@@ -798,9 +803,16 @@ class CvTemplateRenderer
 
     private function bodyMarkdown(GeneratedCv $generatedCv, ?ResolvedCvDocument $resolved = null, ?string $language = null): string
     {
+        $cvLanguage = $generatedCv->language === 'en' ? 'en' : 'ar';
+        $targetLanguage = $language !== null ? ($language === 'en' ? 'en' : 'ar') : $cvLanguage;
+        $languageOverridden = $targetLanguage !== $cvLanguage;
+
         $markdown = (string) $generatedCv->generated_markdown;
-        if (trim($markdown) === '' && $resolved !== null) {
-            $markdown = $resolved->toMarkdown();
+        if ($resolved !== null && ($languageOverridden || trim($markdown) === '')) {
+            $resolvedMarkdown = $resolved->toMarkdown();
+            if (trim($resolvedMarkdown) !== '') {
+                $markdown = $resolvedMarkdown;
+            }
         }
 
         $fullName = $resolved?->fullName ?: (string) $generatedCv->full_name;
