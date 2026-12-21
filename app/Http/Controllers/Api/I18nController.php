@@ -12,12 +12,12 @@ use Illuminate\Http\Response;
 /** Public, read-only label bundles for the mobile app (published values of enabled languages only). */
 class I18nController extends Controller
 {
-    public function languages(): JsonResponse
+    public function languages(Request $request): JsonResponse|Response
     {
-        $languages = AppLanguage::query()->enabled()->ordered()->get();
+        $languages = AppLanguage::cachedEnabled();
         $default = $languages->firstWhere('is_default', true) ?? $languages->first();
 
-        return response()->json([
+        $payload = [
             'default' => $default?->code,
             'data' => $languages->map(fn (AppLanguage $language) => [
                 'code' => $language->code,
@@ -26,8 +26,20 @@ class I18nController extends Controller
                 'direction' => $language->direction,
                 'fallback' => $language->effectiveFallback(),
                 'version' => (int) $language->version,
-            ])->values(),
-        ], 200, [], JSON_UNESCAPED_UNICODE);
+            ])->values()->all(),
+        ];
+
+        $etag = '"languages-'.substr(sha1(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16).'"';
+        $headers = [
+            'ETag' => $etag,
+            'Cache-Control' => 'public, max-age='.(int) config('i18n.strings_max_age', 300),
+        ];
+
+        if ($this->matchesEtag((string) $request->header('If-None-Match', ''), $etag)) {
+            return response('', 304, $headers);
+        }
+
+        return response()->json($payload, 200, $headers, JSON_UNESCAPED_UNICODE);
     }
 
     public function strings(Request $request, string $code, TranslationPublisher $publisher): JsonResponse|Response

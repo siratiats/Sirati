@@ -6,6 +6,7 @@ use App\Services\Cities\CityResolver;
 use App\Services\Jobs\ApplyLinkExtractor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class JobNews extends Model
@@ -80,8 +81,54 @@ class JobNews extends Model
         ];
     }
 
+    public static function latestNewsCacheKey(string $language): string
+    {
+        return "mobile.latest_news.{$language}.v1";
+    }
+
+    public static function sanitizedBodyCacheKey(int $id, int $updatedAtTimestamp): string
+    {
+        return "job_news_sanitized:{$id}:{$updatedAtTimestamp}";
+    }
+
+    public static function flushLatestNewsCache(): void
+    {
+        foreach (['ar', 'en'] as $language) {
+            Cache::forget(self::latestNewsCacheKey($language));
+        }
+    }
+
+    public static function flushSanitizedBodyCache(self $job): void
+    {
+        $timestamps = [];
+        if ($job->updated_at !== null) {
+            $timestamps[] = $job->updated_at->getTimestamp();
+        }
+        $originalUpdatedAt = $job->getOriginal('updated_at');
+        if ($originalUpdatedAt instanceof \DateTimeInterface) {
+            $timestamps[] = $originalUpdatedAt->getTimestamp();
+        } elseif (is_string($originalUpdatedAt) && $originalUpdatedAt !== '') {
+            $parsed = strtotime($originalUpdatedAt);
+            if ($parsed !== false) {
+                $timestamps[] = $parsed;
+            }
+        }
+
+        foreach (array_unique($timestamps) as $timestamp) {
+            Cache::forget(self::sanitizedBodyCacheKey((int) $job->id, (int) $timestamp));
+        }
+    }
+
     protected static function booted(): void
     {
+        $flush = static function (self $job): void {
+            self::flushLatestNewsCache();
+            self::flushSanitizedBodyCache($job);
+        };
+
+        static::saved($flush);
+        static::deleted($flush);
+
         static::saving(function (self $job): void {
             $location = trim((string) $job->location);
             $city = trim((string) $job->city);

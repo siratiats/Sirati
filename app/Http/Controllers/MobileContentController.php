@@ -20,8 +20,9 @@ use App\Services\Jobs\ApplyLinkExtractor;
 use App\Services\Jobs\JobProfileMatcherService;
 use App\Services\Jobs\SaudiCities;
 use App\Services\Subscriptions\SubscriptionGate;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
@@ -29,6 +30,8 @@ use Illuminate\Support\Facades\URL;
 
 class MobileContentController extends Controller
 {
+    private ?bool $citiesTableExists = null;
+
     public function dashboard(Request $request): array
     {
         $language = $this->language($request);
@@ -76,20 +79,31 @@ class MobileContentController extends Controller
      */
     private function latestNews(string $language): ?array
     {
-        $item = JobNews::query()
-            ->where(fn ($q) => $q->where('language', $language)->orWhereNotNull('external_source'))
-            ->active()
-            ->whereNotNull('published_at')
-            ->latest('published_at')
-            ->latest('id')
-            ->first();
+        // Wrapped in an array because Cache::remember() treats bare null as a miss.
+        $cached = Cache::remember(
+            JobNews::latestNewsCacheKey($language),
+            now()->addMinutes(5),
+            static function () use ($language): array {
+                $item = JobNews::query()
+                    ->where(fn ($q) => $q->where('language', $language)->orWhereNotNull('external_source'))
+                    ->active()
+                    ->whereNotNull('published_at')
+                    ->latest('published_at')
+                    ->latest('id')
+                    ->first();
 
-        return $item === null ? null : [
-            'id' => $item->id,
-            'title' => $item->title,
-            'location' => $item->location,
-            'published_at' => $item->published_at->toISOString(),
-        ];
+                return [
+                    'item' => $item === null ? null : [
+                        'id' => $item->id,
+                        'title' => $item->title,
+                        'location' => $item->location,
+                        'published_at' => $item->published_at->toISOString(),
+                    ],
+                ];
+            }
+        );
+
+        return $cached['item'] ?? null;
     }
 
     /**
@@ -180,7 +194,7 @@ class MobileContentController extends Controller
         ];
     }
 
-    public function jobTitles(): AnonymousResourceCollection
+    public function jobTitles(Request $request): JsonResponse|Response
     {
         $titles = Cache::remember(JobTitle::ACTIVE_CACHE_KEY, now()->addDay(), function () {
             return JobTitle::query()
@@ -190,10 +204,10 @@ class MobileContentController extends Controller
                 ->get();
         });
 
-        return JobTitleResource::collection($titles);
+        return $this->withEtag($request, JobTitleResource::collection($titles)->toResponse($request), 86400);
     }
 
-    public function cities(): AnonymousResourceCollection
+    public function cities(Request $request): JsonResponse|Response
     {
         $cities = Cache::remember('mobile.cities.active.v1', now()->addDay(), function () {
             return City::query()
@@ -202,40 +216,60 @@ class MobileContentController extends Controller
                 ->get();
         });
 
-        return CityResource::collection($cities);
+        return $this->withEtag($request, CityResource::collection($cities)->toResponse($request), 86400);
     }
 
-    public function cvTemplates(Request $request): array
+    public function cvTemplates(Request $request): JsonResponse|Response
     {
         $language = $this->language($request);
 
-        $items = CvTemplate::query()
-            ->active()
-            ->ordered()
-            ->get()
-            ->filter(fn (CvTemplate $template): bool => $template->supportsLanguage($language))
-            ->map(fn (CvTemplate $template): array => [
-                'id' => $template->id,
-                'slug' => $template->slug,
-                'name' => $template->displayName($language),
-                'name_ar' => $template->name_ar,
-                'name_en' => $template->name_en,
-                'preview_image_url' => $template->preview_image_path ? asset('storage/'.$template->preview_image_path) : null,
-                'language_direction' => $template->language_direction,
-                'supported_languages' => $template->supported_languages ?: ['ar', 'en'],
-                'supported_sections' => $template->supported_sections ?: [],
-                'is_default' => $template->is_default,
-                'is_premium' => $template->isPremium(),
+        $templates = Cache::remember(CvTemplate::ACTIVE_CACHE_KEY, now()->addDay(), static function (): array {
+            return CvTemplate::query()
+                ->active()
+                ->ordered()
+                ->get()
+                ->map(static fn (CvTemplate $template): array => [
+                    'id' => $template->id,
+                    'slug' => $template->slug,
+                    'name_ar' => $template->name_ar,
+                    'name_en' => $template->name_en,
+                    'preview_image_path' => $template->preview_image_path,
+                    'language_direction' => $template->language_direction,
+                    'supported_languages' => $template->supported_languages ?: ['ar', 'en'],
+                    'supported_sections' => $template->supported_sections ?: [],
+                    'is_default' => $template->is_default,
+                    'is_premium' => $template->isPremium(),
+                ])
+                ->values()
+                ->all();
+        });
+
+        $items = collect($templates)
+            ->filter(static fn (array $template): bool => in_array($language, $template['supported_languages'], true))
+            ->map(static fn (array $template): array => [
+                'id' => $template['id'],
+                'slug' => $template['slug'],
+                'name' => $language === 'en' ? $template['name_en'] : $template['name_ar'],
+                'name_ar' => $template['name_ar'],
+                'name_en' => $template['name_en'],
+                'preview_image_url' => $template['preview_image_path'] ? asset('storage/'.$template['preview_image_path']) : null,
+                'language_direction' => $template['language_direction'],
+                'supported_languages' => $template['supported_languages'],
+                'supported_sections' => $template['supported_sections'],
+                'is_default' => $template['is_default'],
+                'is_premium' => $template['is_premium'],
             ])
             ->values();
 
-        return [
+        $response = response()->json([
             'data' => [
                 'title' => $this->text('serverCvTemplatesTitle'),
                 'subtitle' => $this->text('serverCvTemplatesSubtitle'),
                 'items' => $items,
             ],
-        ];
+        ]);
+
+        return $this->withEtag($request, $response, 300, varyAcceptLanguage: true);
     }
 
     public function education(Request $request): array
@@ -244,24 +278,42 @@ class MobileContentController extends Controller
         $selectedType = in_array($request->query('type'), ['news', 'certificate', 'study'], true)
             ? $request->query('type')
             : 'study';
-        $contents = EducationContent::query()
-            ->where('language', $language)
-            ->where('is_published', true)
-            ->orderBy('sort_order')
-            ->latest()
-            ->get();
+        $contents = collect(Cache::remember(
+            EducationContent::cacheKey($language),
+            now()->addMinutes(10),
+            static function () use ($language): array {
+                return EducationContent::query()
+                    ->where('language', $language)
+                    ->where('is_published', true)
+                    ->orderBy('sort_order')
+                    ->latest()
+                    ->get()
+                    ->map(static fn (EducationContent $content): array => [
+                        'id' => $content->id,
+                        'type' => $content->type,
+                        'is_featured' => (bool) $content->is_featured,
+                        'icon' => $content->icon,
+                        'title' => $content->title,
+                        'body' => $content->body,
+                        'duration_label' => $content->duration_label,
+                        'badge' => $content->badge,
+                        'button_label' => $content->button_label,
+                    ])
+                    ->all();
+            }
+        ));
 
         $studyCards = $contents
             ->where('type', $selectedType)
             ->where('is_featured', false)
             ->take(6)
             ->values()
-            ->map(fn (EducationContent $content): array => [
-                'id' => $content->id,
-                'icon' => $content->icon ?: 'book',
-                'title' => $content->title,
-                'body' => $content->body,
-                'duration' => $content->duration_label ?: null,
+            ->map(static fn (array $content): array => [
+                'id' => $content['id'],
+                'icon' => $content['icon'] ?: 'book',
+                'title' => $content['title'],
+                'body' => $content['body'],
+                'duration' => $content['duration_label'] ?: null,
             ]);
 
         $featuredContent = $contents
@@ -270,12 +322,12 @@ class MobileContentController extends Controller
             ->first();
 
         $featuredCourse = $featuredContent ? [
-            'id' => $featuredContent->id,
+            'id' => $featuredContent['id'],
             // Only a badge an editor wrote: "Recommended for you" would claim a personal pick.
-            'badge' => $featuredContent->badge ?: null,
-            'title' => $featuredContent->title,
-            'body' => $featuredContent->body,
-            'button_label' => $featuredContent->button_label ?: $this->text('serverEducationStartLearning'),
+            'badge' => $featuredContent['badge'] ?: null,
+            'title' => $featuredContent['title'],
+            'body' => $featuredContent['body'],
+            'button_label' => $featuredContent['button_label'] ?: $this->text('serverEducationStartLearning'),
         ] : null;
 
         // The signed-in user's own role, never a content row's or a default one.
@@ -429,7 +481,7 @@ class MobileContentController extends Controller
 
         if (SaudiCities::isRegion($region)) {
             $regionCodes = SaudiCities::codesInRegion($region);
-            if (Schema::hasTable('cities')) {
+            if ($this->hasCitiesTable()) {
                 $dbCities = City::query()
                     ->active()
                     ->where('region', $region)
@@ -473,12 +525,25 @@ class MobileContentController extends Controller
             $user->loadMissing('jobTitle');
         }
 
+        $links = app(ApplyLinkExtractor::class);
+        $serverText = app(ServerText::class);
+
         $items = $query
             ->limit($category === null ? 30 : 80)
             ->get()
-            ->filter(fn (JobNews $item): bool => $category === null || $this->inferJobCategory($item) === $category)
+            ->map(fn (JobNews $item): array => [
+                'item' => $item,
+                'category' => $this->inferJobCategory($item),
+            ])
+            ->filter(fn (array $entry): bool => $category === null || $entry['category'] === $category)
             ->take(30)
-            ->map(fn (JobNews $item): array => $this->jobNewsPayload($item))
+            ->map(fn (array $entry): array => $this->jobNewsPayload(
+                $entry['item'],
+                $matcher,
+                $links,
+                $serverText,
+                $entry['category'],
+            ))
             ->values();
 
         return [
@@ -551,27 +616,35 @@ class MobileContentController extends Controller
         return ['message' => $this->text('serverNotificationsAllRead')];
     }
 
-    private function jobNewsPayload(JobNews $item): array
-    {
+    private function jobNewsPayload(
+        JobNews $item,
+        ?JobProfileMatcherService $formatter = null,
+        ?ApplyLinkExtractor $links = null,
+        ?ServerText $serverText = null,
+        ?string $category = null,
+    ): array {
+        $formatter ??= app(JobProfileMatcherService::class);
+        $links ??= app(ApplyLinkExtractor::class);
+        $serverText ??= app(ServerText::class);
+
         // Aggregated posts retire on an internal date, not a stated deadline,
         // so only curated listings show "apply by".
         $validUntilLabel = null;
         if ($item->valid_until !== null && $item->external_source === null) {
-            $validUntilLabel = $this->text('serverJobsApplyBy', ['date' => app(ServerText::class)->date($item->valid_until)]);
+            $validUntilLabel = $serverText->get('serverJobsApplyBy', ['date' => $serverText->date($item->valid_until)]);
         }
 
-        $formatter = app(JobProfileMatcherService::class);
         $sourceInfo = $formatter->formatSourceType($item->source_type ?? 'general');
         $salaryRange = $formatter->formatSalary($item->salary_min, $item->salary_max);
 
         // Re-checked on every response, so rows stored under older rules can
         // never offer Telegram or a social page as "Apply", and descriptions
         // never leak raw URLs or third-party aggregator publisher names.
-        $links = app(ApplyLinkExtractor::class);
         $apply = $links->resolve($item->apply_url, $item->apply_email);
-        $cleanBody = $links->sanitizeBodyForDisplay((string) $item->body);
+        $sanitized = $this->sanitizedJobNewsBody($item, $links);
+        $cleanBody = $sanitized['body'];
         $applyInstructions = $apply['method'] === ApplyLinkExtractor::METHOD_NONE
-            ? $links->applyInstructions((string) $item->body)
+            ? $sanitized['apply_instructions']
             : null;
 
         return [
@@ -583,7 +656,7 @@ class MobileContentController extends Controller
             'city' => $item->city,
             'is_remote' => (bool) $item->is_remote,
             'body' => $cleanBody,
-            'category' => $this->inferJobCategory($item),
+            'category' => $category ?? $this->inferJobCategory($item),
             'job_title_id' => $item->job_title_id,
             'url' => null,
             'source_url' => null,
@@ -714,5 +787,98 @@ class MobileContentController extends Controller
         }
 
         return $this->text('serverMyCvsUpdated', ['date' => app(ServerText::class)->date($date)]);
+    }
+
+    /**
+     * @return array{body: string, apply_instructions: ?string}
+     */
+    private function sanitizedJobNewsBody(JobNews $item, ApplyLinkExtractor $links): array
+    {
+        $compute = static function () use ($item, $links): array {
+            $rawBody = (string) $item->body;
+
+            return [
+                'body' => $links->sanitizeBodyForDisplay($rawBody),
+                'apply_instructions' => $links->applyInstructions($rawBody),
+            ];
+        };
+
+        if ($item->id === null || $item->updated_at === null) {
+            return $compute();
+        }
+
+        return Cache::remember(
+            JobNews::sanitizedBodyCacheKey((int) $item->id, $item->updated_at->getTimestamp()),
+            now()->addDay(),
+            $compute
+        );
+    }
+
+    private function hasCitiesTable(): bool
+    {
+        static $productionHasCities = false;
+
+        if ($productionHasCities && app()->environment('production')) {
+            return true;
+        }
+
+        if ($this->citiesTableExists !== null) {
+            return $this->citiesTableExists;
+        }
+
+        $exists = Schema::hasTable('cities');
+        $this->citiesTableExists = $exists;
+
+        // Only persist across requests in production once present so tests/migrations stay clean.
+        if ($exists && app()->environment('production')) {
+            $productionHasCities = true;
+        }
+
+        return $exists;
+    }
+
+    private function withEtag(
+        Request $request,
+        JsonResponse $response,
+        int $maxAge,
+        bool $varyAcceptLanguage = false,
+    ): JsonResponse|Response {
+        $etag = '"'.sha1((string) $response->getContent()).'"';
+        $headers = [
+            'ETag' => $etag,
+            'Cache-Control' => 'public, max-age='.$maxAge,
+        ];
+        if ($varyAcceptLanguage) {
+            $headers['Vary'] = 'Accept-Language';
+        }
+
+        if ($this->matchesEtag((string) $request->header('If-None-Match', ''), $etag)) {
+            return response('', 304, $headers);
+        }
+
+        foreach ($headers as $name => $value) {
+            $response->headers->set($name, $value);
+        }
+
+        return $response;
+    }
+
+    private function matchesEtag(string $ifNoneMatch, string $etag): bool
+    {
+        if (trim($ifNoneMatch) === '') {
+            return false;
+        }
+
+        foreach (explode(',', $ifNoneMatch) as $candidate) {
+            $candidate = trim($candidate);
+            if (str_starts_with($candidate, 'W/')) {
+                $candidate = substr($candidate, 2);
+            }
+            if ($candidate === '*' || $candidate === $etag) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

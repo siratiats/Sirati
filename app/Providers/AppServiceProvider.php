@@ -3,8 +3,10 @@
 namespace App\Providers;
 
 use App\Contracts\CvAiProvider;
+use App\Models\AppLanguage;
 use App\Models\GeneratedCv;
 use App\Models\User;
+use App\Observers\AppLanguageObserver;
 use App\Observers\GeneratedCvObserver;
 use App\Services\Ai\CachedCvAiProvider;
 use App\Services\ClaudeCvService;
@@ -88,6 +90,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         GeneratedCv::observe(GeneratedCvObserver::class);
+        AppLanguage::observe(AppLanguageObserver::class);
         $pdfObserver = app(GeneratedCvObserver::class);
         User::updated($pdfObserver->userUpdated(...));
 

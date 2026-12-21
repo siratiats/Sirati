@@ -5,10 +5,14 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Cache;
 
 class CvTemplate extends Model
 {
     use SoftDeletes;
+
+    /** Cache key of the active CV template list served by MobileContentController. */
+    public const ACTIVE_CACHE_KEY = 'mobile.cv_templates.active.v1';
 
     protected $fillable = [
         'name_ar',
@@ -39,6 +43,17 @@ class CvTemplate extends Model
             'is_premium' => 'boolean',
             'sort_order' => 'integer',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        $flush = static function (): void {
+            Cache::forget(self::ACTIVE_CACHE_KEY);
+        };
+
+        static::saved($flush);
+        static::deleted($flush);
+        static::restored($flush);
     }
 
     public function scopeActive(Builder $query): Builder

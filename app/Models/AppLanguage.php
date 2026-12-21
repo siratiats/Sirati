@@ -3,8 +3,10 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * A language the mobile app can show. Strings go live only through a publish, which bumps `version`;
@@ -13,6 +15,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class AppLanguage extends Model
 {
     public const DIRECTIONS = ['ltr', 'rtl'];
+
+    public const ENABLED_CACHE_KEY = 'app_languages:enabled:v1';
+
+    public const ENABLED_CACHE_TTL_SECONDS = 43200; // 12 hours
 
     protected $fillable = [
         'code',
@@ -69,5 +75,63 @@ class AppLanguage extends Model
     public function etag(): string
     {
         return '"'.$this->code.'-'.$this->version.'"';
+    }
+
+    /**
+     * Enabled languages in display order, cached as plain raw attribute arrays
+     * for safe serialization across Redis and array cache stores.
+     *
+     * @return Collection<int, self>
+     */
+    public static function cachedEnabled(): Collection
+    {
+        $rows = Cache::remember(
+            self::ENABLED_CACHE_KEY,
+            self::ENABLED_CACHE_TTL_SECONDS,
+            static fn (): array => static::query()
+                ->enabled()
+                ->ordered()
+                ->get()
+                ->map(static fn (self $language): array => $language->getAttributes())
+                ->values()
+                ->all(),
+        );
+
+        return static::hydrate($rows);
+    }
+
+    public static function forgetEnabledCache(): void
+    {
+        Cache::forget(self::ENABLED_CACHE_KEY);
+    }
+
+    /**
+     * Invalidate cached enabled languages on bulk Eloquent query updates and
+     * deletes, which bypass model observer events.
+     */
+    public function newEloquentBuilder($query): Builder
+    {
+        return new class($query) extends Builder
+        {
+            public function update(array $values): int
+            {
+                $affected = parent::update($values);
+                if ($affected > 0) {
+                    AppLanguage::forgetEnabledCache();
+                }
+
+                return $affected;
+            }
+
+            public function delete(): mixed
+            {
+                $affected = parent::delete();
+                if ($affected) {
+                    AppLanguage::forgetEnabledCache();
+                }
+
+                return $affected;
+            }
+        };
     }
 }

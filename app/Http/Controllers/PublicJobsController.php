@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\ReadsStringInput;
+use App\Jobs\RecordJobShareClick;
 use App\Models\JobNews;
 use App\Services\AtsScoringService;
 use App\Services\Jobs\ApplyLinkExtractor;
@@ -699,14 +700,14 @@ class PublicJobsController extends Controller
     private function recordClick(?int $jobId, string $event, ?string $refCode, ?string $utmSource, string $platform): void
     {
         try {
-            DB::table('job_share_clicks')->insert([
-                'job_news_id' => $jobId,
-                'event' => $event,
-                'ref_code' => $refCode,
-                'utm_source' => $utmSource,
-                'platform' => $platform,
-                'created_at' => now(),
-            ]);
+            RecordJobShareClick::dispatch(
+                $jobId,
+                $event,
+                $refCode,
+                $utmSource,
+                $platform,
+                now()->toDateTimeString(),
+            );
         } catch (Throwable) {
             // Telemetry failure must never interrupt a job page load.
         }

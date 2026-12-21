@@ -110,6 +110,7 @@ class LanguageController extends Controller
 
             if ($wantsDefault && ! $language->is_default) {
                 AppLanguage::query()->where('id', '!=', $language->id)->update(['is_default' => false]);
+                AppLanguage::forgetEnabledCache();
             }
             $language->is_default = $wantsDefault;
 
@@ -186,6 +187,7 @@ class LanguageController extends Controller
             $language->delete();
         });
         Cache::forget(TranslationPublisher::cacheKey($language, (int) $language->version));
+        AppLanguage::forgetEnabledCache();
 
         return redirect()->route('admin.languages.index')->with('status', "Language {$language->code} deleted.");
     }

@@ -168,9 +168,7 @@ final class ServerText
     {
         if ($this->languages === null) {
             try {
-                $this->languages = AppLanguage::query()
-                    ->enabled()
-                    ->get()
+                $this->languages = AppLanguage::cachedEnabled()
                     ->keyBy(fn (AppLanguage $l): string => self::normalizeTag($l->code) ?? $l->code)
                     ->all();
             } catch (Throwable $exception) {

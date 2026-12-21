@@ -105,6 +105,7 @@ class City extends Model
         $flush = static function (): void {
             Cache::forget(SaudiCitySeeder::CACHE_KEY);
             Cache::forget('api.cities.active.v1');
+            Cache::forget('mobile.cities.active.v1');
             Cache::forget(CityResolver::CACHE_KEY);
         };
 
