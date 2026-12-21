@@ -48,9 +48,20 @@ class ClaudeCvService implements CvAiProvider
      * @throws AiRefusalException
      * @throws UnexpectedValueException
      */
+    private function geminiFallback(): ?GeminiCvService
+    {
+        if (! (bool) config('services.cv_ai.claude_gemini_fallback', true)) {
+            return null;
+        }
+
+        $fallback = app(GeminiCvService::class);
+
+        return $fallback->isConfigured() ? $fallback : null;
+    }
+
     public function analysisAdvice(array $score, string $resumeText, string $jobTitle, ?string $jobDescription = null): array
     {
-        $fallback = app(GeminiCvService::class);
+        $fallback = $this->geminiFallback();
         $systemPrompt = (new AnalysisAdviceSystemPrompt)->build();
         $userPrompt = AnalysisAdviceSystemPrompt::userMessage($score, $resumeText, $jobTitle, $jobDescription);
 
@@ -63,7 +74,7 @@ class ClaudeCvService implements CvAiProvider
                 $systemPrompt,
                 $prompt,
             ),
-            fallback: $fallback->isConfigured()
+            fallback: $fallback !== null
                 ? fn (): array => $fallback->analysisAdvice($score, $resumeText, $jobTitle, $jobDescription)
                 : null,
             fallbackWarning: 'Claude analysisAdvice failed, falling back to Gemini',
@@ -78,7 +89,7 @@ class ClaudeCvService implements CvAiProvider
      */
     public function generateCv(array $data): array
     {
-        $fallback = app(GeminiCvService::class);
+        $fallback = $this->geminiFallback();
 
         return AiProviderFallback::attempt(
             fn (): array => (new GenerateCvResultGuard)->enforce($this->requestJson(
@@ -86,7 +97,7 @@ class ClaudeCvService implements CvAiProvider
                 GenerateCvPrompt::systemPrompt(),
                 GenerateCvPrompt::userPrompt($data),
             ), 'Claude'),
-            $fallback->isConfigured()
+            $fallback !== null
                 ? fn (): array => $fallback->generateCv($data)
                 : null,
             'Claude generateCv failed, falling back to Gemini',
@@ -101,7 +112,7 @@ class ClaudeCvService implements CvAiProvider
      */
     public function enhanceFromAnalysis(array $data): array
     {
-        $fallback = app(GeminiCvService::class);
+        $fallback = $this->geminiFallback();
 
         return AiProviderFallback::attempt(
             fn (): array => (new GenerateCvResultGuard)->enforce($this->requestJson(
@@ -109,7 +120,7 @@ class ClaudeCvService implements CvAiProvider
                 EnhanceFromAnalysisPrompt::systemPrompt(),
                 EnhanceFromAnalysisPrompt::userPrompt($data),
             ), 'Claude'),
-            $fallback->isConfigured()
+            $fallback !== null
                 ? fn (): array => $fallback->enhanceFromAnalysis($data)
                 : null,
             'Claude enhanceFromAnalysis failed, falling back to Gemini',
@@ -124,7 +135,7 @@ class ClaudeCvService implements CvAiProvider
      */
     public function enhanceCvField(string $field, string $draft, string $jobTitle, string $language): array
     {
-        $fallback = app(GeminiCvService::class);
+        $fallback = $this->geminiFallback();
 
         return AiProviderFallback::attempt(
             function () use ($field, $draft, $jobTitle, $language): array {
@@ -137,7 +148,7 @@ class ClaudeCvService implements CvAiProvider
 
                 return (new EnhanceCvFieldResultGuard)->enforce($result, $draft, $language);
             },
-            $fallback->isConfigured()
+            $fallback !== null
                 ? fn (): array => $fallback->enhanceCvField($field, $draft, $jobTitle, $language)
                 : null,
             'Claude enhanceCvField failed, falling back to Gemini',
@@ -146,7 +157,7 @@ class ClaudeCvService implements CvAiProvider
 
     public function enhanceJobDescription(string $jobTitle, ?string $jobDescription, string $language): array
     {
-        $fallback = app(GeminiCvService::class);
+        $fallback = $this->geminiFallback();
 
         return AiProviderFallback::attempt(
             function () use ($jobTitle, $jobDescription, $language): array {
@@ -158,7 +169,7 @@ class ClaudeCvService implements CvAiProvider
                     "Enhance or complete this job description in {$languageName}.\n\nTarget job title: {$jobTitle}\n\nCurrent job description:\n".mb_substr((string) $jobDescription, 0, 4000)."\n\nReturn JSON with keys: enhanced_description string, suggested_keywords array of strings, responsibilities array of strings, requirements array of strings."
                 );
             },
-            $fallback->isConfigured()
+            $fallback !== null
                 ? fn (): array => $fallback->enhanceJobDescription($jobTitle, $jobDescription, $language)
                 : null,
             'Claude enhanceJobDescription failed, falling back to Gemini',
@@ -167,7 +178,7 @@ class ClaudeCvService implements CvAiProvider
 
     public function classifyDocument(string $text): array
     {
-        $fallback = app(GeminiCvService::class);
+        $fallback = $this->geminiFallback();
 
         return AiProviderFallback::attempt(
             fn (): array => $this->requestJson(
@@ -175,7 +186,7 @@ class ClaudeCvService implements CvAiProvider
                 'You are a strict document auditor for an ATS CV analysis platform. Return only valid JSON. Determine whether the provided document is a genuine Curriculum Vitae (CV) / Resume or NOT a CV (e.g. bank transfer receipt, invoice, bill, payment slip, certificate of attendance, contract, academic transcript, ID card, random text, poetry, recipe, code snippet).',
                 "Determine if this document is a resume or not:\n\n".mb_substr($text, 0, 3000)."\n\nReturn JSON with keys: is_resume boolean, document_type string (one of: resume, bank_receipt, invoice, certificate, contract, id_document, academic_transcript, other_non_resume), confidence number, reason_ar string, reason_en string."
             ),
-            $fallback->isConfigured()
+            $fallback !== null
                 ? fn (): array => $fallback->classifyDocument($text)
                 : null,
             'Claude classifyDocument failed, falling back to Gemini',
@@ -192,7 +203,7 @@ class ClaudeCvService implements CvAiProvider
      */
     public function jobMatchAdvice(array $cvSnapshot, string $jobDescription, string $language): array
     {
-        $fallback = app(GeminiCvService::class);
+        $fallback = $this->geminiFallback();
 
         return AiProviderFallback::attempt(
             function () use ($cvSnapshot, $jobDescription, $language): array {
@@ -204,7 +215,7 @@ class ClaudeCvService implements CvAiProvider
 
                 return JobMatchResultGuard::enforceProviderOutput($raw, $cvSnapshot, $jobDescription, 'Claude');
             },
-            $fallback->isConfigured()
+            $fallback !== null
                 ? fn (): array => $fallback->jobMatchAdvice($cvSnapshot, $jobDescription, $language)
                 : null,
             'Claude jobMatchAdvice failed, falling back to Gemini',

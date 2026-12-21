@@ -105,8 +105,8 @@ final class AiTimeouts
                 (int) config('services.anthropic.generate_timeout', self::ANTHROPIC_LONG_TIMEOUT),
             );
 
-            // ClaudeCvService falls back to Gemini inside the same job attempt when it is configured.
-            return filled(config('gemini.api_key'))
+            // ClaudeCvService falls back to Gemini inside the same job attempt when both are enabled.
+            return (bool) config('services.cv_ai.claude_gemini_fallback', true) && filled(config('gemini.api_key'))
                 ? $claudeLayer + self::layerWorstCaseSeconds(self::FALLBACK_BUDGET_SECONDS, $geminiAttempt)
                 : $claudeLayer;
         }

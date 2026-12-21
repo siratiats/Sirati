@@ -150,6 +150,17 @@ class AiTimeoutsCompositionTest extends TestCase
         $this->assertLessThan(AiTimeouts::JOB_SECONDS, AiTimeouts::worstCaseJobAttemptSeconds());
     }
 
+    public function test_claude_with_gemini_key_fits_when_in_job_fallback_is_disabled(): void
+    {
+        config([
+            'services.cv_ai.provider' => 'claude',
+            'services.cv_ai.claude_gemini_fallback' => false,
+            'gemini.api_key' => 'test-gemini-key',
+        ]);
+
+        $this->assertLessThan(AiTimeouts::JOB_SECONDS, AiTimeouts::worstCaseJobAttemptSeconds());
+    }
+
     public function test_every_anthropic_operation_can_decode_its_full_output_inside_one_attempt(): void
     {
         // Planning rate for Haiku decoding; below it the attempt is cut off

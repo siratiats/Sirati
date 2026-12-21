@@ -89,6 +89,10 @@ return [
         // unset CV_AI_PROVIDER (phpunit) never calls a paid provider.
         'provider' => env('CV_AI_PROVIDER', 'openai'),
         'queue' => env('CV_AI_QUEUE', 'ai'),
+        // In-job Gemini fallback when CV_AI_PROVIDER=claude. Disable when
+        // GEMINI_API_KEY is set solely for job enrichment/PDF extraction so
+        // the GenerateCv* worst-case budget stays inside JOB_SECONDS (180s).
+        'claude_gemini_fallback' => \App\Support\Env::nullableBool('CV_AI_CLAUDE_GEMINI_FALLBACK') ?? true,
         'response_cache_enabled' => filter_var(
             env('CV_AI_RESPONSE_CACHE_ENABLED', true),
             FILTER_VALIDATE_BOOL,
