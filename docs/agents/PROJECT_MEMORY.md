@@ -134,3 +134,7 @@ Stack: Laravel API (PHP, tests: `php vendor/bin/phpunit`, not `php artisan test`
 - Full-CV generation goes only through `App\Services\Ai\VerifiedCvGenerator` (queued job and sync controller): draft, check, one retry (none for sync `generate_cv`, no time in a request), recheck, better draft, then unsupported numbers are removed (whole bullet or sentence) and listed in `ai_output.removed_claims`. Never call `generateCv()`/`enhanceFromAnalysis()` directly for a stored CV.
 - `PostGenerationInvariantChecker::unsupportedClaims()` decides support: same amount and same kind of thing (`CLAIM_KINDS`); dates, phones, the job ad and earlier AI text are not evidence; "N years" may be derived from the work dates. A new unit word goes in `CLAIM_KINDS`.
 - Corrections with `UNVERIFIED_PREFIX` mean "remove", all others mean "restore"; prompts must keep them apart.
+
+## Reading uploaded CV text (2026-12-25)
+- `App\Support\CvSourceText` is the one place that reads the candidate name (skips "Curriculum Vitae"/"السيرة الذاتية", labels and contact lines) and recognises work-history headings (through `AtsScoringService::headingSection()`). New extractors pass each line through `canonicalHeading()`.
+- Improver bullet rewrites (`strengthenBulletActionVerb`) only turn a passive filler into the same verb; they need no fact confirmation, so they must never raise the role or add a claim.

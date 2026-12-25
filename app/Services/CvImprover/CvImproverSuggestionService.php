@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Ats\EnhancementGapsBuilder;
 use App\Services\Subscriptions\SubscriptionGate;
 use App\Support\ArabicIndicDigits;
+use App\Support\CvSourceText;
 
 /**
  * Produces deterministic, grounded, hallucination-proof improvement suggestions
@@ -166,7 +167,7 @@ final class CvImproverSuggestionService
 
         foreach ($lines as $rawLine) {
             $trimmed = trim((string) $rawLine);
-            $unbolded = trim((string) preg_replace('/^\*\*(.+)\*\*$/u', '$1', $trimmed));
+            $unbolded = CvSourceText::canonicalHeading(trim((string) preg_replace('/^\*\*(.+)\*\*$/u', '$1', $trimmed)));
 
             // Every block whose heading matches $headingPattern contributes (e.g. Technical Skills + Core Skills).
             if ($unbolded !== '' && preg_match($headingPattern, $unbolded)) {
@@ -250,7 +251,7 @@ final class CvImproverSuggestionService
 
         foreach ($lines as $rawLine) {
             $trimmed = trim((string) $rawLine);
-            $unbolded = trim((string) preg_replace('/^\*\*(.+)\*\*$/u', '$1', $trimmed));
+            $unbolded = CvSourceText::canonicalHeading(trim((string) preg_replace('/^\*\*(.+)\*\*$/u', '$1', $trimmed)));
 
             if ($unbolded !== '' && preg_match($anyHeadingPattern, $unbolded)) {
                 $flush();
@@ -358,7 +359,7 @@ final class CvImproverSuggestionService
         ];
 
         // 3. Experience action-verb rewrites (up to 2 real bullets from the uploaded CV)
-        $experienceBullets = $this->extractExperienceBullets($resumeText, 4);
+        $experienceBullets = $this->extractExperienceBullets($resumeText, 20);
         $verbCount = 0;
         foreach ($experienceBullets as $bullet) {
             if ($verbCount >= 2) {
@@ -578,54 +579,74 @@ final class CvImproverSuggestionService
         return $bullets;
     }
 
+    /** "Responsible for managing X" -> "Managed X": only the filler goes, the claim stays the same. */
+    private const PAST_TENSE = [
+        'managing' => 'Managed', 'leading' => 'Led', 'supervising' => 'Supervised', 'overseeing' => 'Oversaw', 'coordinating' => 'Coordinated',
+        'developing' => 'Developed', 'building' => 'Built', 'designing' => 'Designed', 'creating' => 'Created', 'implementing' => 'Implemented',
+        'maintaining' => 'Maintained', 'preparing' => 'Prepared', 'planning' => 'Planned', 'organizing' => 'Organized', 'organising' => 'Organised',
+        'monitoring' => 'Monitored', 'analyzing' => 'Analyzed', 'analysing' => 'Analysed', 'reviewing' => 'Reviewed', 'conducting' => 'Conducted',
+        'delivering' => 'Delivered', 'handling' => 'Handled', 'processing' => 'Processed', 'writing' => 'Wrote', 'training' => 'Trained',
+        'testing' => 'Tested', 'reporting' => 'Reported', 'ensuring' => 'Ensured', 'providing' => 'Provided', 'performing' => 'Performed',
+        'negotiating' => 'Negotiated', 'improving' => 'Improved', 'supporting' => 'Supported', 'updating' => 'Updated', 'selling' => 'Sold',
+        'teaching' => 'Taught', 'dispensing' => 'Dispensed', 'reconciling' => 'Reconciled', 'auditing' => 'Audited', 'recruiting' => 'Recruited',
+    ];
+
+    /** Arabic verbal noun => first person past of the same verb. */
+    private const ARABIC_PAST_TENSE = [
+        'إدارة' => 'أدرت', 'تطوير' => 'طورت', 'إعداد' => 'أعددت', 'تنظيم' => 'نظمت', 'تنسيق' => 'نسقت', 'تصميم' => 'صممت', 'تنفيذ' => 'نفذت',
+        'متابعة' => 'تابعت', 'تدريب' => 'دربت', 'تحليل' => 'حللت', 'بناء' => 'بنيت', 'تحسين' => 'حسنت', 'كتابة' => 'كتبت', 'تقديم' => 'قدمت',
+        'مراجعة' => 'راجعت', 'إنشاء' => 'أنشأت', 'الإشراف' => 'أشرفت', 'إشراف' => 'أشرفت', 'قيادة' => 'قدت', 'مراقبة' => 'راقبت',
+    ];
+
+    /**
+     * Rewrites a passive opening into the matching action verb. It never raises the candidate's
+     * role: helping stays helping, and a bullet with no known filler is returned unchanged.
+     */
     private function strengthenBulletActionVerb(string $bullet, bool $isAr): string
     {
         $trimmed = trim($bullet);
-        if ($trimmed === '') {
-            return $trimmed;
+
+        return $isAr ? $this->activateArabicBullet($trimmed) : $this->activateEnglishBullet($trimmed);
+    }
+
+    private function activateEnglishBullet(string $bullet): string
+    {
+        if (preg_match('/^(?:assisted|helped|helping|assisting)\s+(?:with|in)\s+(?!\p{L}+ing\b)(.+)$/isu', $bullet, $m) === 1) {
+            return 'Supported '.$m[1];
         }
 
-        if ($isAr) {
-            if (preg_match('/^(?:نفّ?ذت|قدت|توليت|صممت|طوّ?رت|رفعت|حسّ?نت|حققت|أنشأت|أطلقت|أشرفت|ابتكرت|أنجزت|أعدت|ساهمت)\b/iu', $trimmed)) {
-                return $trimmed;
-            }
-
-            $replacements = [
-                '/^(?:مسؤول\s+عن|كنت\s+مسؤولاً?\s+عن|العمل\s+على|المساعدة\s+في|القيام\s+بـ?)\s+/iu' => 'توليت تنفيذ ',
-                '/^(?:إدارة|تنظيم)\s+/iu' => 'قدت إدارة وتنظيم ',
-                '/^(?:تطوير|بناء)\s+/iu' => 'صممت وطوّرت ',
-                '/^(?:تحسين)\s+/iu' => 'رفعت كفاءة ',
-            ];
-
-            foreach ($replacements as $pattern => $replacement) {
-                $updated = preg_replace($pattern, $replacement, $trimmed, 1);
-                if (is_string($updated) && $updated !== $trimmed) {
-                    return $updated;
-                }
-            }
-
-            return 'نفّذت بكفاءة: '.$trimmed;
+        if (preg_match('/^(?:(?:was\s+)?responsible\s+for|in\s+charge\s+of|tasked\s+with|duties\s+included?:?)\s+(\p{L}+)\s+(.+)$/isu', $bullet, $m) !== 1) {
+            return $bullet;
         }
+        $verb = self::PAST_TENSE[mb_strtolower($m[1])] ?? null;
 
-        if (preg_match('/^(?:spearheaded|delivered|led|engineered|optimized|architected|designed|launched|increased|reduced|automated|directed|orchestrated|implemented|scaled|established|drove|accelerated|streamlined|pioneered)\b/i', $trimmed)) {
-            return $trimmed;
-        }
+        // "managing staff and preparing reports": changing only the first verb would break the sentence.
+        return $verb === null || preg_match('/(?:,|&|\band)\s+\p{L}+ing\b/iu', $m[2]) === 1 ? $bullet : $verb.' '.$m[2];
+    }
 
-        $replacements = [
-            '/^(?:responsible\s+for|duties\s+included|tasked\s+with|worked\s+on|helped\s+with|assisted\s+with)\s+/i' => 'Delivered ',
-            '/^(?:managed|handled)\s+/i' => 'Led and streamlined ',
-            '/^(?:developed|built|created|made)\s+/i' => 'Engineered and delivered ',
-            '/^(?:improved|updated)\s+/i' => 'Optimized ',
-        ];
-
-        foreach ($replacements as $pattern => $replacement) {
-            $updated = preg_replace($pattern, $replacement, $trimmed, 1);
-            if (is_string($updated) && $updated !== $trimmed) {
-                return $updated;
+    private function activateArabicBullet(string $bullet): string
+    {
+        foreach ([
+            '/^(?:المساعدة|مساعدة)\s+في\s+/u' => 'ساعدت في ',
+            '/^العمل\s+على\s+/u' => 'عملت على ',
+        ] as $pattern => $replacement) {
+            if (preg_match($pattern, $bullet) === 1) {
+                return (string) preg_replace($pattern, $replacement, $bullet, 1);
             }
         }
 
-        return 'Spearheaded: '.$trimmed;
+        $task = (string) preg_replace('/^(?:(?:كنت\s+)?(?:ال)?مس[ؤئ]ول(?:ًا|اً|ا|ة)?\s+عن|القيام\s+ب)\s*/u', '', $bullet, 1);
+        $hadFiller = $task !== $bullet;
+        [$noun, $rest] = array_pad(preg_split('/\s+/u', $task, 2) ?: [], 2, '');
+        $verb = self::ARABIC_PAST_TENSE[$noun] ?? null;
+        $nouns = implode('|', array_keys(self::ARABIC_PAST_TENSE));
+
+        // A second verbal noun ("إدارة الفريق وتطوير الخطط") would no longer agree with the first verb.
+        if ($verb !== null && $rest !== '' && preg_match('/^و|(?<!\p{L})و(?:'.$nouns.')(?!\p{L})/u', $rest) !== 1) {
+            return $verb.' '.$rest;
+        }
+
+        return $hadFiller && $task !== '' ? 'توليت '.$task : $bullet;
     }
 
     /**
@@ -657,29 +678,9 @@ final class CvImproverSuggestionService
 
     private function guessFullName(string $resumeText, string $accountName = '', string $language = 'ar'): string
     {
-        $checked = 0;
-        foreach (preg_split('/\R/u', $resumeText) ?: [] as $raw) {
-            $line = trim((string) $raw);
-            if ($line === '') {
-                continue;
-            }
-            $checked++;
-            $isHeading = (bool) preg_match('/^#{2,}\s/u', $line);
-            $name = trim((string) preg_replace('/^#\s+/u', '', $line));
-            $digitCount = strlen(preg_replace('/\D/', '', ArabicIndicDigits::normalize($name)) ?? '');
-            if (
-                ! $isHeading
-                && $name !== ''
-                && mb_strlen($name) <= 160
-                && ! str_contains($name, '@')
-                && ! preg_match('/(?:https?:\/\/|www\.|linkedin\.com)/iu', $name)
-                && $digitCount < 7
-            ) {
-                return $name;
-            }
-            if ($checked >= 5) {
-                break;
-            }
+        $name = CvSourceText::candidateName($resumeText);
+        if ($name !== null) {
+            return $name;
         }
 
         if (trim($accountName) !== '') {

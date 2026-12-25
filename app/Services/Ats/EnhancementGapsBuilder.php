@@ -4,6 +4,7 @@ namespace App\Services\Ats;
 
 use App\Models\CvAnalysis;
 use App\Support\ArabicIndicDigits;
+use App\Support\CvSourceText;
 
 /**
  * Computes up to 5 high-impact, user-fillable ATS gaps from an existing CvAnalysis
@@ -377,7 +378,7 @@ final class EnhancementGapsBuilder
         $otherHeadingPattern = '/^(?:#{1,3}\s*)?(?:summary|professional\s+summary|objective|skills|core\s+skills|core\s+competencies|education|certifications?|projects?|languages?|awards?|courses?|الملخص(?:\s+المهني)?|المهارات(?:\s+الأساسية)?|الكفاءات\s+الأساسية|التعليم|المؤهلات(?:\s+العلمية)?|الشهادات(?:\s+والدورات)?|المشاريع|اللغات|التطوير\s+المهني)\s*:?$/iu';
 
         foreach ($lines as $rawLine) {
-            $trimmed = trim((string) $rawLine);
+            $trimmed = CvSourceText::canonicalHeading(trim((string) $rawLine));
             if ($trimmed === '') {
                 continue;
             }

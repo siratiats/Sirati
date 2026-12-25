@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Support;
+
+use App\Services\AtsScoringService;
+
+/**
+ * Reads the parts of an uploaded or pasted CV that every feature must agree on: which line opens
+ * the work history, and which line is the candidate's name.
+ */
+final class CvSourceText
+{
+    private const LONG_TITLE = '(?:(?:my|professional)\s+)?(?:curriculum\s+vit(?:ae|æ)|r[ée]sum[ée]|(?:ال)?سير[ةه]\s+(?:ال)?ذاتي[ةه](?:\s+(?:ال)?مهني[ةه])?)';
+
+    private const SHORT_TITLE = '(?:my\s+)?c\.?\s?v\.?';
+
+    /**
+     * A work-history heading in any wording the scorer knows ("الخبرة العملية", "Relevant
+     * Experience") as the plain heading every extractor matches; any other line unchanged.
+     */
+    public static function canonicalHeading(string $line): string
+    {
+        if (preg_match('/volunt|تطوع/iu', $line) === 1 || AtsScoringService::headingSection($line) !== 'experience') {
+            return $line;
+        }
+
+        return (preg_match('/^#{1,6}\s*/u', trim($line), $marks) === 1 ? $marks[0] : '').'Experience';
+    }
+
+    /** $line without a leading document title: "Curriculum Vitae" -> '', "CV - Sara Ali" -> "Sara Ali". */
+    public static function withoutDocumentTitle(string $line): string
+    {
+        $separator = '\s*[-–—:|]\s*';
+
+        return trim((string) preg_replace(
+            '/^\s*(?:'.self::LONG_TITLE.'(?!\p{L})(?:'.$separator.'|\s+(?:of|for)\s+|\s*)|'.self::SHORT_TITLE.'(?:'.$separator.'|\s+(?:of|for)\s+|\s*$))/iu',
+            '',
+            $line,
+        ));
+    }
+
+    /**
+     * The name in the header, or null when the text starts with its body. Document titles, contact
+     * lines and "Personal Information" labels are skipped; a section heading or a paragraph ends
+     * the header, so body text is never taken for a name.
+     */
+    public static function candidateName(string $text): ?string
+    {
+        $checked = 0;
+        foreach (preg_split('/\R/u', $text) ?: [] as $raw) {
+            $line = trim((string) $raw);
+            if ($line === '') {
+                continue;
+            }
+            if (++$checked > 6 || preg_match('/^#{2,}\s/u', $line) === 1) {
+                return null;
+            }
+
+            $line = trim((string) preg_replace(['/^#\s+/u', '/^\*\*(.+)\*\*$/u'], ['', '$1'], $line));
+            $line = self::withoutDocumentTitle($line);
+            $line = trim((string) preg_replace('/^(?:(?:full\s+)?name|الاسم(?:\s+الكامل)?)\s*[:：]\s*/iu', '', $line));
+            if ($line === ''
+                || preg_match('/^(?:personal|contact)(?:\s+(?:information|info|details|data))?\s*:?$|^(?:ال)?(?:بيانات|معلومات)\s+(?:ال)?(?:شخصي[ةه]|تواصل|اتصال)\s*:?$/iu', $line) === 1
+                || self::isContactLine($line)) {
+                continue;
+            }
+
+            return mb_strlen($line) <= 160 && AtsScoringService::headingSection($line) === null ? $line : null;
+        }
+
+        return null;
+    }
+
+    private static function isContactLine(string $line): bool
+    {
+        return str_contains($line, '@')
+            || preg_match('/https?:\/\/|www\.|linkedin\.com/iu', $line) === 1
+            || strlen((string) preg_replace('/\D/', '', ArabicIndicDigits::normalize($line))) >= 7;
+    }
+}

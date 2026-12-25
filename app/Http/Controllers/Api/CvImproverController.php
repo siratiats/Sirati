@@ -19,6 +19,7 @@ use App\Services\CvTextExtractor;
 use App\Services\I18n\ServerText;
 use App\Services\ResumeClassifier;
 use App\Services\Subscriptions\SubscriptionGate;
+use App\Support\CvSourceText;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -275,7 +276,8 @@ class CvImproverController extends Controller
     private function inferTargetJobTitle(string $resumeText, string $language): string
     {
         $lines = array_values(array_filter(array_map(
-            static fn (string $line): string => trim($line),
+            // A "Curriculum Vitae" line would shift the name into the job-title position.
+            static fn (string $line): string => CvSourceText::withoutDocumentTitle(trim($line)),
             preg_split('/\R/u', $resumeText) ?: [],
         )));
 
@@ -296,6 +298,7 @@ class CvImproverController extends Controller
                 && $digitCount < 7
                 && ! preg_match('/^[-*•●▪]\s+/u', $candidate)
                 && ! preg_match($headingPattern, $candidate)
+                && AtsScoringService::headingSection($candidate) === null
             ) {
                 return $candidate;
             }

@@ -203,7 +203,7 @@ class AtsScoringService
     /**
      * The section a line opens (a HEADING_WORDS name), or null when the line is content.
      */
-    private static function headingSection(string $line): ?string
+    public static function headingSection(string $line): ?string
     {
         $line = trim($line);
         if (mb_strlen($line) > 45

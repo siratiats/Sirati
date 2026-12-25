@@ -28,6 +28,7 @@ use App\Services\ErrorReporter;
 use App\Services\I18n\ServerText;
 use App\Services\Subscriptions\SubscriptionGate;
 use App\Support\CvMarkdownIdentityBlock;
+use App\Support\CvSourceText;
 use App\Support\Idempotency;
 use App\Support\SafeAiError;
 use App\Support\SignedRecordAccess;
@@ -1256,7 +1257,7 @@ class GeneratedCvController extends Controller
         $captured = [];
 
         foreach ($lines as $rawLine) {
-            $trimmed = trim((string) $rawLine);
+            $trimmed = CvSourceText::canonicalHeading(trim((string) $rawLine));
 
             if (! $capturing) {
                 if ($trimmed !== '' && preg_match($headingPattern, $trimmed)) {
@@ -1290,23 +1291,13 @@ class GeneratedCvController extends Controller
     }
 
     /**
-     * The first non-empty line when it reads like a name: a plain line or an H1 ("# Sara Test").
-     * A section heading ("## Summary") or an over-long line means the text has no name header,
-     * so the account name is used instead of guessing from the body.
+     * The name in the CV header, else the account name.
      */
     private function guessFullName(string $resumeText, string $accountName = ''): string
     {
-        foreach (preg_split('/\R/u', $resumeText) ?: [] as $raw) {
-            $line = trim((string) $raw);
-            if ($line === '') {
-                continue;
-            }
-            $isHeading = (bool) preg_match('/^#{2,}\s/u', $line);
-            $name = trim((string) preg_replace('/^#\s+/u', '', $line));
-            if (! $isHeading && $name !== '' && mb_strlen($name) <= 160) {
-                return $name;
-            }
-            break;
+        $name = CvSourceText::candidateName($resumeText);
+        if ($name !== null) {
+            return $name;
         }
 
         return trim($accountName) !== '' ? trim($accountName) : 'صاحب السيرة';
