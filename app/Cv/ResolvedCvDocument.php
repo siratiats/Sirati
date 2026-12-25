@@ -76,6 +76,14 @@ final readonly class ResolvedCvDocument
             $sections[] = "## {$title}\n\n" . trim($this->projects);
         }
 
+        // Sections the author added (awards, courses, volunteering…) are part of the CV text too.
+        foreach ($this->structuredSections as $section) {
+            $body = trim((string) ($section['content'] ?? ''));
+            if (str_starts_with((string) ($section['id'] ?? ''), 'custom_') && $body !== '') {
+                $sections[] = "## {$section['title']}\n\n".$body;
+            }
+        }
+
         return implode("\n\n", $sections);
     }
 }

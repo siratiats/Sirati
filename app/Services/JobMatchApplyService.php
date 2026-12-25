@@ -133,6 +133,7 @@ class JobMatchApplyService
                 'ai_error' => null,
                 'score_total' => $score['total'],
                 'grade' => $score['grade'],
+                'scorer_version' => $score['scorer_version'],
                 'criteria' => $score['criteria'],
             ]);
             $copy->idempotency_key = null;

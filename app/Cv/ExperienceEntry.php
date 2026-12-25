@@ -61,13 +61,27 @@ final readonly class ExperienceEntry implements JsonSerializable
         return $paths;
     }
 
+    /**
+     * "Title | Company | Location | Start – End", then the details and "- " bullets: the layout
+     * LegacySectionParser reads back, so dates and bullets survive a round trip and are scored.
+     */
     public function resolveNarrative(string $language): string
     {
-        $parts = array_values(array_filter([
+        $header = implode(' | ', array_filter([
             $this->title->resolve($language),
             $this->company->resolve($language),
+            $this->location->resolve($language),
+            CvDocument::displayDateRange($this->startDate, $this->endDate, $this->isCurrent, $language),
+        ], fn (string $part) => trim($part) !== ''));
+
+        $parts = array_values(array_filter([
+            $header,
             $this->narrative->resolve($language),
-            ...array_map(fn (LocalizedText $bullet) => $bullet->resolve($language), $this->bullets),
+            ...array_map(function (LocalizedText $bullet) use ($language): string {
+                $text = trim($bullet->resolve($language));
+
+                return $text === '' ? '' : '- '.$text;
+            }, $this->bullets),
         ], fn (string $part) => $part !== ''));
 
         return implode("\n", $parts);

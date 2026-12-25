@@ -51,12 +51,14 @@ final readonly class EducationEntry implements JsonSerializable
 
     public function resolveNarrative(string $language): string
     {
-        $parts = array_values(array_filter([
-            $this->degree->resolve($language),
-            $this->field->resolve($language),
+        $notEmpty = fn (string $part): bool => trim($part) !== '';
+        $header = implode(' | ', array_filter([
+            implode(' - ', array_filter([$this->degree->resolve($language), $this->field->resolve($language)], $notEmpty)),
             $this->institution->resolve($language),
-            $this->narrative->resolve($language),
-        ], fn (string $part) => $part !== ''));
+            CvDocument::displayDateRange($this->startDate, $this->endDate, $this->isCurrent, $language),
+        ], $notEmpty));
+
+        $parts = array_values(array_filter([$header, $this->narrative->resolve($language)], $notEmpty));
 
         return implode("\n", $parts);
     }

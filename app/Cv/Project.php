@@ -67,10 +67,13 @@ final readonly class Project implements JsonSerializable
     public function resolveNarrative(string $language): string
     {
         $parts = array_values(array_filter([
-            $this->name->resolve($language),
-            $this->role->resolve($language),
+            implode(' | ', array_filter([$this->name->resolve($language), $this->role->resolve($language)], fn (string $part) => $part !== '')),
             $this->description->resolve($language),
-            ...array_map(fn (LocalizedText $bullet) => $bullet->resolve($language), $this->bullets),
+            ...array_map(function (LocalizedText $bullet) use ($language): string {
+                $text = trim($bullet->resolve($language));
+
+                return $text === '' ? '' : '- '.$text;
+            }, $this->bullets),
         ], fn (string $part) => $part !== ''));
 
         return implode("\n", $parts);

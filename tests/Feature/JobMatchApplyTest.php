@@ -108,6 +108,7 @@ class JobMatchApplyTest extends TestCase
             $score = app(AtsScoringService::class)->scoreDocument($copy->cvDocument(), null, $match->job_description_input);
             $result->assertJsonPath('data.job_match.job_match', $score['job_match']);
             $this->assertSame($score['total'], $copy->score_total);
+            $this->assertSame($score['scorer_version'], $copy->scorer_version);
             $this->assertNull($copy->idempotency_key);
         }
         Queue::assertNotPushed(GenerateCvContentJob::class);

@@ -44,11 +44,17 @@ final readonly class Certification implements JsonSerializable
 
     public function resolveNarrative(string $language): string
     {
-        $parts = array_values(array_filter([
+        $notEmpty = fn (string $part): bool => trim($part) !== '';
+        $header = implode(' | ', array_filter([
             $this->name->resolve($language),
             $this->issuer->resolve($language),
+            (string) CvDocument::displayDate($this->date, $language),
+        ], $notEmpty));
+
+        $parts = array_values(array_filter([
+            $header === '' ? '' : '- '.$header,
             $this->narrative->resolve($language),
-        ], fn (string $part) => $part !== ''));
+        ], $notEmpty));
 
         return implode("\n", $parts);
     }

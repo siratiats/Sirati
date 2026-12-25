@@ -510,8 +510,8 @@ CV;
 
         $zeroResult = $this->scorer->score($zeroMetricGroundedCv, 'Laravel Backend Developer');
 
-        $this->assertSame('2.2', AtsScoringService::SCORER_VERSION);
-        $this->assertSame('2.2', $zeroResult['scorer_version']);
+        $this->assertSame('2.3', AtsScoringService::SCORER_VERSION);
+        $this->assertSame('2.3', $zeroResult['scorer_version']);
         // Keywords are grounded in experience and NOT crushed to 8/30 despite 0 metrics
         $this->assertGreaterThan(
             12,

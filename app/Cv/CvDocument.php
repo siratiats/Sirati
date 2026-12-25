@@ -926,6 +926,19 @@ final readonly class CvDocument implements JsonSerializable
         'ar' => ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'],
     ];
 
+    /** "Mar 2021 – Present"; one-sided ranges print the date they have, no dates print ''. */
+    public static function displayDateRange(?string $start, ?string $end, bool $isCurrent, string $language): string
+    {
+        $to = $isCurrent
+            ? ($language === 'en' ? 'Present' : 'حتى الآن')
+            : self::displayDate($end, $language);
+
+        return implode(' – ', array_filter(
+            [self::displayDate($start, $language), $to],
+            fn (?string $part): bool => $part !== null && trim($part) !== '',
+        ));
+    }
+
     /**
      * Reader-facing form of a stored date. ISO "YYYY-MM" / "YYYY-MM-DD" and
      * "MM/YYYY" (what the app's pickers store) print as "Nov 2025"; a day is

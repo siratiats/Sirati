@@ -4,10 +4,11 @@ namespace App\Services;
 
 use App\Cv\CvDocument;
 use App\Services\Ats\ScoreInput;
+use App\Support\ArabicIndicDigits;
 
 class AtsScoringService
 {
-    public const SCORER_VERSION = '2.2';
+    public const SCORER_VERSION = '2.3';
 
     /**
      * Shared criteria metadata (max scores + Arabic labels).
@@ -123,13 +124,39 @@ class AtsScoringService
         return $text;
     }
 
-    private const SECTION_PATTERNS = [
-        'experience' => '/\b(experience\w*|work history|employment|career)\b|(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:خبر(?:ه|ات)|عمل|مسيره مهنيه|تاريخ مهني)\b/iu',
-        'education' => '/\b(education\w*|university|college|degrees?|bachelors?|masters?|phd|diplomas?)\b|(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:م[ؤو]هل(?:ات)?(?:\s+(?:علمي[هة]|تعليمي[هة]))?|تعليم|جامع(?:ه|ات)|بكالوريوس|ماجستير|دكتوراه|دبلوم|درجات علميه)\b/iu',
-        'skills' => '/\b(skills?|competenc\w*|expertises?|technical|tools?|technologies)\b|(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:مهار(?:ه|ات)|كفاء(?:ه|ات)|قدرات|ادوات العمل|مهاراتي)\b/iu',
-        'summary' => '/\b(summary|profile|objective|overview|about me|about|professional summary)\b|(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:ملخص(?:\s+مهني)?|نبذه(?:\s+(?:مهنيه|عني))?|هدف(?:\s+مهني)?|عني|سيره ذاتيه)\b/iu',
-        'certifications' => '/\b(certif\w*|license\w*|licence\w*|accreditat\w*|credential\w*|awards?)\b|(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:شهادات|دورات(?:\s+تدريبيه)?|اعتماد(?:ات)?|رخص|جوائز)\b/iu',
+    /** Loose mention of a summary anywhere in the text (summaryScore() stub credit only). */
+    private const SUMMARY_MENTION_PATTERN = '/\b(summary|profile|objective|overview|about me|about|professional summary)\b|(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:ملخص(?:\s+مهني)?|نبذه(?:\s+(?:مهنيه|عني))?|هدف(?:\s+مهني)?|عني|سيره ذاتيه)\b/iu';
+
+    /**
+     * Words that name a section, in priority order. A line is a heading only when EVERY word on it
+     * is heading vocabulary, so "Technical Skills" opens Skills but the role "Technical Lead" is
+     * content. Arabic is listed normalized (see normalizeArabic()) and without its prefixes.
+     * "languages" and "other" end the previous section for achievement counting but are not scored.
+     *
+     * @var list<array{0: string, 1: string}>
+     */
+    private const HEADING_WORDS = [
+        ['experience', 'experience experiences employment خبره خبرات خبراتي خبرتي'],
+        ['education', 'education educational degree degrees تعليم تعليمي مؤهل مؤهلات موهل موهلات مؤهلاتي درجات'],
+        ['skills', 'skill skills competency competencies competence expertise tool tools technology technologies مهاره مهارات مهاراتي كفاءه كفاءات قدرات ادوات'],
+        ['summary', 'summary profile objective objectives overview about ملخص نبذه هدف اهداف عني سيره'],
+        ['certifications', 'certification certifications certificate certificates license licenses licence licences accreditation accreditations credential credentials award awards شهاده شهادات شهاداتي دوره دورات اعتماد اعتمادات رخصه رخص جوائز'],
+        ['languages', 'language languages لغه لغات'],
+        ['other', 'project projects achievement achievements accomplishment accomplishments volunteering volunteer internship internships activities publications references interests hobbies مشروع مشاريع انجازات تطوع تطوعي مراجع معرفون هوايات اهتمامات انشطه منشورات'],
+        // Weak words: they decide only when nothing above is on the line ("Career Objective" is a summary).
+        ['experience', 'career history مسيره تاريخ سجل عمل'],
+        ['education', 'academic اكاديمي اكاديميه'],
     ];
+
+    /** Words that may accompany a section name in a heading but never open a section themselves. */
+    private const HEADING_MODIFIERS = 'professional work working relevant related key core technical soft hard personal '
+        .'job executive brief selected additional other main major my me and of the in on with a background qualification qualifications '
+        .'training courses honor honors honours it computer digital area areas statement details information record section '
+        .'development industry practical field clinical teaching research leadership management interpersonal abilities ability '
+        .'proficiency proficiencies strengths knowledge memberships previous current past present '
+        .'مهني مهنيه علمي علميه عملي عمليه وظيفي وظيفيه سابق سابقه حالي حاليه اساسي اساسيه تقني تقنيه فني فنيه شخصي شخصيه '
+        .'لغوي لغويه رئيسي رئيسيه عام عامه تنفيذي تنفيذيه تدريبيه تدريب ذاتيه دراسي دراسيه تعليميه خاصه حاسوبيه رقميه قياديه '
+        .'تطوير تكريمات تكريم عن و في من';
 
     /**
      * Seniority / rank words that say nothing about the profession; ignored when matching the
@@ -174,6 +201,54 @@ class AtsScoringService
     }
 
     /**
+     * The section a line opens (a HEADING_WORDS name), or null when the line is content.
+     */
+    private static function headingSection(string $line): ?string
+    {
+        $line = trim($line);
+        if (mb_strlen($line) > 45
+            || str_contains($line, '،')
+            || str_contains($line, ',')
+            || self::looksLikeBulletOrRoleLine($line)) {
+            return null;
+        }
+
+        static $vocabulary = null;
+        if ($vocabulary === null) {
+            $vocabulary = ['modifiers' => array_flip(explode(' ', self::HEADING_MODIFIERS)), 'sections' => []];
+            foreach (self::HEADING_WORDS as [$name, $words]) {
+                $vocabulary['sections'][] = [$name, array_flip(explode(' ', $words))];
+            }
+        }
+
+        $words = preg_split('/[^\p{L}\p{N}]+/u', self::normalizeArabic(mb_strtolower($line)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if ($words === [] || count($words) > 5) {
+            return null;
+        }
+
+        $found = null;
+        foreach ($words as $word) {
+            // Arabic attaches "and/the/with/for" to the word: accept it with or without them.
+            $forms = array_unique([$word, (string) preg_replace('/^(?:وال|بال|لل|ال|و|ب|ل)(?=\p{Arabic}{3})/u', '', $word)]);
+            $rank = null;
+            foreach ($vocabulary['sections'] as $index => [, $names]) {
+                if (array_intersect_key(array_flip($forms), $names) !== []) {
+                    $rank = $index;
+                    break;
+                }
+            }
+            if ($rank === null && array_intersect_key(array_flip($forms), $vocabulary['modifiers']) === []) {
+                return null;
+            }
+            if ($rank !== null && ($found === null || $rank < $found)) {
+                $found = $rank;
+            }
+        }
+
+        return $found === null ? null : $vocabulary['sections'][$found][0];
+    }
+
+    /**
      * Extract sections and their contained lines from resume text.
      *
      * @return array<string, array{heading: string, lines: list<string>, content: string}>
@@ -190,22 +265,9 @@ class AtsScoringService
                 continue;
             }
 
-            $normalizedLine = self::normalizeArabic($trimmed);
-
-            // Check if this line is a section heading:
-            // Must be relatively short (<= 45 chars, <= 5 words), without commas or bullet markers
-            $matched = null;
-            if (mb_strlen($trimmed) <= 45
-                && count(preg_split('/\s+/u', $trimmed) ?: []) <= 5
-                && ! str_contains($trimmed, '،')
-                && ! str_contains($trimmed, ',')
-                && ! self::looksLikeBulletOrRoleLine($trimmed)) {
-                foreach (self::SECTION_PATTERNS as $name => $pattern) {
-                    if (preg_match($pattern, $trimmed) || preg_match($pattern, $normalizedLine)) {
-                        $matched = $name;
-                        break;
-                    }
-                }
+            $matched = self::headingSection($trimmed);
+            if (in_array($matched, ['languages', 'other'], true)) {
+                $matched = null;
             }
 
             if ($matched !== null && $matched !== $currentSection) {
@@ -257,7 +319,8 @@ class AtsScoringService
 
     public function scoreInput(ScoreInput $input): array
     {
-        $resumeText = $input->resumeText;
+        // One digit script for every check below: "٢٠٢٠" is a year and "٢٥٪" is a percentage.
+        $resumeText = str_replace('٪', '%', ArabicIndicDigits::normalize($input->resumeText));
         $jobTitle = $input->targetJobTitle;
         $categoryHint = $input->categoryHint;
         $jobDescription = $input->jobDescription;
@@ -360,11 +423,11 @@ class AtsScoringService
     public static function inferCategory(string $jobTitle): string
     {
         $normalizedTitle = self::normalizeArabic($jobTitle);
-        $title = mb_strtolower($jobTitle).' '.$normalizedTitle;
+        $title = mb_strtolower($jobTitle.' '.$normalizedTitle);
 
         return match (true) {
             (bool) preg_match('/ecommerce|e-commerce|متجر|تجار[ةه]/u', $title) => 'ecommerce',
-            (bool) preg_match('/market|brand|content|social|seo|ppc|advertis|تسويق/u', $title) => 'marketing',
+            (bool) preg_match('/(?<!super)(?<!hyper)(?<!mini)market|\bbrand|content|social media|\bseo\b|\bppc\b|advertis|تسويق/u', $title) => 'marketing',
             // Pharmacy before healthcare ("medical representative"); software before engineering
             // ("solutions architect"); engineering before healthcare ("biomedical engineer").
             (bool) preg_match('/pharma|drug|regulatory affairs|medical rep|صيدي?ل|دواء|دوائي|أدوية|ادويه|دعاي[ةه]\s*طبي[ةه]|ش[ؤو]ون\s*تنظيمي[ةه]/u', $title) => 'pharmacy',
@@ -377,8 +440,9 @@ class AtsScoringService
             (bool) preg_match('/secretary|administrative assistant|government relations|\bgro\b|customer service|call center|data entry|سكرتير|مساعد\s+[إا]داري|علاقات\s+حكومي[ةه]|خدم[ةه]\s+عملاء|مركز\s+اتصال|مدخل\s+بيانات|[إا]دخال\s+بيانات/u', $title) => 'administration',
             (bool) preg_match('/teacher|trainer|lecturer|instructional designer|translator|معلم|مدرب|محاضر|مصمم\s+تعليمي|مترجم/u', $title) => 'education',
             (bool) preg_match('/graphic designer|motion graphics|video editor|photographer|videographer|copywriter|جرافيك|موشن\s+جرافيك|مونتير|مصور|محتوى\s+[إا]علاني/u', $title) => 'creative',
+            // Finance before data: "Financial Analyst" / "محلل ائتمان" are finance roles, not data roles.
+            (bool) preg_match('/financ|accountant|\bcredit\b|investment|treasur|internal audit|محاسب|(?<!\p{L})(?:ال)?مالي|[إا]ئتمان|استثمار|خزين[ةه]|مدقق\s+داخلي/u', $title) => 'finance',
             (bool) preg_match('/data|analyst|analytics|machine learning|\bml\b|\bai\b|artificial intelligence|تحليل|بيانات|(?<!\p{L})محلل|ذكاء\s+اصطناعي|ذكاء\s+[أا]عمال|تعلم\s+[آا]لي/u', $title) => 'data',
-            (bool) preg_match('/finance|financial|accountant|محاسب|مالي/u', $title) => 'finance',
             (bool) preg_match('/\bhr\b|human resources|talent|recruiter|بشري[ةه]|موارد/u', $title) => 'hr',
             (bool) preg_match('/sales|business development|مبيعات/u', $title) => 'sales',
             (bool) preg_match('/manager|director|head|lead|رئيس|مدير|[إا]دار[ةه]/u', $title) => 'management',
@@ -454,15 +518,38 @@ class AtsScoringService
         array $extractedSections = [],
         string $keywordSource = 'category',
     ): array {
-        $normalizedText = self::normalizeArabic($resumeText);
-
         // For 'general' category keywords, filter by dominant body script so predominantly English CVs
         // (even with an Arabic target job title or name) are not penalized by Arabic tokens,
         // and predominantly Arabic CVs (even with Latin emails/URLs) are not penalized by English tokens.
         // Never filter user-supplied job description terms.
         $effectiveKeywords = $keywords;
+        // Label => every wording that earns it. Only category keywords have translations; terms from
+        // a job description are matched exactly as the poster wrote them.
+        $wordings = [];
+        $script = $keywordSource === 'category' ? $this->dominantScript($resumeText, $jobTitle) : null;
+        if ($keywordSource === 'category' && $category !== 'general' && $script !== 'latin') {
+            $arabicTerms = self::arabicCategoryTerms()[$category] ?? [];
+            $effectiveKeywords = [];
+            foreach ($keywords as $kw) {
+                $forms = $arabicTerms[$kw] ?? [];
+                $label = $script === 'arabic' && $forms !== [] ? $forms[0] : $kw;
+                $effectiveKeywords[] = $label;
+                $wordings[$label] = [$kw, ...$forms];
+            }
+        }
+        $mentions = function (string $raw, string $keyword) use ($wordings): bool {
+            $lower = mb_strtolower($raw);
+            $normalized = self::normalizeArabic($raw);
+            foreach ($wordings[$keyword] ?? [$keyword] as $wording) {
+                if ($this->matchKeyword($raw, $lower, $normalized, $wording)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
         if ($category === 'general' && $keywordSource === 'category') {
-            $script = $this->dominantScript($resumeText, $jobTitle);
             if ($script === 'latin') {
                 $effectiveKeywords = array_values(array_filter($keywords, fn ($kw) => ! preg_match('/\p{Arabic}/u', $kw)));
             } elseif ($script === 'arabic') {
@@ -472,7 +559,7 @@ class AtsScoringService
 
         $found = [];
         foreach ($effectiveKeywords as $kw) {
-            if ($this->matchKeyword($resumeText, $text, $normalizedText, $kw)) {
+            if ($mentions($resumeText, $kw)) {
                 $found[] = $kw;
             }
         }
@@ -504,8 +591,7 @@ class AtsScoringService
 
         // Early mention: check if any found keyword or title word appears in the first 500 chars
         $top500 = mb_substr($text, 0, 500);
-        $top500Normalized = self::normalizeArabic(mb_substr($resumeText, 0, 500));
-        $earlyFound = collect($found)->contains(fn ($keyword) => $this->matchKeyword(mb_substr($resumeText, 0, 500), $top500, $top500Normalized, $keyword));
+        $earlyFound = collect($found)->contains(fn ($keyword) => $mentions(mb_substr($resumeText, 0, 500), $keyword));
 
         if ($earlyFound || ($titleMatch && collect($titleWords)->contains(fn ($w) => mb_strlen($w) > 3 && str_contains($top500, $w)))) {
             $score += 3;
@@ -525,11 +611,8 @@ class AtsScoringService
         if ($hasValidExperience) {
             $expContent = trim((string) ($extractedSections['experience']['content'] ?? ''));
             if ($expContent !== '') {
-                $expLower = mb_strtolower($expContent);
-                $expNormalized = self::normalizeArabic($expContent);
-
                 foreach ($found as $kw) {
-                    if ($this->matchKeyword($expContent, $expLower, $expNormalized, $kw)) {
+                    if ($mentions($expContent, $kw)) {
                         $inExperience++;
                     }
                 }
@@ -704,6 +787,18 @@ class AtsScoringService
         return $catalog;
     }
 
+    /**
+     * Arabic wording per category and English keyword; the first form is the label shown to users.
+     *
+     * @return array<string, array<string, list<string>>>
+     */
+    private static function arabicCategoryTerms(): array
+    {
+        static $terms = null;
+
+        return $terms ??= require __DIR__.'/../../resources/ats/category_terms_ar.php';
+    }
+
     private static function literalPhrasePattern(string $phrase): string
     {
         return '(?<![\p{L}\p{N}+#])'.str_replace(' ', '\s+', preg_quote($phrase, '/')).'(?![\p{L}\p{N}+#])';
@@ -721,7 +816,13 @@ class AtsScoringService
         if ($aliases !== null) {
             $pattern = '/'.implode('|', array_map(self::literalPhrasePattern(...), $aliases)).'/u';
 
-            return (bool) preg_match($pattern, self::normalizeArabic($lowerText));
+            if (preg_match($pattern, self::normalizeArabic($lowerText))) {
+                return true;
+            }
+            // Arabic phrases may still carry an attached prefix ("وتحليل البيانات"), checked below.
+            if (! preg_match('/\p{Arabic}/u', $canonical)) {
+                return false;
+            }
         }
 
         // Common English keyword stems
@@ -758,7 +859,7 @@ class AtsScoringService
             return true;
         }
 
-        if (preg_match('/(?:\b|^|[\s،:\-\/\\(])'.preg_quote($kw, '/').'(?:\b|$|[\s،:\-\/\\)])/iu', $lowerText)) {
+        if (preg_match('/'.self::literalPhrasePattern($kw).'/u', $lowerText)) {
             return true;
         }
 
@@ -780,10 +881,10 @@ class AtsScoringService
                 'توثيق' => 'توثيق|وثق',
                 'تعاون' => 'تعاون|تعاونت',
                 'عمليات' => 'عمليات|تشغيل',
-                default => preg_quote($normalizedKw, '/'),
+                default => str_replace(' ', '\s+', preg_quote($normalizedKw, '/')),
             };
 
-            $arPattern = '/(?:^|[\s،:\-])(?:وال|بال|لل|ال|و|ب|ل)?(?:'.$arStem.')(?:[\s،:\-]|$)/iu';
+            $arPattern = '/(?<![\p{L}\p{N}])(?:وال|بال|لل|ال|و|ب|ل)?(?:'.$arStem.')(?![\p{L}\p{N}])/iu';
             if (preg_match($arPattern, $normalizedText) || preg_match($arPattern, $rawText)) {
                 return true;
             }
@@ -922,7 +1023,7 @@ class AtsScoringService
             $patternEn = '/\b'.preg_quote($verb, '/').'\b/iu';
             // In Arabic, support optional و/ف prefix and normalized forms
             $normalizedVerb = self::normalizeArabic($verb);
-            $patternAr = '/(?:^|[\s،:\-])(?:و|ف)?'.preg_quote($normalizedVerb, '/').'(?:[\s،:\-]|$)/iu';
+            $patternAr = '/(?<![\p{L}\p{N}])(?:و|ف)?'.preg_quote($normalizedVerb, '/').'(?![\p{L}\p{N}])/iu';
 
             if (preg_match($patternEn, $resumeText) || preg_match($patternAr, $normalized)) {
                 $count++;
@@ -939,7 +1040,7 @@ class AtsScoringService
         foreach (self::ACTION_VERBS as $verb) {
             $patternEn = '/\b'.preg_quote($verb, '/').'\b/iu';
             $normalizedVerb = self::normalizeArabic($verb);
-            $patternAr = '/(?:^|[\s،:\-])(?:و|ف)?'.preg_quote($normalizedVerb, '/').'(?:[\s،:\-]|$)/iu';
+            $patternAr = '/(?<![\p{L}\p{N}])(?:و|ف)?'.preg_quote($normalizedVerb, '/').'(?![\p{L}\p{N}])/iu';
 
             if (preg_match($patternEn, $line) || preg_match($patternAr, $normalizedLine)) {
                 return true;
@@ -957,10 +1058,25 @@ class AtsScoringService
     {
         $lines = preg_split('/\R/u', $resumeText) ?: [];
         $counted = 0;
+        $section = null;
 
         foreach ($lines as $line) {
             $trimmed = trim($line);
+            $heading = self::headingSection($trimmed);
+            if ($heading !== null || preg_match('/^#{1,2}\s/u', $trimmed)) {
+                $section = $heading;
+
+                continue;
+            }
             if ($trimmed === '' || mb_strlen($trimmed) < 6) {
+                continue;
+            }
+
+            // Ratings are not achievements: "Excel 90%", "English 75%", a 95% grade. In these sections
+            // only a sentence with an action verb counts, never a short "label NN%" row.
+            if (in_array($section, ['skills', 'languages', 'education'], true)
+                && (! $this->lineHasActionVerb($trimmed)
+                    || (preg_match('/\d\s*[%٪]\W*$/u', $trimmed) && count(preg_split('/\s+/u', $trimmed) ?: []) <= 6))) {
                 continue;
             }
 
@@ -1043,7 +1159,7 @@ class AtsScoringService
     private function summaryScore(string $resumeText, array $extractedSections = []): int
     {
         $normalized = self::normalizeArabic($resumeText);
-        $pattern = self::SECTION_PATTERNS['summary'];
+        $pattern = self::SUMMARY_MENTION_PATTERN;
 
         if (! isset($extractedSections['summary']) && ! preg_match($pattern, $resumeText) && ! preg_match($pattern, $normalized)) {
             return 0;
