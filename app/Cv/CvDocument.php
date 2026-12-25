@@ -150,6 +150,9 @@ final readonly class CvDocument implements JsonSerializable
             );
         }
 
+        $aiProjects = isset($sections['projects'])
+            ? LegacySectionParser::projects($sections['projects'], $language)
+            : [];
         $aiLanguages = isset($sections['languages'])
             ? LegacySectionParser::languages($sections['languages'], $language)
             : [];
@@ -176,8 +179,8 @@ final readonly class CvDocument implements JsonSerializable
             certifications: isset($sections['certifications']) && (! $this->hasStructuredCertifications() || $fromForm('certifications'))
                 ? LegacySectionParser::certifications($sections['certifications'], $language)
                 : $this->certifications,
-            projects: isset($sections['projects']) && empty($this->projects)
-                ? LegacySectionParser::projects($sections['projects'], $language)
+            projects: $aiProjects !== [] && (empty($this->projects) || $fromForm('projects'))
+                ? $aiProjects
                 : $this->projects,
             customSections: $this->overlayCustomSections($sections['custom'] ?? [], $language),
         );

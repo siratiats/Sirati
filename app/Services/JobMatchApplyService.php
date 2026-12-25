@@ -120,7 +120,7 @@ class JobMatchApplyService
                 $this->invalid('The updated CV exceeds 7000 characters.');
             }
             $score = $this->scorer->scoreDocument($updated, null, $match->job_description_input);
-            $copy = $source->replicate(['idempotency_key']);
+            $copy = $source->replicate(['idempotency_key', 'edit_backup']);
             $snapshot = $updated->legacySnapshot();
             $copy->fill([
                 ...$snapshot,

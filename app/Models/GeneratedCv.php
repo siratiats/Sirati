@@ -39,6 +39,7 @@ class GeneratedCv extends Model
         'grade',
         'scorer_version',
         'criteria',
+        'edit_backup',
     ];
 
     protected function casts(): array
@@ -48,6 +49,7 @@ class GeneratedCv extends Model
             'document' => 'array',
             'ai_output' => 'array',
             'criteria' => 'array',
+            'edit_backup' => 'array',
             'ai_status' => AiStatus::class,
         ];
     }
@@ -134,13 +136,30 @@ class GeneratedCv extends Model
 
     public function duplicateForUser(?int $userId = null): self
     {
-        $copy = $this->replicate(['idempotency_key']);
+        $copy = $this->replicate(['idempotency_key', 'edit_backup']);
         $copy->user_id = $userId ?? $this->user_id;
         $copy->idempotency_key = null;
         $copy->document = $this->cvDocument()->duplicate()->toArray();
         $copy->save();
 
         return $copy;
+    }
+
+    /** Form columns an edit may change; with form_payload they describe the stored document. */
+    private const EDITABLE_FIELDS = [
+        'full_name', 'email', 'phone', 'linkedin', 'location', 'target_job_title', 'job_description_input', 'language',
+        'summary_input', 'skills_input', 'experience_input', 'education_input', 'certifications_input',
+    ];
+
+    /**
+     * The form values to put back if the edit being saved is cancelled. The first pending edit
+     * wins: later ones still replace the same document.
+     *
+     * @return array<string, mixed>
+     */
+    public function backupBeforeEdit(): array
+    {
+        return $this->edit_backup ?? [...$this->only(self::EDITABLE_FIELDS), 'form_payload' => $this->form_payload];
     }
 
     public function user(): BelongsTo

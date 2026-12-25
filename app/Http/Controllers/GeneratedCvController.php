@@ -8,6 +8,7 @@ use App\Cv\CvExportGuard;
 use App\Cv\CvTextLayout;
 use App\Cv\LocalizedText;
 use App\Cv\PersonalDetails;
+use App\Cv\RegeneratedDocument;
 use App\Cv\TemplateSwitch;
 use App\Enums\AiStatus;
 use App\Http\Requests\Cv\StoreGeneratedCvRequest;
@@ -22,6 +23,7 @@ use App\Services\Ai\VerifiedCvGenerator;
 use App\Services\Ats\CareerPivotDetector;
 use App\Services\Ats\ScoreInput;
 use App\Services\AtsScoringService;
+use App\Services\CvImprover\CvImproverSuggestionService;
 use App\Services\CvTemplateRenderer;
 use App\Services\EntitlementService;
 use App\Services\ErrorReporter;
@@ -214,7 +216,11 @@ class GeneratedCvController extends Controller
             $isEditRegeneration = $this->hasPriorEditRegeneration($lockedCv);
 
             if ($isEditRegeneration) {
+                // The document still holds the version before the edit, so the form must match it again;
+                // otherwise saving the same edit later looks like "nothing changed".
                 $lockedCv->update([
+                    ...($lockedCv->edit_backup ?? []),
+                    'edit_backup' => null,
                     'ai_status' => AiStatus::Completed,
                     'ai_error' => null,
                 ]);
@@ -779,6 +785,13 @@ class GeneratedCvController extends Controller
             ])
             : $formPayloadWithoutDoc;
 
+        // An earlier edit may still be waiting: cancelling it must not undo this one.
+        $identity = array_intersect_key($validated, array_flip(['full_name', 'email', 'phone', 'linkedin', 'location', 'target_job_title']));
+        $editBackup = $generatedCv->edit_backup;
+        if ($editBackup !== null) {
+            $editBackup = [...$editBackup, ...$identity, 'form_payload' => [...($editBackup['form_payload'] ?? []), ...$identity]];
+        }
+
         $generatedCv->update([
             'full_name' => $validated['full_name'],
             'email' => $validated['email'],
@@ -787,6 +800,7 @@ class GeneratedCvController extends Controller
             'location' => $validated['location'],
             'target_job_title' => $validated['target_job_title'],
             'form_payload' => $existingFormPayload,
+            'edit_backup' => $editBackup,
             'document' => $document->toArray(),
             'score_total' => $score['total'],
             'grade' => $score['grade'],
@@ -827,6 +841,7 @@ class GeneratedCvController extends Controller
                 if ($hasPriorAi) {
                     $lockedCv->update([
                         ...$modelAttributes,
+                        'edit_backup' => $lockedCv->backupBeforeEdit(),
                         'form_payload' => $formPayload,
                         'ai_status' => AiStatus::Queued,
                         'ai_error' => null,
@@ -903,12 +918,17 @@ class GeneratedCvController extends Controller
                         $formPayload,
                     )
                     : $baseDocument;
+                // A document sent by the client already says what to keep.
+                if (! is_array($documentInput) && is_array($lockedCv->document) && $lockedCv->document !== []) {
+                    $document = RegeneratedDocument::keepExisting($document, $lockedCv->cvDocument(), $language);
+                }
 
                 $lockedCv->update([
                     ...$modelAttributes,
                     'generated_markdown' => $markdown,
                     'form_payload' => $formPayload,
                     'document' => $document->toArray(),
+                    'edit_backup' => null,
                     'ai_status' => AiStatus::Completed,
                     'ai_output' => $aiResult['output'],
                     'ai_error' => null,
@@ -921,6 +941,7 @@ class GeneratedCvController extends Controller
                 // Preserve prior completed AI markdown, document, and ai_output when edit-regeneration fails.
                 $lockedCv->update([
                     ...$modelAttributes,
+                    'edit_backup' => $lockedCv->backupBeforeEdit(),
                     'form_payload' => $formPayload,
                     'ai_status' => $aiResult['status'],
                     'ai_error' => $aiResult['error'],
@@ -1005,10 +1026,14 @@ class GeneratedCvController extends Controller
             isset($aiResult['output']['headline']) ? (string) $aiResult['output']['headline'] : null,
             $generatedCv->form_payload,
         );
+        if (is_array($generatedCv->document) && $generatedCv->document !== []) {
+            $document = RegeneratedDocument::keepExisting($document, $generatedCv->cvDocument(), $language);
+        }
 
         $generatedCv->update([
             'generated_markdown' => $markdown,
             'document' => $document->toArray(),
+            'edit_backup' => null,
             'ai_status' => AiStatus::Completed,
             'ai_output' => $aiResult['output'],
             'ai_error' => null,
@@ -1338,7 +1363,8 @@ class GeneratedCvController extends Controller
 
     private function detectLanguage(string $text): string
     {
-        return preg_match('/\p{Arabic}/u', $text) ? 'ar' : 'en';
+        // The improver's rule, so one CV never gets two languages: an Arabic name is not an Arabic CV.
+        return app(CvImproverSuggestionService::class)->resolveLanguage($text);
     }
 
     private function filledValue(?string $value): ?string

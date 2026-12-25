@@ -237,7 +237,7 @@ class CachedCvAiProviderTest extends TestCase
 
         $this->assertSame($payload, $result);
 
-        $key = $cached->cacheKey('generate_cv', $cached->normalizePayload($data));
+        $key = $cached->cacheKey('generate_cv', $cached->exactPayload($data));
         $this->assertSame($payload, Cache::get($key));
         $this->assertSame(0, AiCallLog::query()->where('was_response_cache_hit', true)->count());
     }
@@ -272,12 +272,12 @@ class CachedCvAiProviderTest extends TestCase
         $this->assertSame($openAiPayload, $cached->generateCv($data));
         $this->assertSame($openAiPayload, $cached->generateCv($data));
 
-        $configuredKey = $cached->cacheKey('generate_cv', $cached->normalizePayload($data));
+        $configuredKey = $cached->cacheKey('generate_cv', $cached->exactPayload($data));
         $this->assertNull(Cache::get($configuredKey));
 
         $servingKey = $cached->cacheKey(
             'generate_cv',
-            $cached->normalizePayload($data),
+            $cached->exactPayload($data),
             model: 'gpt-4.1-mini',
             provider: 'openai',
         );
@@ -328,7 +328,7 @@ class CachedCvAiProviderTest extends TestCase
         $this->assertSame($payload, $cached->generateCv($data));
         $this->assertSame($payload, $cached->generateCv($data));
 
-        $key = $cached->cacheKey('generate_cv', $cached->normalizePayload($data));
+        $key = $cached->cacheKey('generate_cv', $cached->exactPayload($data));
         $this->assertSame($payload, Cache::get($key));
         $this->assertSame(1, AiCallLog::query()->where('was_response_cache_hit', true)->count());
         $this->assertSame('deepinfra', AiCallLog::query()->where('was_response_cache_hit', true)->value('provider'));
@@ -363,7 +363,7 @@ class CachedCvAiProviderTest extends TestCase
         $this->assertSame($payload, $cached->generateCv($data));
         $this->assertSame($payload, $cached->generateCv($data));
 
-        $configuredKey = $cached->cacheKey('generate_cv', $cached->normalizePayload($data));
+        $configuredKey = $cached->cacheKey('generate_cv', $cached->exactPayload($data));
         $this->assertSame($payload, Cache::get($configuredKey));
         $this->assertSame(1, AiCallLog::query()->where('was_response_cache_hit', true)->count());
     }
@@ -411,7 +411,7 @@ class CachedCvAiProviderTest extends TestCase
         $this->assertSame($markdown, $second['cv_markdown']);
         $this->assertGreaterThan(20_000, strlen($second['cv_markdown']));
 
-        $key = $cached->cacheKey('generate_cv', $cached->normalizePayload($input));
+        $key = $cached->cacheKey('generate_cv', $cached->exactPayload($input));
         $prefix = (string) config('cache.prefix', '');
         $stored = DB::table('cache')->where('key', $prefix.$key)->orWhere('key', $key)->exists();
         $this->assertTrue($stored, 'Expected serialized payload to persist in the cache table.');

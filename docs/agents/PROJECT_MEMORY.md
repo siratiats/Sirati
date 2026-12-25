@@ -138,3 +138,8 @@ Stack: Laravel API (PHP, tests: `php vendor/bin/phpunit`, not `php artisan test`
 ## Reading uploaded CV text (2026-12-25)
 - `App\Support\CvSourceText` is the one place that reads the candidate name (skips "Curriculum Vitae"/"السيرة الذاتية", labels and contact lines) and recognises work-history headings (through `AtsScoringService::headingSection()`). New extractors pass each line through `canonicalHeading()`.
 - Improver bullet rewrites (`strengthenBulletActionVerb`) only turn a passive filler into the same verb; they need no fact confirmation, so they must never raise the role or add a claim.
+
+## Regenerating a CV (2026-12-25)
+- `generated_cvs.edit_backup` holds the form values that match the stored document while an AI edit is pending (`GeneratedCv::backupBeforeEdit()`); cancel restores it, every completed generation clears it, copies never carry it. New code that writes form fields ahead of the document must set it.
+- Any path that saves a regenerated document calls `App\Cv\RegeneratedDocument::keepExisting()` so the other language, entry ids and custom sections survive.
+- AI cache keys are exact for `generate_cv`, `enhance_from_analysis` and `enhance_cv_field` (`exactPayload()`); the other operations still fold case, whitespace and digits.

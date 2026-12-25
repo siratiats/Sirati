@@ -101,6 +101,7 @@ class CachedCvAiProvider implements CvAiProvider
             operation: 'generate_cv',
             payload: $data,
             callback: fn (): array => $this->inner->generateCv($data),
+            exact: true,
         );
     }
 
@@ -110,6 +111,7 @@ class CachedCvAiProvider implements CvAiProvider
             operation: 'enhance_from_analysis',
             payload: $data,
             callback: fn (): array => $this->inner->enhanceFromAnalysis($data),
+            exact: true,
         );
     }
 
@@ -124,6 +126,7 @@ class CachedCvAiProvider implements CvAiProvider
                 'language' => $language,
             ],
             callback: fn (): array => $this->inner->enhanceCvField($field, $draft, $jobTitle, $language),
+            exact: true,
         );
     }
 
@@ -264,13 +267,21 @@ class CachedCvAiProvider implements CvAiProvider
         );
     }
 
+    /** Cache key input that keeps every character; only the order of associative keys is ignored. */
+    public function exactPayload(array $payload): string
+    {
+        return $this->canonicalSnapshotJson($payload);
+    }
+
     /**
      * @param  callable(): array<string, mixed>  $callback
+     * @param  bool  $exact  True when the reply repeats the user's own text: there a changed capital
+     *                       letter or line break is a different request, not a repeat.
      * @return array<string, mixed>
      */
-    private function remember(string $operation, mixed $payload, callable $callback): array
+    private function remember(string $operation, mixed $payload, callable $callback, bool $exact = false): array
     {
-        $normalizedInput = $this->normalizePayload($payload);
+        $normalizedInput = $exact ? $this->exactPayload($payload) : $this->normalizePayload($payload);
         $key = $this->cacheKey($operation, $normalizedInput);
         $ttl = (int) config("services.cv_ai.response_cache_ttl.{$operation}", 60 * 60 * 24);
 
