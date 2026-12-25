@@ -18,7 +18,7 @@ use App\Models\CvTemplate;
 use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Services\Ai\CachedCvAiProvider;
-use App\Services\Ai\PostGenerationInvariantChecker;
+use App\Services\Ai\VerifiedCvGenerator;
 use App\Services\Ats\CareerPivotDetector;
 use App\Services\Ats\ScoreInput;
 use App\Services\AtsScoringService;
@@ -1027,34 +1027,8 @@ class GeneratedCvController extends Controller
         $isEnhanceFromAnalysis = ($payload['mode'] ?? null) === 'enhance_from_analysis';
 
         try {
-            if ($isEnhanceFromAnalysis) {
-                $aiOutput = $openAi->enhanceFromAnalysis($payload);
-                $candidateMarkdown = (string) ($aiOutput['cv_markdown'] ?? '');
-                if (trim($candidateMarkdown) !== '') {
-                    $check = (new PostGenerationInvariantChecker)->check($candidateMarkdown, $payload);
-                    if (! $check['passed']) {
-                        Log::warning('ai.enhance_from_analysis.invariant_retry', [
-                            'missing_count' => count($check['all_missing']),
-                        ]);
-                        try {
-                            $retryOutput = $openAi->enhanceFromAnalysis([
-                                ...$payload,
-                                '_invariant_corrections' => $check['all_missing'],
-                            ]);
-                            if (trim((string) ($retryOutput['cv_markdown'] ?? '')) !== '') {
-                                $aiOutput = $retryOutput;
-                            }
-                        } catch (Throwable $retryException) {
-                            Log::warning('ai.enhance_from_analysis.invariant_retry_failed', [
-                                'exception_class' => $retryException::class,
-                                'missing_count' => count($check['all_missing']),
-                            ]);
-                        }
-                    }
-                }
-            } else {
-                $aiOutput = $openAi->generateCv($payload);
-            }
+            // generate_cv gets no second long AI call inside a request; unsupported numbers are removed instead.
+            $aiOutput = (new VerifiedCvGenerator)->generate($openAi, $payload, retry: $isEnhanceFromAnalysis) ?? [];
 
             $markdown = $aiOutput['cv_markdown'] ?? null;
             if ($requireMarkdown && trim((string) $markdown) === '') {

@@ -13,6 +13,9 @@ use App\Support\ArabicIndicDigits;
  */
 final class PostGenerationInvariantChecker
 {
+    /** Marks an issue as an invented number (to remove), as opposed to a dropped fact (to restore). */
+    public const UNVERIFIED_PREFIX = 'Unverified metric not in input: ';
+
     /** A plain or comma-grouped number with an optional decimal part (digits already ASCII). */
     private const NUM = '\d+(?:,\d+)*(?:\.\d+)?';
 
@@ -24,6 +27,39 @@ final class PostGenerationInvariantChecker
 
     /** Non-scale unit words/currencies that can follow a number. */
     private const UNITS = 'SAR|USD|AED|EUR|ريال|دولار|مستخدمين|مستخدم|عملاء|عميل|مشاريع|مشروع|موظفين|موظف|فريق|ساعات|ساعة|أيام|يوم|أسبوع|أشهر|شهر|سنوات|سنة|users?|clients?|customers?|projects?|teams?|members?|engineers?|hours?|days?|weeks?|months?|years?';
+
+    /**
+     * What a counted number refers to. Two numbers support each other only when they are the same
+     * amount of the same thing: "12 clients" is no evidence for "12 engineers".
+     */
+    private const CLAIM_KINDS = [
+        'people' => 'members?|employees?|engineers?|developers?|nurses?|agents?|staff|people|persons?|teams?|موظفين|موظف|أعضاء|عضو|أفراد|فرد|أشخاص|شخص|مهندسين|مهندس|مطورين|مطور|فرق|فريق',
+        'audience' => 'users?|clients?|customers?|patients?|students?|subscribers?|visitors?|beneficiaries|مستخدمين|مستخدم|عملاء|عميل|مرضى|مريض|طلاب|طالب|مشتركين|مشترك|زوار|زائر|مستفيدين|مستفيد',
+        'project' => 'projects?|مشاريع|مشروع',
+        'hour' => 'hours?|hrs?|ساعات|ساعة',
+        'day' => 'days?|أيام|يوم',
+        'week' => 'weeks?|أسابيع|أسبوع',
+        'month' => 'months?|أشهر|شهور|شهر',
+        'year' => 'years?|yrs?|سنوات|سنة|أعوام|عام(?!ل)',
+        'SAR' => 'SAR|riyals?|ريال|ر\.س',
+        'USD' => 'USD|dollars?|دولار',
+        'AED' => 'AED|dirhams?|درهم',
+        'EUR' => 'EUR|euros?|يورو',
+        'x' => 'times|fold|أضعاف|ضعف',
+        // Countable work with no closer category: the number must exist, whatever it counted.
+        'any' => 'transactions?|orders?|requests?|tickets?|calls?|cases?|accounts?|sites?|branches|branch|stores?|beds?|reports?|campaigns?|contracts?|invoices?|products?|countries|cities|معاملات|معاملة|طلبات|طلب|تذاكر|تذكرة|مكالمات|مكالمة|حالات|حالة|حسابات|حساب|مواقع|موقع|فروع|فرع|متاجر|متجر|أسرة|سرير|تقارير|تقرير|حملات|حملة|عقود|عقد|فواتير|فاتورة|منتجات|منتج|دول|مدن',
+    ];
+
+    private const CURRENCY_SIGNS = ['$' => 'USD', '€' => 'EUR', 'usd' => 'USD', 'sar' => 'SAR', 'aed' => 'AED', 'eur' => 'EUR', 'ر.س' => 'SAR'];
+
+    /** Numbers users write as words; read from their facts only ("خمس سنوات" supports "5 سنوات"). */
+    private const NUMBER_WORDS = [
+        1 => 'one', 2 => 'two|double|doubled|اثنان|اثنين|اثنتين', 3 => 'three|triple|tripled|ثلاث[ةه]?', 4 => 'four|[أا]ربع[ةه]?',
+        5 => 'five|خمس[ةه]?', 6 => 'six|ست[ةه]?', 7 => 'seven|سبع[ةه]?', 8 => 'eight|ثماني?[ةه]?', 9 => 'nine|تسع[ةه]?',
+        10 => 'ten|عشر[ةه]?', 11 => 'eleven', 12 => 'twelve|dozen', 15 => 'fifteen', 20 => 'twenty|عشر(?:ون|ين)', 30 => 'thirty|ثلاث(?:ون|ين)',
+        40 => 'forty|[أا]ربع(?:ون|ين)', 50 => 'fifty|خمس(?:ون|ين)', 60 => 'sixty|ست(?:ون|ين)', 70 => 'seventy|سبع(?:ون|ين)',
+        80 => 'eighty|ثمان(?:ون|ين)', 90 => 'ninety|تسع(?:ون|ين)', 100 => 'hundred|مئ[ةه]|مائ[ةه]', 200 => 'مئت(?:ان|ين)|مائت(?:ان|ين)',
+    ];
 
     /** Arabic accusative/tanween endings (`مستخدماً`, `مستخدمًا`, `مستخدما`) plus trailing harakat. */
     private const ARABIC_SUFFIX = '(?:\x{064B}ا|ا)?[\x{064B}-\x{0652}]*';
@@ -106,8 +142,6 @@ final class PostGenerationInvariantChecker
             }
         }
         $userFactText = implode("\n", $userFactParts);
-        $normalizedUserFacts = $this->normalizeForSearch($userFactText);
-        $compactUserFacts = $this->stripNumberFormatting($normalizedUserFacts);
 
         $experienceFactText = trim(implode("\n", array_filter([
             (string) ($payload['experience_input'] ?? ''),
@@ -116,12 +150,10 @@ final class PostGenerationInvariantChecker
 
         $missingSourceMetrics = $this->findMissingSourceMetrics($experienceFactText, $normalizedMarkdown, $compactMarkdown);
 
-        $fabricatedMetrics = [];
-        foreach ($this->extractMetricTokens($cvMarkdown) as $entry) {
-            if (! $this->containsNumericToken($entry['token'], $entry['core'], $normalizedUserFacts, $compactUserFacts)) {
-                $fabricatedMetrics[] = "Unverified metric not in input: {$entry['token']}";
-            }
-        }
+        $fabricatedMetrics = array_map(
+            static fn (string $claim): string => self::UNVERIFIED_PREFIX.$claim,
+            $this->unsupportedClaims($cvMarkdown, $userFactText, (string) ($payload['experience_input'] ?? '')),
+        );
 
         $allIssues = array_values(array_unique([
             ...$fabricatedMetrics,
@@ -134,6 +166,197 @@ final class PostGenerationInvariantChecker
             'missing_source_metrics' => $missingSourceMetrics,
             'all_issues' => $allIssues,
         ];
+    }
+
+    /**
+     * Numeric claims in $text that $facts do not support. Dates and phone numbers are never
+     * evidence, and a claim needs the same amount of the same thing. "N years" is also supported
+     * by the time actually worked according to the dates in $experienceFacts.
+     *
+     * @return list<string> the claims as written, without duplicates
+     */
+    public function unsupportedClaims(string $text, string $facts, string $experienceFacts = ''): array
+    {
+        $claims = $this->numericClaims($text);
+        if ($claims === []) {
+            return [];
+        }
+
+        $evidence = $this->numericClaims($this->numberWordsToDigits($facts), bareNumbers: true);
+        $yearsWorked = $this->yearsWorked($experienceFacts);
+        $unsupported = [];
+
+        foreach ($claims as $claim) {
+            if ($claim['kind'] === 'year' && $claim['value'] <= $yearsWorked) {
+                continue;
+            }
+            foreach ($evidence as $fact) {
+                if (abs($fact['value'] - $claim['value']) < 0.000001 * max(1.0, $claim['value'])
+                    && $this->sameKind($claim['kind'], $fact['kind'])) {
+                    continue 2;
+                }
+            }
+            $unsupported[$claim['token']] = true;
+        }
+
+        return array_map('strval', array_keys($unsupported));
+    }
+
+    /**
+     * $markdown without the claims $facts do not support: the whole bullet, or the sentence of a
+     * paragraph, goes; a header line only loses the number. A section left empty loses its heading,
+     * so it can never blank out what the user wrote there.
+     *
+     * @return array{markdown: string, removed: list<string>}
+     */
+    public function withoutUnsupportedClaims(string $markdown, string $facts, string $experienceFacts = ''): array
+    {
+        $removed = [];
+        $kept = [];
+
+        foreach (preg_split('/\R/u', $markdown) ?: [] as $line) {
+            $claims = $this->unsupportedClaims($line, $facts, $experienceFacts);
+            if ($claims === []) {
+                $kept[] = $line;
+
+                continue;
+            }
+
+            if (preg_match('/^\s*[-*•–—]\s+/u', $line) === 1) {
+                $removed[] = trim($line);
+
+                continue;
+            }
+
+            if (str_contains($line, '|') || preg_match('/^\s*#/u', $line) === 1) {
+                $removed = [...$removed, ...$claims];
+                $kept[] = rtrim((string) preg_replace('/\h{2,}/u', ' ', str_replace($claims, '', $line)));
+
+                continue;
+            }
+
+            $sentences = [];
+            foreach (preg_split('/(?<=[.!?؟])\s+/u', $line) ?: [$line] as $sentence) {
+                if ($this->unsupportedClaims($sentence, $facts, $experienceFacts) === []) {
+                    $sentences[] = $sentence;
+                } else {
+                    $removed[] = trim($sentence);
+                }
+            }
+            if ($sentences !== []) {
+                $kept[] = implode(' ', $sentences);
+            }
+        }
+
+        $result = implode("\n", $kept);
+        if ($removed !== []) {
+            $result = (string) preg_replace('/^##\h+[^\n]*\n\s*(?=##\h|\z)/mu', '', $result."\n");
+        }
+
+        return ['markdown' => trim($result), 'removed' => $removed];
+    }
+
+    /**
+     * Numbers that claim something: an amount of money, a percentage, a multiplier, a scaled or
+     * "N+" number, or a count of a known thing. With $bareNumbers every number is returned.
+     *
+     * @return list<array{token: string, value: float, kind: string|null}>
+     */
+    private function numericClaims(string $text, bool $bareNumbers = false): array
+    {
+        static $kindPattern = null, $pattern = null;
+        if ($pattern === null) {
+            $kindPattern = implode('|', array_map(
+                static fn (string $kind, string $words): string => "(?<k_{$kind}>{$words})",
+                array_keys(self::CLAIM_KINDS),
+                self::CLAIM_KINDS,
+            ));
+            // A digit glued to a Latin letter is a name, not an amount: "B2B", "S3", "M365".
+            $pattern = '/(?:(?<sign>[$€]|(?<!\p{L})(?:SAR|USD|AED|EUR|ر\.س))\h*|(?<![\p{Latin}\p{N}.,_]))(?<num>'.self::NUM.')(?<plus>\+(?!\d))?'
+                .'(?:\h*(?<scale>'.self::SCALES.')'.self::TERM.')?'
+                .'(?:\h*(?:(?<percent>%)|(?:'.$kindPattern.')'.self::ARABIC_SUFFIX.self::TERM.'))?/iu';
+        }
+
+        $text = $this->expandRanges($this->stripNonMetricNumbers($this->percentWordsToSign($text)));
+
+        preg_match_all($pattern, $text, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+
+        $claims = [];
+        foreach ($matches as $m) {
+            $value = (float) str_replace(',', '', (string) $m['num']);
+            $kind = null;
+            foreach (array_keys(self::CLAIM_KINDS) as $name) {
+                if (($m['k_'.$name] ?? null) !== null) {
+                    $kind = $name;
+                    break;
+                }
+            }
+            if (($m['sign'] ?? null) !== null) {
+                $kind = self::CURRENCY_SIGNS[mb_strtolower($m['sign'])];
+            }
+            if (($m['percent'] ?? null) !== null) {
+                $kind = '%';
+            }
+            $scale = self::SCALE_CANON[mb_strtolower((string) ($m['scale'] ?? ''))] ?? '';
+            if ($scale === 'x') {
+                $kind = 'x';
+            }
+            $value *= ['k' => 1e3, 'm' => 1e6, 'b' => 1e9][$scale] ?? 1;
+
+            if ($bareNumbers || $kind !== null || $scale !== '' || ($m['plus'] ?? null) !== null) {
+                $claims[] = ['token' => trim((string) $m[0]), 'value' => $value, 'kind' => $kind === 'any' ? null : $kind];
+            }
+        }
+
+        return $claims;
+    }
+
+    /** A number without a stated kind can support any count or amount, never a percentage or multiplier. */
+    private function sameKind(?string $claim, ?string $fact): bool
+    {
+        return $claim === $fact
+            || (($claim === null || $fact === null) && ! in_array('%', [$claim, $fact], true) && ! in_array('x', [$claim, $fact], true));
+    }
+
+    private function percentWordsToSign(string $text): string
+    {
+        $text = str_replace('٪', '%', ArabicIndicDigits::normalize($text));
+
+        return preg_replace('/(?<=\d)\h*(?:percent|per\h+cent|بالمئ[ةه]|بالمائ[ةه]|في\h+المئ[ةه]|في\h+المائ[ةه])'.self::TERM.'/iu', '%', $text) ?? $text;
+    }
+
+    private function numberWordsToDigits(string $facts): string
+    {
+        // Before "مئة" becomes 100: "25 في المئة" is a percentage.
+        $facts = $this->percentWordsToSign($facts);
+        // Arabic duals carry the number in the noun itself.
+        $facts = preg_replace(
+            ['/(?<!\p{L})(?:و|ل|ب)?(?:سنت(?:ين|ان)|عام(?:ين|ان))(?!\p{L})/u', '/(?<!\p{L})(?:و|ل|ب)?شهر(?:ين|ان)(?!\p{L})/u'],
+            ['2 سنوات', '2 أشهر'],
+            $facts,
+        ) ?? $facts;
+        // "tripled" / "ضاعفت" state a multiplier; keep the plain number too for "three".
+        $facts = preg_replace(['/\b(?:doubled?|twice)\b/iu', '/\btripled?\b/iu', '/(?<!\p{L})(?:و)?ضاعفت(?!\p{L})/u'], ['2x', '3x', '2x'], $facts) ?? $facts;
+
+        // Longest wording first, so "sixty" / "ستين" is never read as "six" / "ست".
+        foreach (array_reverse(self::NUMBER_WORDS, true) as $number => $words) {
+            $facts = preg_replace('/(?<!\p{L})(?:و|ل|ب|ال)?(?:'.$words.')(?!\p{L})/iu', (string) $number, $facts) ?? $facts;
+        }
+
+        return $facts;
+    }
+
+    /** Whole years between the first and last year in the work history (an open role runs to today). */
+    private function yearsWorked(string $experienceFacts): int
+    {
+        $text = ArabicIndicDigits::normalize($experienceFacts);
+        preg_match_all('/(?<![\d.,])(?:19|20)\d{2}(?!\d)(?![.,]\d)(?!'.$this->tail().')/iu', $text, $matches);
+        $years = array_map('intval', $matches[0]);
+        if (preg_match('/(?<!\p{L})(?:present|current|now|ongoing|الآن|الحاضر|حاليا|حاليًا|حالياً)(?!\p{L})/iu', $text) === 1) {
+            $years[] = (int) date('Y');
+        }
+
+        return $years === [] ? 0 : max($years) - min($years);
     }
 
     /**

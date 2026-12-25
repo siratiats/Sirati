@@ -21,7 +21,7 @@ use App\Models\User;
 use App\Observers\GeneratedCvObserver;
 use App\Services\Ai\AiTimeouts;
 use App\Services\Ai\CachedCvAiProvider;
-use App\Services\Ai\PostGenerationInvariantChecker;
+use App\Services\Ai\VerifiedCvGenerator;
 use App\Services\Ats\ScoreInput;
 use App\Services\AtsScoringService;
 use App\Services\ErrorReporter;
@@ -96,72 +96,20 @@ class GenerateCvContentJob implements ShouldQueue
 
         try {
             $payload = $generatedCv->form_payload ?? [];
-            $isEnhanceFromAnalysis = ($payload['mode'] ?? null) === 'enhance_from_analysis';
+            $output = (new VerifiedCvGenerator)->generate(
+                $provider,
+                $payload,
+                stillWanted: function (): bool {
+                    $midFlight = GeneratedCv::find($this->generatedCvId);
 
-            if ($isEnhanceFromAnalysis) {
-                $output = $provider->enhanceFromAnalysis($payload);
-                $markdown = (string) ($output['cv_markdown'] ?? '');
-                if (trim($markdown) !== '') {
-                    $check = (new PostGenerationInvariantChecker)->check($markdown, $payload);
-                    if (! $check['passed']) {
-                        $midFlight = GeneratedCv::find($this->generatedCvId);
-                        if ($midFlight === null || $this->status($midFlight) !== AiStatus::Processing || $this->isSuperseded($midFlight)) {
-                            return;
-                        }
-                        Log::warning('ai.enhance_from_analysis.invariant_retry', [
-                            'generated_cv_id' => $generatedCv->id,
-                            'missing_count' => count($check['all_missing']),
-                        ]);
-                        try {
-                            $retryOutput = $provider->enhanceFromAnalysis([
-                                ...$payload,
-                                '_invariant_corrections' => $check['all_missing'],
-                            ]);
-                            if (trim((string) ($retryOutput['cv_markdown'] ?? '')) !== '') {
-                                $output = $retryOutput;
-                                $markdown = (string) $output['cv_markdown'];
-                            }
-                        } catch (Throwable $retryException) {
-                            Log::warning('ai.enhance_from_analysis.invariant_retry_failed', [
-                                'generated_cv_id' => $generatedCv->id,
-                                'error_class' => $retryException::class,
-                            ]);
-                        }
-                    }
-                }
-            } else {
-                $output = $provider->generateCv($payload);
-                $markdown = (string) ($output['cv_markdown'] ?? '');
-                if (trim($markdown) !== '') {
-                    $check = (new PostGenerationInvariantChecker)->checkGeneratedCv($markdown, $payload);
-                    if (! $check['passed']) {
-                        $midFlight = GeneratedCv::find($this->generatedCvId);
-                        if ($midFlight === null || $this->status($midFlight) !== AiStatus::Processing || $this->isSuperseded($midFlight)) {
-                            return;
-                        }
-                        Log::warning('ai.generate_cv.invariant_retry', [
-                            'generated_cv_id' => $generatedCv->id,
-                            'fabricated_count' => count($check['fabricated_metrics']),
-                            'missing_count' => count($check['missing_source_metrics']),
-                        ]);
-                        try {
-                            $retryOutput = $provider->generateCv([
-                                ...$payload,
-                                '_invariant_corrections' => $check['all_issues'],
-                            ]);
-                            if (trim((string) ($retryOutput['cv_markdown'] ?? '')) !== '') {
-                                $output = $retryOutput;
-                                $markdown = (string) $output['cv_markdown'];
-                            }
-                        } catch (Throwable $retryException) {
-                            Log::warning('ai.generate_cv.invariant_retry_failed', [
-                                'generated_cv_id' => $generatedCv->id,
-                                'error_class' => $retryException::class,
-                            ]);
-                        }
-                    }
-                }
+                    return $midFlight !== null && $this->status($midFlight) === AiStatus::Processing && ! $this->isSuperseded($midFlight);
+                },
+                logContext: ['generated_cv_id' => $generatedCv->id],
+            );
+            if ($output === null) {
+                return;
             }
+            $markdown = (string) ($output['cv_markdown'] ?? '');
 
             if (trim($markdown) === '') {
                 // Never mark an empty/echoed reply as a completed CV; retry instead.

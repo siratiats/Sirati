@@ -123,3 +123,14 @@ Stack: Laravel API (PHP, tests: `php vendor/bin/phpunit`, not `php artisan test`
 - Any new or changed ARB key in the app is only editable in Admin → Labels after both ARB files are copied to `resources/i18n` and an `i18n:import-arb` migration ships. The Premium marker work skipped this and 26 keys were missing; check key parity (`app_*.arb` in both repos) before every Laravel PR that follows app label changes.
 - Glass UI (2026-11-13, flutter_app feat/motion-type-c): `GlassSurface` (lib/shared/widgets/components) is the only frosted pane; tokens `glassFill`/`glassEdge`/`glassShadow` live on `SiratiColors` (opacity `glassOpacity` .88 is set so `textPrimary`/`primaryInk` keep AA over black or white; app_metrics_test checks it). High contrast draws it solid. All sheets go through `showGlassBottomSheet` (app_sheet.dart). The dashboard Scaffold uses `extendBody`; tab lists must pad their end with `dashboardScrollEnd(context)` and must not use a bottom SafeArea. `test/support/contrast_probe.dart` treats GlassSurface as "black or white behind".
 - `app_metrics_test` colour regex also matches doc comments (e.g. "SiratiColors.x"); `dart format lib/features` reformats unrelated files — format only the files you touched.
+
+## ATS scorer 2.3 (2026-12-25)
+- `AtsScoringService::headingSection()` decides headings: every word on the line must be heading vocabulary (`HEADING_WORDS` / `HEADING_MODIFIERS`, Arabic listed normalized and without prefixes). Add a missing heading word there, never a loose regex: "Technical Lead" must stay content.
+- Arabic wording of category keywords lives in `resources/ats/category_terms_ar.php` (first form = label shown to users). A new entry in `JOB_KEYWORDS` needs one there too; `AtsScorerInvariantsTest` checks parity.
+- `resolveNarrative()` of the CV entries writes the `Title | Company | Location | Start – End` + `- bullet` layout that `LegacySectionParser` reads; `ResolvedCvDocument::toMarkdown()` includes custom sections. Job Match scoring and `legacySnapshot()` depend on both.
+- Any change that moves scores bumps `SCORER_VERSION`; before/after comparisons are hidden across versions.
+
+## AI number checks (2026-12-25)
+- Full-CV generation goes only through `App\Services\Ai\VerifiedCvGenerator` (queued job and sync controller): draft, check, one retry (none for sync `generate_cv`, no time in a request), recheck, better draft, then unsupported numbers are removed (whole bullet or sentence) and listed in `ai_output.removed_claims`. Never call `generateCv()`/`enhanceFromAnalysis()` directly for a stored CV.
+- `PostGenerationInvariantChecker::unsupportedClaims()` decides support: same amount and same kind of thing (`CLAIM_KINDS`); dates, phones, the job ad and earlier AI text are not evidence; "N years" may be derived from the work dates. A new unit word goes in `CLAIM_KINDS`.
+- Corrections with `UNVERIFIED_PREFIX` mean "remove", all others mean "restore"; prompts must keep them apart.

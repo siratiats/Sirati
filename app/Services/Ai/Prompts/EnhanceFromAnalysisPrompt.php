@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\Prompts;
 
+use App\Services\Ai\PostGenerationInvariantChecker;
+
 /**
  * Shared system and user prompts for dedicated CV enhancement from an ATS analysis
  * (`enhance_from_analysis`).
@@ -75,6 +77,17 @@ final class EnhanceFromAnalysisPrompt
                 ."- Write a bridging Professional Summary connecting the candidate's degree/credentials and confirmed transferable skills to the target {$targetLabel} role.\n"
                 ."- Foreground target-relevant credentials, education, certifications, training, and projects prominently.\n"
                 ."- Reframe existing {$sourceLabel} role accomplishments using honest {$targetLabel} vocabulary and transferable outcomes WITHOUT ever fabricating target-role employment, job titles, dates, or metrics.";
+        }
+
+        // An invented number must be removed; listing it among the facts to include would demand it.
+        $prefix = PostGenerationInvariantChecker::UNVERIFIED_PREFIX;
+        $invented = array_values(array_filter($missingInvariants, static fn (string $issue): bool => str_starts_with($issue, $prefix)));
+        $missingInvariants = array_values(array_diff($missingInvariants, $invented));
+
+        if ($invented !== []) {
+            $prompt .= "\n\nCRITICAL CORRECTION REQUIRED (previous draft invented numbers):\n"
+                ."These numbers are NOT in the source CV or gap_answers. Remove every one of them and do not replace them with other numbers:\n- "
+                .implode("\n- ", array_map(static fn (string $issue): string => substr($issue, strlen($prefix)), $invented));
         }
 
         if ($missingInvariants !== []) {
