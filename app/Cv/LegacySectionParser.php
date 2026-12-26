@@ -134,7 +134,7 @@ final class LegacySectionParser
                 // Unicode-aware: a byte-wise trim() charlist holding "–—،" strips UTF-8 lead/continuation bytes of Arabic letters.
                 $level = (string) preg_replace('/^[\s\-–—,،]+|[\s\-–—,،]+$/u', '', $words[1] ?? '');
             }
-            if ($name === '') {
+            if ($name === '' || preg_match('/\p{L}/u', $name) !== 1) {
                 continue;
             }
             $entries[] = new LanguageSkill(

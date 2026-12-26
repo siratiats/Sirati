@@ -173,7 +173,7 @@ final readonly class CvDocument implements JsonSerializable
             skills: isset($sections['skills'])
                 ? self::skillsFromBlob($sections['skills'], $language)
                 : $this->skills,
-            languages: $aiLanguages !== [] && (empty($this->languages) || ($fromForm('languages') && count($aiLanguages) >= count($this->languages)))
+            languages: $aiLanguages !== [] && (empty($this->languages) || $fromForm('languages'))
                 ? $aiLanguages
                 : $this->languages,
             certifications: isset($sections['certifications']) && (! $this->hasStructuredCertifications() || $fromForm('certifications'))

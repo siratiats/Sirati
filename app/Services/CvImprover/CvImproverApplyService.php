@@ -4,6 +4,7 @@ namespace App\Services\CvImprover;
 
 use App\Contracts\CvAiProvider;
 use App\Cv\CvDocument;
+use App\Cv\LegacySectionParser;
 use App\Enums\AiStatus;
 use App\Exceptions\SubscriptionRequiredException;
 use App\Models\CvAnalysis;
@@ -448,9 +449,12 @@ final class CvImproverApplyService
             '/^(?:#{1,3}\s*)?(?:projects?|key\s+projects?|المشاريع(?:\s+البارزة)?)\s*:?$/iu',
         );
 
-        $languages = $this->suggestionService->extractHeadingSection(
-            $resumeText,
-            '/^(?:#{1,3}\s*)?(?:languages?|اللغات)\s*:?$/iu',
+        $languages = $this->sanitizeExtractedLanguages(
+            $this->suggestionService->extractHeadingSection(
+                $resumeText,
+                '/^(?:#{1,3}\s*)?(?:languages?|اللغات)\s*:?$/iu',
+            ),
+            $language,
         );
 
         $allExtraSections = $this->suggestionService->extractExtraSections($resumeText);
@@ -777,6 +781,53 @@ final class CvImproverApplyService
         }
 
         return implode("\n\n", $sections);
+    }
+
+    /**
+     * Strip icon-font/emoji glyphs from an extracted Languages section and reject
+     * interleaved prose blocks (e.g. from 2-column PDF extraction) so neither the
+     * AI payload nor the deterministic fallback turns paragraphs into language entries.
+     */
+    private function sanitizeExtractedLanguages(?string $rawLanguages, string $language): ?string
+    {
+        if ($rawLanguages === null || trim($rawLanguages) === '') {
+            return null;
+        }
+
+        // Strip emoji / pictographs / PUA icon-font glyphs and drop symbol-only lines.
+        $withoutGlyphs = (string) preg_replace('/[\p{So}\p{Co}\x{FE0E}\x{FE0F}\x{200D}]+/u', '', $rawLanguages);
+        $lines = array_values(array_filter(
+            array_map(static fn (string $line): string => trim($line), preg_split('/\R/u', $withoutGlyphs) ?: []),
+            static fn (string $line): bool => $line !== '' && preg_match('/\p{L}/u', $line) === 1,
+        ));
+
+        if ($lines === []) {
+            return null;
+        }
+
+        $cleaned = implode("\n", $lines);
+        if (mb_strlen($cleaned, 'UTF-8') > 400) {
+            return null;
+        }
+
+        $parsed = LegacySectionParser::languages($cleaned, $language);
+        if ($parsed === [] || count($parsed) > 12) {
+            return null;
+        }
+
+        foreach ($parsed as $entry) {
+            $name = trim($entry->name->resolve($language));
+            $wordCount = count(preg_split('/\s+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+            if (
+                mb_strlen($name, 'UTF-8') > 45
+                || $wordCount >= 5
+                || preg_match('/[.!?؟](?:\s|$)/u', $name) === 1
+            ) {
+                return null;
+            }
+        }
+
+        return $cleaned;
     }
 
     /**
