@@ -16,6 +16,7 @@ use App\Services\Ats\ScoreInput;
 use App\Services\AtsScoringService;
 use App\Services\Subscriptions\SubscriptionGate;
 use App\Support\CvMarkdownIdentityBlock;
+use App\Support\CvSourceText;
 use App\Support\Idempotency;
 use App\Support\SafeAiError;
 use Illuminate\Http\Request;
@@ -456,7 +457,7 @@ final class CvImproverApplyService
                 '/^(?:#{1,3}\s*)?(?:languages?|اللغات)\s*:?$/iu',
             ),
             $language,
-        );
+        ) ?? CvSourceText::spokenLanguages($resumeText, $language); // "Skills & Languages", or a "Languages:" line
 
         $allExtraSections = $this->suggestionService->extractExtraSections($resumeText);
         // Filter out Projects and Languages from extra_sections since they are promoted to first-class inputs.

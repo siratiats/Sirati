@@ -15,12 +15,21 @@ final class CvSourceText
 
     private const SHORT_TITLE = '(?:my\s+)?c\.?\s?v\.?';
 
+    /** Headings that mean "Languages" and nothing else: "Skills & Languages" stays a skills heading. */
+    private const LANGUAGES_HEADING = '/^(#{1,6}\s*)?(?:languages?\s+(?:skills?|proficienc(?:y|ies)|abilit(?:y|ies)|knowledge|competenc(?:e|y|ies)|spoken|known)|(?:spoken|foreign|known)\s+languages?'
+        .'|(?:ال)?(?:مهارات|قدرات|كفاءات|كفايات)\s+(?:ال)?لغوي[ةه]|(?:ال)?مهارات\s+اللغ(?:[ةه]|ات)|(?:إ|ا)(?:جادة|تقان)\s+اللغات|اللغات\s+(?:ال)?(?:أجنبي[ةه]|اجنبي[ةه]))\s*[:：]?$/iu';
+
     /**
      * A work-history heading in any wording the scorer knows ("الخبرة العملية", "Relevant
-     * Experience") as the plain heading every extractor matches; any other line unchanged.
+     * Experience") or a languages heading ("Language Skills", "المهارات اللغوية") as the plain
+     * heading every extractor matches; any other line unchanged.
      */
     public static function canonicalHeading(string $line): string
     {
+        if (preg_match(self::LANGUAGES_HEADING, trim($line), $m) === 1) {
+            return ($m[1] ?? '').'Languages';
+        }
+
         if (preg_match('/volunt|تطوع/iu', $line) === 1 || AtsScoringService::headingSection($line) !== 'experience') {
             return $line;
         }
@@ -90,7 +99,7 @@ final class CvSourceText
                 continue;
             }
 
-            $section = AtsScoringService::headingSection($line);
+            $section = AtsScoringService::headingSection(self::canonicalHeading($line));
             if ($section !== null || preg_match('/^#{1,6}\s|^\W*(?:nationality|(?:ال)?جنسية)(?!\p{L})/iu', $line) === 1) {
                 $inside = $section !== null && $section !== 'experience' && preg_match('/languages?|لغ(?:[ةه]|ات|وي)/iu', $line) === 1;
                 $labelled = false;

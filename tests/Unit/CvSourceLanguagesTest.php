@@ -19,7 +19,7 @@ class CvSourceLanguagesTest extends TestCase
     {
         $list = "Greek: Native\nHindi: Basic";
         $cases = [];
-        foreach (['Languages', 'LANGUAGES:', '## Languages', '**Languages**', 'Language Skills', 'Skills & Languages', "\u{1F310} Languages", 'اللغات', 'المهارات اللغوية', 'اللغات والمهارات'] as $heading) {
+        foreach (['Languages', 'LANGUAGES:', '## Languages', '**Languages**', 'Language Skills', 'Spoken Languages', 'Foreign languages:', 'Skills & Languages', "\u{1F310} Languages", 'اللغات', 'المهارات اللغوية', 'اللغات والمهارات'] as $heading) {
             $cases["heading {$heading}"] = ["{$heading}\nGreek - Native\nHindi (Basic)", $list];
         }
 

@@ -261,4 +261,81 @@ class CvLanguagesPreservedTest extends TestCase
         $this->assertLanguages(['Arabic'], $cv->refresh());
         $this->assertStringNotContainsString('Turkish', $cv->generated_markdown);
     }
+
+    #[DataProvider('improverHeadingProvider')]
+    public function test_improver_reads_languages_under_any_heading(string $heading, string $entries, string $language, array $expected, ?string $aiSection): void
+    {
+        $analysis = $this->analysis($user = User::factory()->create(), "\n\n{$heading}\n{$entries}\n\nReferences\nAvailable on request");
+        if ($aiSection === null) {
+            $provider = Mockery::mock(CvAiProvider::class);
+            $provider->shouldReceive('isConfigured')->andReturnFalse();
+            $this->app->instance(CvAiProvider::class, $provider);
+        } else {
+            $this->provider('enhanceFromAnalysis', self::BODY.$aiSection);
+        }
+
+        $cv = app(CvImproverApplyService::class)->apply($user, $analysis, ['language' => $language, 'suggestion_keys' => []])['generated_cv'];
+
+        $names = array_map(static fn ($l): string => $l->name->resolve($language), $cv->cvDocument()->languages ?? []);
+        $this->assertEqualsCanonicalizing($expected, $names);
+        $this->assertSame('BSc | KSU | 2018', $cv->form_payload['education_input']);
+        $this->assertStringNotContainsString($heading, $cv->generated_markdown);
+        foreach ($expected as $name) {
+            $this->assertSame(1, substr_count($cv->generated_markdown, $name));
+            if ($language === 'en') {
+                $this->assertStringContainsString($name, $this->pdfText($cv));
+            }
+        }
+    }
+
+    public static function improverHeadingProvider(): array
+    {
+        $cases = [];
+        $ai = ['without AI' => null, 'AI drops one' => "\n\n## Languages\nHindi: Basic", 'AI drops the section' => ''];
+        foreach (['Language Skills', 'LANGUAGE PROFICIENCY:', '**Spoken Languages**', '## Foreign Languages', 'المهارات اللغوية'] as $heading) {
+            foreach ($ai as $name => $section) {
+                $cases["{$heading}, {$name}"] = [$heading, "Greek: Native\nHindi: Basic", 'en', ['Greek', 'Hindi'], $section];
+            }
+        }
+        $cases['Arabic CV, without AI'] = ['المهارات اللغوية', "اليونانية: اللغة الأم\nالهندية: متوسط", 'ar', ['اليونانية', 'الهندية'], null];
+        $cases['Arabic CV, AI drops one'] = ['المهارات اللغوية', "اليونانية: اللغة الأم\nالهندية: متوسط", 'ar', ['اليونانية', 'الهندية'], "\n\n## اللغات\nالهندية: متوسط"];
+
+        return $cases;
+    }
+
+    #[DataProvider('improverMixedProvider')]
+    public function test_improver_restores_languages_listed_inside_a_skills_section(string $uploaded): void
+    {
+        $this->provider('enhanceFromAnalysis', self::BODY);
+        $analysis = $this->analysis($user = User::factory()->create(), $uploaded);
+
+        $cv = app(CvImproverApplyService::class)->apply($user, $analysis, ['language' => 'en', 'suggestion_keys' => []])['generated_cv'];
+
+        $this->assertLanguages(['Greek', 'Hindi'], $cv);
+    }
+
+    public static function improverMixedProvider(): array
+    {
+        return [
+            'label' => ["\n\nSkills\nPHP, SQL\nLanguages: Greek (Native), Hindi (Basic)"],
+            'shared heading' => ["\n\nSkills & Languages\nPHP\nSQL\nGreek\nHindi"],
+        ];
+    }
+
+    #[DataProvider('notLanguagesProvider')]
+    public function test_improver_does_not_take_other_headings_for_languages(string $heading): void
+    {
+        $this->provider('enhanceFromAnalysis', self::BODY);
+        $analysis = $this->analysis($user = User::factory()->create(), "\n\n{$heading}\nPHP: Advanced\nPython: Basic");
+
+        $cv = app(CvImproverApplyService::class)->apply($user, $analysis, ['language' => 'en', 'suggestion_keys' => []])['generated_cv'];
+
+        $this->assertNull($cv->form_payload['languages_input']);
+        $this->assertSame([], $cv->cvDocument()->languages ?? []);
+    }
+
+    public static function notLanguagesProvider(): array
+    {
+        return [['Programming Languages'], ['## Programming Languages'], ['Technical Skills'], ['لغات البرمجة']];
+    }
 }
