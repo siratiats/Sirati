@@ -5,6 +5,7 @@ namespace App\Services\CvImprover;
 use App\Contracts\CvAiProvider;
 use App\Cv\CvDocument;
 use App\Cv\LegacySectionParser;
+use App\Cv\SpokenLanguages;
 use App\Enums\AiStatus;
 use App\Exceptions\SubscriptionRequiredException;
 use App\Models\CvAnalysis;
@@ -684,7 +685,7 @@ final class CvImproverApplyService
             }
 
             return [
-                'markdown' => $candidateMarkdown,
+                'markdown' => SpokenLanguages::restoreInMarkdown($candidateMarkdown, (string) ($payload['languages_input'] ?? ''), $language),
                 'headline' => is_string($aiOutput['headline'] ?? null) ? trim($aiOutput['headline']) : null,
                 'output' => $aiOutput,
                 'error' => null,
@@ -784,9 +785,9 @@ final class CvImproverApplyService
     }
 
     /**
-     * Strip icon-font/emoji glyphs from an extracted Languages section and reject
-     * interleaved prose blocks (e.g. from 2-column PDF extraction) so neither the
-     * AI payload nor the deterministic fallback turns paragraphs into language entries.
+     * Strip icon-font/emoji glyphs from an extracted Languages section. When prose is mixed in
+     * (a closing sentence, or 2-column PDF extraction) only the real languages are kept, so neither
+     * the AI payload nor the deterministic fallback turns paragraphs into language entries.
      */
     private function sanitizeExtractedLanguages(?string $rawLanguages, string $language): ?string
     {
@@ -807,12 +808,12 @@ final class CvImproverApplyService
 
         $cleaned = implode("\n", $lines);
         if (mb_strlen($cleaned, 'UTF-8') > 400) {
-            return null;
+            return SpokenLanguages::salvage($cleaned, $language);
         }
 
         $parsed = LegacySectionParser::languages($cleaned, $language);
-        if ($parsed === [] || count($parsed) > 12) {
-            return null;
+        if ($parsed === [] || count($parsed) > 12 || SpokenLanguages::isMixed($parsed)) {
+            return SpokenLanguages::salvage($cleaned, $language);
         }
 
         foreach ($parsed as $entry) {
@@ -823,7 +824,7 @@ final class CvImproverApplyService
                 || $wordCount >= 5
                 || preg_match('/[.!?؟](?:\s|$)/u', $name) === 1
             ) {
-                return null;
+                return SpokenLanguages::salvage($cleaned, $language);
             }
         }
 

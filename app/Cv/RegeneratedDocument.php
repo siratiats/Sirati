@@ -128,7 +128,8 @@ final class RegeneratedDocument
             ),
             languages: $mergeByIdOrIndex(
                 $document->languages,
-                $existing->languages,
+                // By language: the AI reorders, drops and adds entries, so positions mean nothing.
+                SpokenLanguages::align($document->languages, $existing->languages),
                 static fn (LanguageSkill $cur, LanguageSkill $prev): LanguageSkill => new LanguageSkill(
                     name: $mergeText($cur->name, $prev->name),
                     level: $mergeText($cur->level, $prev->level),

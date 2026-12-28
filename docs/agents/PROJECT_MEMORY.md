@@ -143,3 +143,7 @@ Stack: Laravel API (PHP, tests: `php vendor/bin/phpunit`, not `php artisan test`
 - `generated_cvs.edit_backup` holds the form values that match the stored document while an AI edit is pending (`GeneratedCv::backupBeforeEdit()`); cancel restores it, every completed generation clears it, copies never carry it. New code that writes form fields ahead of the document must set it.
 - Any path that saves a regenerated document calls `App\Cv\RegeneratedDocument::keepExisting()` so the other language, entry ids and custom sections survive.
 - AI cache keys are exact for `generate_cv`, `enhance_from_analysis` and `enhance_cv_field` (`exactPayload()`); the other operations still fold case, whitespace and digits.
+
+## Spoken languages (2026-12-28)
+- `App\Cv\SpokenLanguages` is the one place that decides what is a language (names and aliases in `resources/cv/spoken_languages.php`, no ext-intl needed). `restoreInMarkdown()` puts back languages the user listed and the AI left out, before scoring and before the document overlay; it runs last in `VerifiedCvGenerator` and in the improver's AI path. A new AI path that returns a full CV must call it.
+- An uploaded Languages section mixed with prose is reduced to its real languages (`salvage()`), never dropped whole. Regeneration pairs translations of languages by language, not by position (`align()`).

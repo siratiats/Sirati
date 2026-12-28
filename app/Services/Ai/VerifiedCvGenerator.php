@@ -3,6 +3,7 @@
 namespace App\Services\Ai;
 
 use App\Contracts\CvAiProvider;
+use App\Cv\SpokenLanguages;
 use App\Services\AtsScoringService;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -13,7 +14,8 @@ use UnexpectedValueException;
  * GenerateCvContentJob and the synchronous path in GeneratedCvController.
  *
  * Draft -> check -> at most one corrective retry -> check again -> keep the better draft -> remove
- * whatever number the user still did not supply. Nothing unsupported is ever returned.
+ * whatever number the user still did not supply -> put back any language they listed and the AI
+ * left out. Nothing unsupported is ever returned.
  */
 final class VerifiedCvGenerator
 {
@@ -67,7 +69,17 @@ final class VerifiedCvGenerator
             }
         }
 
-        return $issues['fabricated'] === [] ? $output : $this->removeInvented($output, $facts, $experience, $operation, $logContext);
+        if ($issues['fabricated'] !== []) {
+            $output = $this->removeInvented($output, $facts, $experience, $operation, $logContext);
+        }
+
+        $output['cv_markdown'] = SpokenLanguages::restoreInMarkdown(
+            (string) $output['cv_markdown'],
+            (string) ($payload['languages_input'] ?? ''),
+            ($payload['language'] ?? 'ar') === 'en' ? 'en' : 'ar',
+        );
+
+        return $output;
     }
 
     /**
