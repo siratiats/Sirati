@@ -2,11 +2,12 @@
 
 namespace App\Support;
 
+use App\Cv\SpokenLanguages;
 use App\Services\AtsScoringService;
 
 /**
  * Reads the parts of an uploaded or pasted CV that every feature must agree on: which line opens
- * the work history, and which line is the candidate's name.
+ * the work history, which line is the candidate's name, and which languages they listed.
  */
 final class CvSourceText
 {
@@ -69,6 +70,42 @@ final class CvSourceText
         }
 
         return null;
+    }
+
+    /**
+     * The spoken languages under a Languages heading ("Languages", "Language Skills", "المهارات
+     * اللغوية") or after a "Languages:" label, one per line, or null when there are none. Language
+     * names anywhere else in the CV ("managed French clients") are not something the user speaks.
+     */
+    public static function spokenLanguages(string $text, string $language): ?string
+    {
+        // Icon-font glyphs, emoji and bold marks stand around entries and headings in many designs.
+        $text = (string) preg_replace('/[\p{So}\p{Co}\x{FE0E}\x{FE0F}\x{200D}]+|\*\*/u', '', $text);
+        $found = [];
+        $inside = false;
+        $labelled = false;
+        foreach (preg_split('/\R/u', $text) ?: [] as $raw) {
+            $line = trim((string) $raw);
+            if ($line === '') {
+                continue;
+            }
+
+            $section = AtsScoringService::headingSection($line);
+            if ($section !== null || preg_match('/^#{1,6}\s|^\W*(?:nationality|(?:ال)?جنسية)(?!\p{L})/iu', $line) === 1) {
+                $inside = $section !== null && $section !== 'experience' && preg_match('/languages?|لغ(?:[ةه]|ات|وي)/iu', $line) === 1;
+                $labelled = false;
+            } elseif (preg_match('/^\W*(?:(?:spoken|foreign)\s+)?(?:languages?(?:\s+skills)?|(?:ال)?لغات)\W*?\s*[:：–—-]\s*(\S.*)$/iu', $line, $m) === 1) {
+                $found[] = $m[1];
+                $labelled = true;
+            } elseif ($inside || $labelled) {
+                $found[] = $line;
+            }
+
+            // A label owns its own line, and the next one only when the list visibly goes on.
+            $labelled = $labelled && preg_match('/[,،;؛|\/]$/u', $line) === 1;
+        }
+
+        return $found === [] ? null : SpokenLanguages::salvage(implode("\n", $found), $language);
     }
 
     private static function isContactLine(string $line): bool

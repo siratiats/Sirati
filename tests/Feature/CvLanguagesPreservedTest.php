@@ -192,4 +192,73 @@ class CvLanguagesPreservedTest extends TestCase
     {
         return ['without AI' => [null], 'AI drops one' => ["\n\n## Languages\nArabic: Fluent"], 'AI drops the section' => ['']];
     }
+
+    private function analysis(User $user, string $languages): CvAnalysis
+    {
+        return CvAnalysis::create([
+            'user_id' => $user->id, 'target_job_title' => 'Engineer', 'input_method' => 'upload',
+            'resume_text' => "Layla Test\nlayla@example.com | +966501112233\n\nExperience\nEngineer | Acme | 2019 – 2023\n- Built APIs.\n- Managed French clients.\n\nEducation\nBSc | KSU | 2018{$languages}",
+            'score_total' => 60, 'grade' => 'C', 'criteria' => [], 'strengths' => [], 'weaknesses' => [], 'keywords_found' => [], 'keywords_missing' => [], 'quick_wins' => [],
+        ]);
+    }
+
+    private function generateFromAnalysis(string $uploaded, string $aiSection, bool $queued = false): GeneratedCv
+    {
+        $provider = $this->provider('enhanceFromAnalysis', self::BODY.$aiSection);
+        Sanctum::actingAs($user = User::factory()->create());
+        $id = $this->withHeaders(['X-Sirati-Async' => $queued ? '1' : '0'])
+            ->postJson("/api/analyses/{$this->analysis($user, $uploaded)->id}/generate-cv", ['language' => 'en'])->assertCreated()->json('data.id');
+        if ($queued) {
+            (new GenerateCvContentJob($id))->handle($provider, app(AtsScoringService::class));
+        }
+
+        return GeneratedCv::findOrFail($id);
+    }
+
+    #[DataProvider('analysisProvider')]
+    public function test_cv_from_an_analysis_keeps_the_uploaded_languages(bool $queued, string $uploaded, string $aiSection, array $expected): void
+    {
+        $cv = $this->generateFromAnalysis($uploaded, $aiSection, $queued);
+
+        $this->assertLanguages($expected, $cv);
+        $pdf = $this->pdfText($cv);
+        foreach ($expected as $name) {
+            $this->assertStringContainsString($name, $pdf);
+        }
+    }
+
+    public static function analysisProvider(): array
+    {
+        $dropped = "\n\n## Languages\nArabic: Fluent";
+        $list = "\n\nLanguages\nTurkish - Native\nArabic - Fluent\n\nInterests\nFootball\nChess";
+        $cases = [];
+        foreach (['request' => false, 'job' => true] as $path => $queued) {
+            $cases["{$path}, one dropped"] = [$queued, $list, $dropped, ['Arabic', 'Turkish']];
+            $cases["{$path}, section dropped"] = [$queued, $list, '', ['Turkish', 'Arabic']];
+            $cases["{$path}, nothing dropped"] = [$queued, $list, "\n\n## Languages\nTurkish: Native | Arabic: Fluent", ['Turkish', 'Arabic']];
+            $cases["{$path}, Arabic upload"] = [$queued, "\n\nالمهارات اللغوية\nالتركية: اللغة الأم\nالعربية: طلاقة", $dropped, ['Arabic', 'Turkish']];
+        }
+
+        return $cases;
+    }
+
+    public function test_cv_from_an_analysis_without_languages_gets_no_languages_section(): void
+    {
+        $cv = $this->generateFromAnalysis("\n\nProgramming Languages\nPHP: Advanced\nPython: Basic", '');
+
+        $this->assertSame([], $cv->cvDocument()->languages ?? []);
+        $this->assertStringNotContainsString('Languages', $cv->generated_markdown);
+        $this->assertNull($cv->form_payload['languages_input']);
+    }
+
+    public function test_a_language_removed_in_the_form_stays_removed_after_an_analysis(): void
+    {
+        $cv = $this->generateFromAnalysis("\n\nLanguages\nTurkish - Native\nArabic - Fluent", '');
+        $this->provider('generateCv', self::BODY."\n\n## Languages\nArabic: Fluent");
+
+        $this->withHeaders(['X-Sirati-Async' => '0'])->putJson("/api/generated-cvs/{$cv->id}", $this->form(['languages_input' => 'Arabic: Fluent']))->assertOk();
+
+        $this->assertLanguages(['Arabic'], $cv->refresh());
+        $this->assertStringNotContainsString('Turkish', $cv->generated_markdown);
+    }
 }

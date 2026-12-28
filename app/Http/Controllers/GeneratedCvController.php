@@ -1234,6 +1234,8 @@ class GeneratedCvController extends Controller
             '/^(?:#{1,3}\s*)?(?:certifications?|licenses?(?:\s*&\s*certifications?)?|الشهادات(?:\s+والدورات)?|الدورات\s+والشهادات)\s*:?$/iu',
         );
 
+        $language = $this->filledValue($overrides['language'] ?? null) ?? $this->detectLanguage($resumeText);
+
         return [
             'mode' => 'enhance_from_analysis',
             'full_name' => $this->filledValue($overrides['full_name'] ?? null)
@@ -1246,13 +1248,13 @@ class GeneratedCvController extends Controller
             'location' => $this->filledValue($overrides['location'] ?? null),
             'target_job_title' => $targetJobTitle,
             'job_description_input' => $jobDescription,
-            'language' => $this->filledValue($overrides['language'] ?? null)
-                ?? $this->detectLanguage($resumeText),
+            'language' => $language,
             'summary_input' => data_get($analysis->ai_feedback, 'rewritten_summary'),
             'skills_input' => $skills ? implode(', ', $skills) : $targetJobTitle,
             'experience_input' => $this->analysisExperienceInput($analysis),
             'education_input' => $educationBlock ?? '',
             'certifications_input' => $certificationsBlock,
+            'languages_input' => CvSourceText::spokenLanguages($resumeText, $language),
             'enhancement_context' => [
                 'analysis_id' => $analysis->id,
                 'resume_text' => $resumeText,
