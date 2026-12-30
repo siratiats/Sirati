@@ -76,15 +76,20 @@ class VaultController extends Controller
             'sort_order' => -1,
         ];
 
+        $maxFiles = $this->storage->maxFilesFor($user);
+        $quotaBytes = $this->storage->maxStorageBytesFor($user);
+
         return response()->json([
             'data' => [
                 'access_state' => $accessState, // pro | frozen | free
                 'can_use_vault' => $canUseVault,
+                'plan_key' => $this->storage->planKeyFor($user),
                 'used_bytes' => $usedBytes,
-                'quota_bytes' => $this->storage->maxStorageBytes(),
+                'quota_bytes' => $quotaBytes,
                 'max_file_bytes' => $this->storage->maxFileBytes(),
                 'files_count' => $filesCount,
-                'max_files' => $this->storage->maxFiles(),
+                'max_files' => $maxFiles,
+                'remaining_files' => max(0, $maxFiles - $filesCount),
                 'folders_count' => count($customFolders),
                 'max_folders' => $this->storage->maxFolders(),
                 'retention_days' => (int) config('monetization.vault.retention_days', 365),

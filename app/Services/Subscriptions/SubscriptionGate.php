@@ -449,11 +449,15 @@ class SubscriptionGate
     public function plans(): array
     {
         $currency = $this->currency();
+        $defaultMaxFiles = max(1, (int) config('monetization.vault.max_files', 60));
+        $defaultMaxStorageBytes = max(1024 * 1024, (int) config('monetization.vault.max_storage_bytes', 500 * 1024 * 1024));
 
-        return array_values(array_map(static function (array $plan) use ($currency): array {
+        return array_values(array_map(static function (array $plan) use ($currency, $defaultMaxFiles, $defaultMaxStorageBytes): array {
             $months = max(1, (int) ($plan['period_months'] ?? 1));
             $price = (float) ($plan['price'] ?? 0);
             $trialDays = max(0, (int) ($plan['trial_days'] ?? 0));
+            $vaultMaxFiles = max(1, (int) ($plan['vault_max_files'] ?? $defaultMaxFiles));
+            $vaultMaxStorageBytes = max(1024 * 1024, (int) ($plan['vault_max_storage_bytes'] ?? $defaultMaxStorageBytes));
 
             return [
                 ...$plan,
@@ -461,6 +465,9 @@ class SubscriptionGate
                 'currency' => $currency,
                 'price_per_month' => round($price / $months, 2),
                 'trial_days' => $trialDays,
+                'vault_max_files' => $vaultMaxFiles,
+                'vault_max_storage_bytes' => $vaultMaxStorageBytes,
+                'vault_max_storage_mb' => (int) round($vaultMaxStorageBytes / (1024 * 1024)),
             ];
         }, (array) config('monetization.plans', [])));
     }

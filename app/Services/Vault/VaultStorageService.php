@@ -27,7 +27,8 @@ use ZipArchive;
  * - Re-encodes uploaded raster images (JPEG/PNG/WebP) via GD to strip EXIF/GPS
  *   and neutralize polyglot payloads.
  * - Enforces a 5 GB free-disk safety floor on local storage.
- * - Enforces per-user 150 MB & 100-file quotas inside `DB::transaction` +
+ * - Enforces per-user plan-tiered file & storage quotas (Monthly: 10 files / 100 MB,
+ *   6-Month: 25 files / 250 MB, Annual: 60 files / 500 MB) inside `DB::transaction` +
  *   `User::lockForUpdate()` so concurrent uploads cannot bypass limits.
  * - Deletes physical disk files BEFORE DB rows (no orphaned files on failure).
  */
@@ -56,6 +57,99 @@ class VaultStorageService
     public function maxFolders(): int
     {
         return Conf::positiveInt('monetization.vault.max_folders', 'Document Vault', 'VAULT_MAX_FOLDERS');
+    }
+
+    /**
+     * Resolves the canonical subscription plan key ('monthly', 'semiannual', 'annual')
+     * for a user's active subscription plan identifier, or null for non-tiered/admin grants.
+     */
+    public function planKeyFor(?User $user): ?string
+    {
+        $plan = $this->planConfigFor($user);
+
+        return is_string($plan['key'] ?? null) ? $plan['key'] : null;
+    }
+
+    /**
+     * Maximum vault files allowed for the given user's subscription tier.
+     */
+    public function maxFilesFor(?User $user = null): int
+    {
+        $plan = $this->planConfigFor($user);
+        if ($plan !== null) {
+            $planMax = $plan['vault_max_files'] ?? null;
+            if (is_int($planMax) && $planMax > 0) {
+                return $planMax;
+            }
+        }
+
+        return $this->maxFiles();
+    }
+
+    /**
+     * Maximum vault storage bytes allowed for the given user's subscription tier.
+     */
+    public function maxStorageBytesFor(?User $user = null): int
+    {
+        $plan = $this->planConfigFor($user);
+        if ($plan !== null) {
+            $planBytes = $plan['vault_max_storage_bytes'] ?? null;
+            if (is_int($planBytes) && $planBytes > 0) {
+                return $planBytes;
+            }
+        }
+
+        return $this->maxStorageBytes();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function planConfigFor(?User $user): ?array
+    {
+        if ($user === null) {
+            return null;
+        }
+
+        $rawPlanId = trim((string) ($user->subscription_plan_id ?? ''));
+        if ($rawPlanId === '') {
+            return null;
+        }
+
+        $needle = mb_strtolower($rawPlanId);
+        $plans = (array) config('monetization.plans', []);
+
+        // 1. Exact match on plan key or configured store product_id.
+        foreach ($plans as $plan) {
+            if (! is_array($plan)) {
+                continue;
+            }
+            $key = mb_strtolower((string) ($plan['key'] ?? ''));
+            $productId = mb_strtolower((string) ($plan['product_id'] ?? ''));
+            if ($needle === $key || ($productId !== '' && $needle === $productId)) {
+                return $plan;
+            }
+        }
+
+        // 2. Canonical tier match for store product variants (e.g. sirati_pro_annual, pro_monthly).
+        $inferredKey = match (true) {
+            str_contains($needle, 'semiannual') || str_contains($needle, 'semi_annual') || str_contains($needle, '6m') || str_contains($needle, 'six_month') => 'semiannual',
+            str_contains($needle, 'annual') || str_contains($needle, 'year') || str_contains($needle, '12m') => 'annual',
+            str_contains($needle, 'month') || str_contains($needle, '1m') => 'monthly',
+            default => null,
+        };
+
+        if ($inferredKey === null) {
+            return null;
+        }
+
+        foreach ($plans as $plan) {
+            if (is_array($plan) && mb_strtolower((string) ($plan['key'] ?? '')) === $inferredKey) {
+                return $plan;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -160,15 +254,18 @@ class VaultStorageService
                 $currentCount = (int) ($stats->cnt ?? 0);
                 $currentBytes = (int) ($stats->total_bytes ?? 0);
 
-                if ($currentCount >= $this->maxFiles()) {
+                $maxFiles = $this->maxFilesFor($user);
+                if ($currentCount >= $maxFiles) {
                     throw ValidationException::withMessages([
-                        'file' => 'Maximum vault file limit reached.',
+                        'file' => "Maximum vault file limit reached ({$maxFiles} files).",
                     ]);
                 }
 
-                if (($currentBytes + $sizeBytes) > $this->maxStorageBytes()) {
+                $maxBytes = $this->maxStorageBytesFor($user);
+                if (($currentBytes + $sizeBytes) > $maxBytes) {
+                    $maxMb = (int) round($maxBytes / (1024 * 1024));
                     throw ValidationException::withMessages([
-                        'file' => 'Vault storage quota exceeded (150 MB).',
+                        'file' => "Vault storage quota exceeded ({$maxMb} MB).",
                     ]);
                 }
 

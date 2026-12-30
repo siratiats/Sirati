@@ -2,7 +2,7 @@
 
 use App\Support\Env;
 
-$trialDays = Env::nullableInt('SUBSCRIPTION_TRIAL_DAYS') ?? 3;
+$trialDays = Env::nullableInt('SUBSCRIPTION_TRIAL_DAYS') ?? 0;
 
 return [
 
@@ -34,9 +34,9 @@ return [
     // by automatic deletion. Disk-agnostic (`VAULT_DISK=vault_local` -> `s3`/R2).
     'vault' => [
         'disk' => Env::stringOrDefault('VAULT_DISK', 'vault_local'),
-        'max_storage_bytes' => Env::positiveInt('VAULT_MAX_STORAGE_BYTES', 150 * 1024 * 1024), // 150 MB
+        'max_storage_bytes' => Env::positiveInt('VAULT_MAX_STORAGE_BYTES', 500 * 1024 * 1024), // 500 MB default / top tier
         'max_file_bytes' => Env::positiveInt('VAULT_MAX_FILE_BYTES', 10 * 1024 * 1024), // 10 MB
-        'max_files' => Env::positiveInt('VAULT_MAX_FILES', 100),
+        'max_files' => Env::positiveInt('VAULT_MAX_FILES', 60),
         'max_folders' => Env::positiveInt('VAULT_MAX_FOLDERS', 20),
         'retention_days' => Env::positiveInt('VAULT_RETENTION_DAYS', 365),
         'billing_grace_days' => Env::nullableInt('VAULT_BILLING_GRACE_DAYS') ?? 3,
@@ -115,6 +115,8 @@ return [
             'period_months' => 1,
             'price' => 19.99,
             'trial_days' => $trialDays,
+            'vault_max_files' => Env::positiveInt('VAULT_MAX_FILES_MONTHLY', 10),
+            'vault_max_storage_bytes' => Env::positiveInt('VAULT_MAX_STORAGE_BYTES_MONTHLY', 100 * 1024 * 1024),
             // Catalog labels (#12), editable in the admin Labels page.
             'name_key' => 'serverPlanMonthlyName',
             'badge_key' => null,
@@ -127,6 +129,8 @@ return [
             'period_months' => 6,
             'price' => 99.00,
             'trial_days' => $trialDays,
+            'vault_max_files' => Env::positiveInt('VAULT_MAX_FILES_SEMIANNUAL', 25),
+            'vault_max_storage_bytes' => Env::positiveInt('VAULT_MAX_STORAGE_BYTES_SEMIANNUAL', 250 * 1024 * 1024),
             'name_key' => 'serverPlanSixMonthsName',
             'badge_key' => 'serverPlanSixMonthsBadge',
             'is_default' => true,
@@ -138,6 +142,8 @@ return [
             'period_months' => 12,
             'price' => 179.99,
             'trial_days' => $trialDays,
+            'vault_max_files' => Env::positiveInt('VAULT_MAX_FILES_ANNUAL', 60),
+            'vault_max_storage_bytes' => Env::positiveInt('VAULT_MAX_STORAGE_BYTES_ANNUAL', 500 * 1024 * 1024),
             'name_key' => 'serverPlanAnnualName',
             'badge_key' => null,
             'is_default' => false,

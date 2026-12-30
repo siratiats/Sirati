@@ -212,4 +212,80 @@ class DocumentVaultTest extends TestCase
         $this->assertSame(0, VaultFolder::where('user_id', $user->id)->count());
         $this->assertDatabaseHas('generated_cvs', ['id' => $cv->id]);
     }
+
+    public function test_vault_limits_scale_by_subscription_plan_tier_and_enforce_file_cap(): void
+    {
+        $tiers = [
+            ['plan_id' => 'monthly', 'expected_key' => 'monthly', 'max_files' => 10, 'quota_mb' => 100],
+            ['plan_id' => 'com.sirati.pro.monthly', 'expected_key' => 'monthly', 'max_files' => 10, 'quota_mb' => 100],
+            ['plan_id' => 'semiannual', 'expected_key' => 'semiannual', 'max_files' => 25, 'quota_mb' => 250],
+            ['plan_id' => 'com.sirati.pro.semiannual', 'expected_key' => 'semiannual', 'max_files' => 25, 'quota_mb' => 250],
+            ['plan_id' => 'annual', 'expected_key' => 'annual', 'max_files' => 60, 'quota_mb' => 500],
+            ['plan_id' => 'com.sirati.pro.annual', 'expected_key' => 'annual', 'max_files' => 60, 'quota_mb' => 500],
+        ];
+
+        foreach ($tiers as $tier) {
+            $user = User::factory()->create([
+                'email_verified_at' => now(),
+                'is_premium' => true,
+                'premium_until' => now()->addMonth(),
+                'subscription_plan_id' => $tier['plan_id'],
+            ]);
+
+            $this->actingAs($user, 'sanctum')
+                ->getJson('/api/vault/overview')
+                ->assertOk()
+                ->assertJsonPath('data.plan_key', $tier['expected_key'])
+                ->assertJsonPath('data.max_files', $tier['max_files'])
+                ->assertJsonPath('data.remaining_files', $tier['max_files'])
+                ->assertJsonPath('data.quota_bytes', $tier['quota_mb'] * 1024 * 1024);
+        }
+
+        // Monthly user hits hard cap at 10 files, then upgrading to semiannual unlocks file #11.
+        $monthlyUser = User::factory()->create([
+            'email_verified_at' => now(),
+            'is_premium' => true,
+            'premium_until' => now()->addMonth(),
+            'subscription_plan_id' => 'com.sirati.pro.monthly',
+        ]);
+        $folder = VaultFolder::create([
+            'user_id' => $monthlyUser->id,
+            'name' => 'الشهادات',
+            'icon' => 'certificate',
+            'color' => 'green',
+        ]);
+
+        for ($i = 1; $i <= 10; $i++) {
+            $pdf = UploadedFile::fake()->createWithContent("doc{$i}.pdf", "%PDF-1.4\nfile-{$i}");
+            $this->actingAs($monthlyUser, 'sanctum')
+                ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $pdf])
+                ->assertCreated();
+        }
+
+        $this->actingAs($monthlyUser, 'sanctum')
+            ->getJson('/api/vault/overview')
+            ->assertOk()
+            ->assertJsonPath('data.files_count', 10)
+            ->assertJsonPath('data.max_files', 10)
+            ->assertJsonPath('data.remaining_files', 0);
+
+        $eleventh = UploadedFile::fake()->createWithContent('doc11.pdf', "%PDF-1.4\nfile-11");
+        $this->actingAs($monthlyUser, 'sanctum')
+            ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $eleventh])
+            ->assertStatus(422);
+
+        // Upgrade to 6-month plan -> limit raises from 10 to 25, 11th file succeeds.
+        $monthlyUser->forceFill(['subscription_plan_id' => 'com.sirati.pro.semiannual'])->save();
+        $this->actingAs($monthlyUser, 'sanctum')
+            ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $eleventh])
+            ->assertCreated();
+
+        $this->actingAs($monthlyUser, 'sanctum')
+            ->getJson('/api/vault/overview')
+            ->assertOk()
+            ->assertJsonPath('data.plan_key', 'semiannual')
+            ->assertJsonPath('data.files_count', 11)
+            ->assertJsonPath('data.max_files', 25)
+            ->assertJsonPath('data.remaining_files', 14);
+    }
 }
