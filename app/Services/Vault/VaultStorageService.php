@@ -27,8 +27,8 @@ use ZipArchive;
  * - Re-encodes uploaded raster images (JPEG/PNG/WebP) via GD to strip EXIF/GPS
  *   and neutralize polyglot payloads.
  * - Enforces a 5 GB free-disk safety floor on local storage.
- * - Enforces per-user plan-tiered file & storage quotas (Monthly: 10 files / 100 MB,
- *   6-Month: 25 files / 250 MB, Annual: 60 files / 500 MB) inside `DB::transaction` +
+ * - Enforces per-user plan-tiered file & storage quotas (Monthly: 50 files / 150 MB,
+ *   6-Month: 80 files / 300 MB, Annual: 120 files / 500 MB) inside `DB::transaction` +
  *   `User::lockForUpdate()` so concurrent uploads cannot bypass limits.
  * - Deletes physical disk files BEFORE DB rows (no orphaned files on failure).
  */

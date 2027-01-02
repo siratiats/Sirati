@@ -75,11 +75,11 @@ class SubscriptionPaywallTest extends TestCase
             ->assertJsonCount(3, 'paywall.plans')
             ->assertJsonPath('paywall.plans.0.product_id', 'com.sirati.pro.monthly')
             ->assertJsonPath('paywall.plans.0.trial_days', 0)
-            ->assertJsonPath('paywall.plans.0.vault_max_files', 10)
+            ->assertJsonPath('paywall.plans.0.vault_max_files', 50)
             ->assertJsonPath('paywall.plans.1.trial_days', 0)
-            ->assertJsonPath('paywall.plans.1.vault_max_files', 25)
+            ->assertJsonPath('paywall.plans.1.vault_max_files', 80)
             ->assertJsonPath('paywall.plans.2.trial_days', 0)
-            ->assertJsonPath('paywall.plans.2.vault_max_files', 60);
+            ->assertJsonPath('paywall.plans.2.vault_max_files', 120);
     }
 
     public function test_subscriber_can_download(): void
@@ -445,21 +445,21 @@ class SubscriptionPaywallTest extends TestCase
         $this->assertEquals(19.99, $byKey['monthly']['price']);
         $this->assertFalse($byKey['monthly']['is_default']);
         $this->assertSame(0, $byKey['monthly']['trial_days']);
-        $this->assertSame(10, $byKey['monthly']['vault_max_files']);
-        $this->assertSame(100, $byKey['monthly']['vault_max_storage_mb']);
+        $this->assertSame(50, $byKey['monthly']['vault_max_files']);
+        $this->assertSame(150, $byKey['monthly']['vault_max_storage_mb']);
 
         $this->assertSame('P6M', $byKey['semiannual']['period']);
         $this->assertEquals(99.00, $byKey['semiannual']['price']);
         $this->assertTrue($byKey['semiannual']['is_default']);
         $this->assertSame(0, $byKey['semiannual']['trial_days']);
-        $this->assertSame(25, $byKey['semiannual']['vault_max_files']);
-        $this->assertSame(250, $byKey['semiannual']['vault_max_storage_mb']);
+        $this->assertSame(80, $byKey['semiannual']['vault_max_files']);
+        $this->assertSame(300, $byKey['semiannual']['vault_max_storage_mb']);
 
         $this->assertSame('P1Y', $byKey['annual']['period']);
         $this->assertEquals(179.99, $byKey['annual']['price']);
         $this->assertFalse($byKey['annual']['is_default']);
         $this->assertSame(0, $byKey['annual']['trial_days']);
-        $this->assertSame(60, $byKey['annual']['vault_max_files']);
+        $this->assertSame(120, $byKey['annual']['vault_max_files']);
         $this->assertSame(500, $byKey['annual']['vault_max_storage_mb']);
 
         $trialPlanKeys = array_values(array_map(

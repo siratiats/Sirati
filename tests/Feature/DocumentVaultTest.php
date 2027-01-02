@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Enums\AiStatus;
+use App\Models\CvAnalysis;
 use App\Models\GeneratedCv;
 use App\Models\User;
 use App\Models\VaultFile;
@@ -216,12 +218,12 @@ class DocumentVaultTest extends TestCase
     public function test_vault_limits_scale_by_subscription_plan_tier_and_enforce_file_cap(): void
     {
         $tiers = [
-            ['plan_id' => 'monthly', 'expected_key' => 'monthly', 'max_files' => 10, 'quota_mb' => 100],
-            ['plan_id' => 'com.sirati.pro.monthly', 'expected_key' => 'monthly', 'max_files' => 10, 'quota_mb' => 100],
-            ['plan_id' => 'semiannual', 'expected_key' => 'semiannual', 'max_files' => 25, 'quota_mb' => 250],
-            ['plan_id' => 'com.sirati.pro.semiannual', 'expected_key' => 'semiannual', 'max_files' => 25, 'quota_mb' => 250],
-            ['plan_id' => 'annual', 'expected_key' => 'annual', 'max_files' => 60, 'quota_mb' => 500],
-            ['plan_id' => 'com.sirati.pro.annual', 'expected_key' => 'annual', 'max_files' => 60, 'quota_mb' => 500],
+            ['plan_id' => 'monthly', 'expected_key' => 'monthly', 'max_files' => 50, 'quota_mb' => 150],
+            ['plan_id' => 'com.sirati.pro.monthly', 'expected_key' => 'monthly', 'max_files' => 50, 'quota_mb' => 150],
+            ['plan_id' => 'semiannual', 'expected_key' => 'semiannual', 'max_files' => 80, 'quota_mb' => 300],
+            ['plan_id' => 'com.sirati.pro.semiannual', 'expected_key' => 'semiannual', 'max_files' => 80, 'quota_mb' => 300],
+            ['plan_id' => 'annual', 'expected_key' => 'annual', 'max_files' => 120, 'quota_mb' => 500],
+            ['plan_id' => 'com.sirati.pro.annual', 'expected_key' => 'annual', 'max_files' => 120, 'quota_mb' => 500],
         ];
 
         foreach ($tiers as $tier) {
@@ -241,7 +243,7 @@ class DocumentVaultTest extends TestCase
                 ->assertJsonPath('data.quota_bytes', $tier['quota_mb'] * 1024 * 1024);
         }
 
-        // Monthly user hits hard cap at 10 files, then upgrading to semiannual unlocks file #11.
+        // Monthly user hits hard cap at 50 files, then upgrading to semiannual unlocks file #51.
         $monthlyUser = User::factory()->create([
             'email_verified_at' => now(),
             'is_premium' => true,
@@ -255,37 +257,175 @@ class DocumentVaultTest extends TestCase
             'color' => 'green',
         ]);
 
-        for ($i = 1; $i <= 10; $i++) {
-            $pdf = UploadedFile::fake()->createWithContent("doc{$i}.pdf", "%PDF-1.4\nfile-{$i}");
-            $this->actingAs($monthlyUser, 'sanctum')
-                ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $pdf])
-                ->assertCreated();
+        // Seed 49 vault files cleanly, then verify #50 succeeds at the exact boundary and #51 is blocked.
+        for ($i = 1; $i <= 49; $i++) {
+            VaultFile::create([
+                'user_id' => $monthlyUser->id,
+                'folder_id' => $folder->id,
+                'display_name' => "doc{$i}",
+                'original_filename' => "doc{$i}.pdf",
+                'disk' => 'vault_local',
+                'storage_path' => "{$monthlyUser->id}/seed-{$i}.pdf",
+                'mime_type' => 'application/pdf',
+                'extension' => 'pdf',
+                'size_bytes' => 128,
+                'sha256' => hash('sha256', "seed-{$i}"),
+                'source' => 'upload',
+            ]);
         }
+
+        $fiftieth = UploadedFile::fake()->createWithContent('doc50.pdf', "%PDF-1.4\nfile-50");
+        $this->actingAs($monthlyUser, 'sanctum')
+            ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $fiftieth])
+            ->assertCreated();
 
         $this->actingAs($monthlyUser, 'sanctum')
             ->getJson('/api/vault/overview')
             ->assertOk()
-            ->assertJsonPath('data.files_count', 10)
-            ->assertJsonPath('data.max_files', 10)
+            ->assertJsonPath('data.files_count', 50)
+            ->assertJsonPath('data.max_files', 50)
             ->assertJsonPath('data.remaining_files', 0);
 
-        $eleventh = UploadedFile::fake()->createWithContent('doc11.pdf', "%PDF-1.4\nfile-11");
+        $fiftyFirst = UploadedFile::fake()->createWithContent('doc51.pdf', "%PDF-1.4\nfile-51");
         $this->actingAs($monthlyUser, 'sanctum')
-            ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $eleventh])
+            ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $fiftyFirst])
             ->assertStatus(422);
 
-        // Upgrade to 6-month plan -> limit raises from 10 to 25, 11th file succeeds.
+        // Upgrade to 6-month plan -> limit raises from 50 to 80, 51st file succeeds.
         $monthlyUser->forceFill(['subscription_plan_id' => 'com.sirati.pro.semiannual'])->save();
         $this->actingAs($monthlyUser, 'sanctum')
-            ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $eleventh])
+            ->postJson("/api/vault/folders/{$folder->id}/files", ['file' => $fiftyFirst])
             ->assertCreated();
 
         $this->actingAs($monthlyUser, 'sanctum')
             ->getJson('/api/vault/overview')
             ->assertOk()
             ->assertJsonPath('data.plan_key', 'semiannual')
-            ->assertJsonPath('data.files_count', 11)
-            ->assertJsonPath('data.max_files', 25)
-            ->assertJsonPath('data.remaining_files', 14);
+            ->assertJsonPath('data.files_count', 51)
+            ->assertJsonPath('data.max_files', 80)
+            ->assertJsonPath('data.remaining_files', 29);
+    }
+
+    public function test_generated_cvs_and_cv_analyses_never_affect_vault_quota_counters(): void
+    {
+        $plans = [
+            ['plan_id' => 'com.sirati.pro.monthly', 'max_files' => 50],
+            ['plan_id' => 'com.sirati.pro.semiannual', 'max_files' => 80],
+            ['plan_id' => 'com.sirati.pro.annual', 'max_files' => 120],
+        ];
+
+        foreach ($plans as $plan) {
+            $user = User::factory()->create([
+                'email_verified_at' => now(),
+                'is_premium' => true,
+                'premium_until' => now()->addMonth(),
+                'subscription_plan_id' => $plan['plan_id'],
+            ]);
+
+            $folder = VaultFolder::create([
+                'user_id' => $user->id,
+                'name' => 'الشهادات',
+                'icon' => 'certificate',
+                'color' => 'green',
+            ]);
+
+            // Create multiple GeneratedCv and CvAnalysis records BEFORE any vault uploads.
+            for ($i = 1; $i <= 3; $i++) {
+                GeneratedCv::create([
+                    'user_id' => $user->id,
+                    'full_name' => "User {$i}",
+                    'target_job_title' => $i % 2 === 0 ? 'مهندس برمجيات' : 'Senior Backend Engineer',
+                    'skills_input' => 'PHP, Laravel, Flutter',
+                    'experience_input' => str_repeat("Built APIs {$i}. ", 20),
+                    'education_input' => 'BSc Computer Science',
+                    'language' => $i % 2 === 0 ? 'ar' : 'en',
+                    'template' => 'ats-classic-professional',
+                    'generated_markdown' => str_repeat("# CV {$i}\n", 50),
+                    'form_payload' => ['full_name' => "User {$i}"],
+                    'resume_text' => str_repeat("Resume body {$i} ", 40),
+                ]);
+
+                CvAnalysis::create([
+                    'user_id' => $user->id,
+                    'target_job_title' => "Role {$i}",
+                    'original_filename' => "resume-{$i}.pdf",
+                    'input_method' => $i % 2 === 0 ? 'file' : 'text',
+                    'resume_text' => str_repeat("Analyzed resume text {$i} ", 60),
+                    'score_total' => 75 + $i,
+                    'grade' => 'B',
+                    'job_match' => 70,
+                    'criteria' => ['format' => ['score' => 10, 'max' => 15]],
+                    'strengths' => ['Clear structure'],
+                    'weaknesses' => ['Add metrics'],
+                    'keywords_found' => ['laravel'],
+                    'keywords_missing' => ['redis'],
+                    'quick_wins' => ['Quantify outcomes'],
+                    'ai_status' => AiStatus::Completed,
+                    'ai_feedback' => ['summary' => "Feedback {$i}"],
+                ]);
+            }
+
+            $this->actingAs($user, 'sanctum')
+                ->getJson('/api/vault/overview')
+                ->assertOk()
+                ->assertJsonPath('data.files_count', 0)
+                ->assertJsonPath('data.remaining_files', $plan['max_files'])
+                ->assertJsonPath('data.used_bytes', 0)
+                ->assertJsonPath('data.system_folder.files_count', 3);
+
+            // Upload one real vault file and record exact counters.
+            $pdfPayload = "%PDF-1.4\nvault-doc-for-{$plan['plan_id']}\n%%EOF";
+            $upload = $this->actingAs($user, 'sanctum')
+                ->postJson("/api/vault/folders/{$folder->id}/files", [
+                    'file' => UploadedFile::fake()->createWithContent('certificate.pdf', $pdfPayload),
+                ])
+                ->assertCreated();
+
+            $expectedBytes = (int) $upload->json('data.size_bytes');
+            $this->assertGreaterThan(0, $expectedBytes);
+
+            // Add more GeneratedCv and CvAnalysis records AFTER vault upload.
+            for ($j = 4; $j <= 6; $j++) {
+                GeneratedCv::create([
+                    'user_id' => $user->id,
+                    'full_name' => "User {$j}",
+                    'target_job_title' => 'Product Manager',
+                    'skills_input' => 'Strategy, Analytics',
+                    'experience_input' => 'Led cross-functional launches',
+                    'education_input' => 'MBA',
+                    'language' => 'en',
+                    'template' => 'ats-classic-professional',
+                    'generated_markdown' => str_repeat("# CV {$j}\n", 40),
+                    'form_payload' => ['full_name' => "User {$j}"],
+                    'resume_text' => str_repeat("Post-upload CV {$j} ", 40),
+                ]);
+
+                CvAnalysis::create([
+                    'user_id' => $user->id,
+                    'target_job_title' => "Post Role {$j}",
+                    'input_method' => 'text',
+                    'resume_text' => str_repeat("Post-upload analysis {$j} ", 60),
+                    'score_total' => 80,
+                    'grade' => 'B',
+                    'job_match' => 78,
+                    'criteria' => [],
+                    'strengths' => [],
+                    'weaknesses' => [],
+                    'keywords_found' => [],
+                    'keywords_missing' => [],
+                    'quick_wins' => [],
+                    'ai_status' => AiStatus::Completed,
+                ]);
+            }
+
+            // Vault counters remain strictly governed by VaultFile records alone.
+            $this->actingAs($user, 'sanctum')
+                ->getJson('/api/vault/overview')
+                ->assertOk()
+                ->assertJsonPath('data.files_count', 1)
+                ->assertJsonPath('data.remaining_files', $plan['max_files'] - 1)
+                ->assertJsonPath('data.used_bytes', $expectedBytes)
+                ->assertJsonPath('data.system_folder.files_count', 6);
+        }
     }
 }
